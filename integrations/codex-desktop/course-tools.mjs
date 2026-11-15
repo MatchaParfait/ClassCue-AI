@@ -259,7 +259,7 @@ const allCourseTools = [
       offset: pagination.offset, transcript_version: { type: "string",
         description: "继续读取时必须传入上一页返回的字幕版本。" } },
     ["video_id", "start_seconds", "end_seconds"]),
-  tool("open_video", "用户希望立即观看时，直接唤起 ClassCue 桌面版并定位到指定秒数；未保存修改会阻止导航。返回导航请求，不保证播放器已完成定位。结果中的 play_url 可供用户点击，优先打开桌面版，失败后提供网页备用入口；请原样引用链接。",
+  tool("open_video", "用户希望立即观看时，直接唤起 ClassCue 桌面版并定位到指定秒数；未保存修改会阻止导航。返回导航请求，不保证播放器已完成定位。结果中的 play_url 是直接打开网页端的回放链接，请原样引用。",
     { video_id: id, start_seconds: { ...seconds, default: 0 } }, ["video_id"], false),
   tool("start_transcription", "使用当前默认的已准备本地 ASR 为课程或指定视频生成字幕；跳过已有字幕，返回后台任务 ID。不提取考点。",
     { course_id: course.course_id, video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 } },

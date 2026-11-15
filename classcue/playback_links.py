@@ -3,7 +3,7 @@
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 
-def playback_url(origin, video_id, start_ms, library_id, *, desktop=True):
+def playback_url(origin, video_id, start_ms, library_id, *, desktop=False):
     prefix = "/open/review" if desktop else "/review"
     return f"{origin.rstrip('/')}{prefix}/{video_id}?" + urlencode({
         "start_ms": start_ms, "library_id": library_id,

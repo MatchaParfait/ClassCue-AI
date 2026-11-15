@@ -43,7 +43,8 @@ def page_target(html):
 
 
 def landing(f, identity, seconds=12.345):
-    url = f.service._url(identity, seconds)
+    url = playback_url(ORIGIN, identity, round(seconds * 1000),
+                       f.app.state.jobs.provider.library_id(), desktop=True)
     page = f.client.get(url)
     assert page.status_code == 200, page.text
     return page, page_target(page.text)
@@ -105,7 +106,7 @@ def test_click_reaches_real_isolated_desktop_ipc_and_preserves_milliseconds(fixt
         instance.close()
 
 
-def test_mcp_open_keeps_the_clickable_link_but_sends_a_review_route_to_desktop(fixture, monkeypatch):
+def test_mcp_open_returns_a_web_link_and_can_still_navigate_desktop(fixture, monkeypatch):
     f = fixture
     identity = video(f, "synthetic-lesson")
     result = call(f, "open_video", video_id=identity, start_seconds=12.345)
@@ -116,7 +117,7 @@ def test_mcp_open_keeps_the_clickable_link_but_sends_a_review_route_to_desktop(f
     try:
         opened = course_connection.navigate_desktop(result["play_url"], project=f.root / "app")
         assert opened["play_url"] == result["play_url"]
-        assert urlsplit(result["play_url"]).path == f"/open/review/{identity}"
+        assert urlsplit(result["play_url"]).path == f"/review/{identity}"
         assert urlsplit(calls[0]["url"]).path == f"/review/{identity}"
         assert parse_qs(urlsplit(calls[0]["url"]).query)["start_ms"] == ["12345"]
         assert desktop_review_url(calls[0]["url"]) == calls[0]["url"]
@@ -217,7 +218,8 @@ def test_cross_site_embedding_and_post_are_rejected(fixture, monkeypatch):
     _, payload = landing(f, identity)
     monkeypatch.setattr(course_connection, "navigate_desktop", lambda *_a, **_k: pytest.fail("cross-site call"))
     assert post(f, payload, headers={"Origin": "https://example.test"}).status_code == 403
-    embedded = f.client.get(f.service._url(identity), headers={
+    embedded = f.client.get(playback_url(ORIGIN, identity, 0,
+                                       f.app.state.jobs.provider.library_id(), desktop=True), headers={
         "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe",
     })
     assert embedded.status_code == 403
@@ -246,7 +248,7 @@ def test_real_browser_clicks_open_desktop_and_only_offer_web_after_failure(fixtu
     try:
         result = subprocess.run([
             node, str(project / "tests/desktop_links_browser.cjs"), origin,
-            playback_url(origin, identity, 12345, f.app.state.jobs.provider.library_id()),
+            playback_url(origin, identity, 12345, f.app.state.jobs.provider.library_id(), desktop=True),
             str(f.root / "browser-evidence"),
         ], env={**os.environ, "CLASSROOM_PLAYWRIGHT_MODULE": playwright},
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)

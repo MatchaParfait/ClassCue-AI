@@ -3,6 +3,7 @@
 import json
 from threading import Event
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,6 +59,30 @@ def fake_asr(monkeypatch, callback=None):
         return [TranscriptSegment(1, 1000, 2000, "第三范式消除传递依赖")], 2000
     monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", run)
     return calls
+
+
+@pytest.mark.parametrize("tool,arguments,position", [
+    ("list_videos", {}, 0),
+    ("search_library", {"query": "synthetic-link"}, 10000),
+    ("search_subtitles", {"query": "synthetic-link"}, 10000),
+    ("read_transcript", {"start_seconds": 12.345, "end_seconds": 20}, 12345),
+    ("open_video", {"start_seconds": 12.345}, 12345),
+])
+def test_course_results_link_directly_to_web_with_library_and_position(fixture, monkeypatch, tool, arguments, position):
+    f = fixture
+    identity = video(f, "synthetic-lesson", text="synthetic-link")
+    monkeypatch.setattr("classcue.course_connection.navigate_desktop",
+                        lambda *_a, **_k: pytest.fail("Generating links must not open a window"))
+    result = call(f, tool, video_id=identity, **arguments) if tool in {
+        "read_transcript", "open_video"} else call(f, tool, **arguments)
+    item = result if "play_url" in result else result["items"][0]
+    url = urlsplit(item["play_url"])
+    assert url.scheme == "http" and url.netloc == "127.0.0.1:9999"
+    assert url.path == f"/review/{identity}"
+    assert parse_qs(url.query) == {
+        "start_ms": [str(position)],
+        "library_id": [f.app.state.jobs.provider.library_id()],
+    }
 
 
 def test_folder_course_root_and_search_share_recursive_scope(fixture):

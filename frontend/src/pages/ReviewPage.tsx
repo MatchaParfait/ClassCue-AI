@@ -53,16 +53,19 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
   const study = useStudyData(videoId || 0, mockMode);
   const queryClient = useQueryClient();
   const { video, subtitles, markers: allMarkers, errors, isLoading } = study;
-  const savedStudy = useStudyProgress(video?.library_id, videoId, !mockMode && !isLoading && Boolean(video && canOpenReview(video.status, subtitles.length > 0)));
+  const requestedLibraryId = new URLSearchParams(location.search).get("library_id");
+  const libraryMismatch = !mockMode && requestedLibraryId !== null && requestedLibraryId !== video?.library_id;
+  const savedStudy = useStudyProgress(video?.library_id, videoId, !mockMode && !isLoading && !libraryMismatch
+    && Boolean(video && canOpenReview(video.status, subtitles.length > 0)));
   const [bookmarkScope, setBookmarkScope] = useState<BookmarkScope | null>(null);
   const runs = useQuery({
     queryKey: ["study", "analysis-runs", videoId], queryFn: () => getAnalysisRuns(videoId),
-    enabled: !mockMode && Boolean(video), staleTime: 30_000,
+    enabled: !mockMode && !libraryMismatch && Boolean(video), staleTime: 30_000,
   });
   const reviewTabs = useReviewTabs();
   useEffect(() => {
-    if (!mockMode && !isLoading && video && canOpenReview(video.status, subtitles.length > 0)) reviewTabs?.register(video);
-  }, [mockMode, isLoading, video, subtitles.length, reviewTabs?.register]);
+    if (!mockMode && !isLoading && !libraryMismatch && video && canOpenReview(video.status, subtitles.length > 0)) reviewTabs?.register(video);
+  }, [mockMode, isLoading, libraryMismatch, video, subtitles.length, reviewTabs?.register]);
   const markerMutation = useMarkerStatusMutation(videoId || 0, mockMode);
   const jumpTimeMutation = useMarkerJumpTimeMutation(videoId || 0, mockMode);
   const importanceMutation = useMarkerImportanceMutation(videoId || 0, mockMode);
@@ -381,7 +384,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
   }, [createQuestionMutation.mutateAsync, duration, video?.duration_ms, videoId, replaceUndoHistory, getPlayerTime]);
 
   useEffect(() => {
-    if (isLoading || !video || (!mockMode && !canOpenReview(video.status, subtitles.length > 0))) return;
+    if (isLoading || !video || libraryMismatch || (!mockMode && !canOpenReview(video.status, subtitles.length > 0))) return;
     const onMarkerShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing
         || editingMarkerId !== null || jumpTimeMutation.isPending || jumpTimeSavingRef.current) return;
@@ -427,7 +430,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
     };
     document.addEventListener("keydown", onMarkerShortcut);
     return () => document.removeEventListener("keydown", onMarkerShortcut);
-  }, [isLoading, video, mockMode, subtitles.length, editingMarkerId, jumpTimeMutation.isPending,
+  }, [isLoading, video, libraryMismatch, mockMode, subtitles.length, editingMarkerId, jumpTimeMutation.isPending,
     renameQuestionMutation.isPending, importanceMutation.isPending, questionEmphasisMutation.isPending,
     moveToMarker, allMarkers, duration, saveJumpTime, createQuestion, undoReviewAction, shortcuts, getPlayerTime]);
 
@@ -445,6 +448,18 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
             <p>{errorMessage(errors.video ?? study.error)}</p>
             <span>真实 API 错误不会自动替换为 mock 数据。</span>
           </div>
+        </div>
+        <div className="error-actions"><Link className="secondary-button" to="/">返回视频库</Link></div>
+      </main></div>
+    );
+  }
+
+  if (libraryMismatch) {
+    return (
+      <div className="app-shell"><TopBar demo={mockMode} /><main className="error-page">
+        <div className="error-panel" role="alert">
+          <AlertCircle size={22} />
+          <div><strong>回放链接与当前视频库不匹配</strong><p>请返回对应的 ClassCue 视频库，重新检索并打开回放链接。</p></div>
         </div>
         <div className="error-actions"><Link className="secondary-button" to="/">返回视频库</Link></div>
       </main></div>

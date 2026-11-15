@@ -6,14 +6,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 import { ReviewPage } from "./ReviewPage";
 
+const { registerReview } = vi.hoisted(() => ({ registerReview: vi.fn() }));
+
 vi.mock("../api/client", () => ({
   getVideo: vi.fn(), getSubtitles: vi.fn(), getMarkers: vi.fn(), getAnalysisRuns: vi.fn(),
   getApiBaseUrl: () => "test-api",
   updateMarkerImportance: vi.fn(), updateMarkerJumpTime: vi.fn(), updateMarkerStatus: vi.fn(),
 }));
 vi.mock("../components/TopBar", () => ({ TopBar: () => null }));
+vi.mock("../components/ReviewTabs", () => ({ useReviewTabs: () => ({ register: registerReview }) }));
 vi.mock("../components/VideoPanel", () => ({
-  VideoPanel: ({ videoRef }: { videoRef: RefObject<HTMLVideoElement> }) => <video ref={videoRef} />,
+  VideoPanel: ({ videoRef, navigationSeek }: {
+    videoRef: RefObject<HTMLVideoElement>; navigationSeek?: { seconds: number };
+  }) => <video ref={videoRef} data-seek-seconds={navigationSeek?.seconds} />,
 }));
 // Existing markers mean the sidebar does not mount RecallAnalysisPanel.
 vi.mock("../components/ReviewSidebar", () => ({
@@ -68,9 +73,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function render() {
+async function render(path = "/review/51") {
   await act(async () => root.render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={["/review/51"]}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes><Route path="/review/:videoId" element={<ReviewPage />} /></Routes>
     </MemoryRouter>
   </QueryClientProvider>));
@@ -79,6 +84,21 @@ async function render() {
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+it.each(["other-library", ""])("blocks a replay link from library %j without displaying or registering another video", async libraryId => {
+  await render(`/review/51?start_ms=12345&library_id=${libraryId}`);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("回放链接与当前视频库不匹配");
+  expect(container.querySelector("video")).toBeNull();
+  expect(container.querySelector("aside")).toBeNull();
+  expect(registerReview).not.toHaveBeenCalled();
+  expect(api.getAnalysisRuns).not.toHaveBeenCalled();
+});
+
+it("opens a replay link from the matching library with millisecond positioning", async () => {
+  await render("/review/51?start_ms=12345&library_id=test-library");
+  expect(container.querySelector("video")?.dataset.seekSeconds).toBe("12.345");
+  expect(registerReview).toHaveBeenCalledWith(expect.objectContaining({ id: 51, library_id: "test-library" }));
+});
 
 it("clears the warning after background completion without reopening the page or player", async () => {
   await render();
