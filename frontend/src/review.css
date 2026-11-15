@@ -34,17 +34,25 @@
 .review-tabs .review-tab-close:hover, .review-tabs .review-tabs-scroll:hover:not(:disabled), .review-tabs-library:hover { color: var(--ui-text); background: var(--ui-border); }
 .review-tabs .review-tabs-scroll:disabled { opacity: .3; }
 .review-tabs a:focus-visible, .review-tabs button:focus-visible { outline: 2px solid var(--ui-accent-strong); outline-offset: -2px; }
-.app-shell:has(.review-tabs) .study-grid > div:last-child { top: 137px; }
+.app-shell:has(.review-tabs) .study-sidebar { top: 137px; }
 .app-shell:has(.review-tabs) .review-sidebar { height: calc(100vh - 165px); max-height: calc(100vh - 165px); }
 @media (prefers-reduced-motion: reduce) { .review-tabs, .review-tabs * { transition: none !important; } }
 .study-page { margin: 0 auto; padding: 28px 32px; }
 .study-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 26%, 440px); gap: 32px; align-items: start; }
+.study-grid.is-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.study-sidebar[hidden] { display: none; }
 .study-grid > div { min-width: 0; }
-.study-grid > div:last-child { position: sticky; top: 92px; }
+.study-sidebar { position: sticky; top: 92px; }
 .video-section, .review-sidebar, .transcript-section { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .video-section { padding: 0; }
 .video-section .section-heading { min-height: 36px; margin-bottom: 20px; gap: 16px; }
 .video-section h1 { min-width: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.5; font-weight: 500; }
+.video-heading-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; }
+.review-sidebar-toggle.icon-button { width: 34px; height: 34px; }
+.review-sidebar-toggle:focus-visible { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
+@media (max-width: 620px) {
+  .video-section .section-heading { flex-direction: row; align-items: flex-start; }
+}
 .video-frame { position: relative; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: var(--ui-player-bg); border-radius: 6px; }
 .video-secondary-row { display: grid; grid-template-columns: 6em minmax(0, 1fr); align-items: start; column-gap: 8px; margin-top: 16px; color: var(--ui-muted); font-size: 12px; }
 .video-meta-details { grid-area: 1 / 1 / 2 / -1; min-width: 0; color: inherit; font-size: inherit; }

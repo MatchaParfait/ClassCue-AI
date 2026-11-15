@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router-dom";
-import { AlertCircle, Bookmark, BookmarkPlus, CheckCircle2, LoaderCircle, RotateCcw, X } from "lucide-react";
+import { AlertCircle, Bookmark, BookmarkPlus, CheckCircle2, LoaderCircle, PanelRightClose, PanelRightOpen, RotateCcw, X } from "lucide-react";
 import { useShortcuts, matchesShortcut, isShortcutInput, isUndoShortcut, isRedoShortcut } from "../shortcuts";
 import { getAnalysisRuns } from "../api/client";
 import { TopBar } from "../components/TopBar";
@@ -39,6 +39,12 @@ const undoLabels: Record<ReviewUndoAction["kind"], string> = {
   title: "已修改题目名称", importance: "已修改重要程度", emphasis: "已修改题目强调",
   image: "已修改题图",
 };
+const SIDEBAR_PREFERENCE_KEY = "classroom-review-sidebar-collapsed";
+
+function readSidebarCollapsed() {
+  try { return localStorage.getItem(SIDEBAR_PREFERENCE_KEY) === "true"; }
+  catch { return false; }
+}
 
 export function ReviewPage({ demo = false }: { demo?: boolean }) {
   const params = useParams();
@@ -47,6 +53,22 @@ export function ReviewPage({ demo = false }: { demo?: boolean }) {
 }
 
 function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const sidebarId = useId();
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const focusSidebarToggle = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusSidebarToggle.current) return;
+    focusSidebarToggle.current = false;
+    sidebarToggleRef.current?.focus({ preventScroll: true });
+  }, [sidebarCollapsed]);
+  const toggleSidebar = () => {
+    const collapsed = !sidebarCollapsed;
+    focusSidebarToggle.current = true;
+    setSidebarCollapsed(collapsed);
+    try { localStorage.setItem(SIDEBAR_PREFERENCE_KEY, String(collapsed)); }
+    catch { /* The layout also works when browser storage is unavailable. */ }
+  };
   const shortcuts = useShortcuts();
   const location = useLocation();
   const mockMode = demo || import.meta.env.VITE_USE_MOCK === "true";
@@ -387,7 +409,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
     if (isLoading || !video || libraryMismatch || (!mockMode && !canOpenReview(video.status, subtitles.length > 0))) return;
     const onMarkerShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing
-        || editingMarkerId !== null || jumpTimeMutation.isPending || jumpTimeSavingRef.current) return;
+        || (!sidebarCollapsed && editingMarkerId !== null) || jumpTimeMutation.isPending || jumpTimeSavingRef.current) return;
       const action = isUndoShortcut(event) ? "undoReview"
         : isRedoShortcut(event) ? "redoReview"
         : (["previousMarker", "nextMarker", "captureTime", "createQuestion"] as const).find(id => matchesShortcut(event, shortcuts, id));
@@ -430,7 +452,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
     };
     document.addEventListener("keydown", onMarkerShortcut);
     return () => document.removeEventListener("keydown", onMarkerShortcut);
-  }, [isLoading, video, libraryMismatch, mockMode, subtitles.length, editingMarkerId, jumpTimeMutation.isPending,
+  }, [isLoading, video, libraryMismatch, mockMode, subtitles.length, sidebarCollapsed, editingMarkerId, jumpTimeMutation.isPending,
     renameQuestionMutation.isPending, importanceMutation.isPending, questionEmphasisMutation.isPending,
     moveToMarker, allMarkers, duration, saveJumpTime, createQuestion, undoReviewAction, shortcuts, getPlayerTime]);
 
@@ -480,13 +502,22 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
 
   const libraryId = video.library_id ?? (mockMode ? "demo-library" : (import.meta.env.VITE_LIBRARY_ID ?? "default-library"));
   const searchSeek = mockMode ? undefined : parseSearchSeek(location.search, location.key, libraryId);
+  const sidebarToggleLabel = sidebarCollapsed ? "展开复习侧栏" : "折叠复习侧栏";
+  const sidebarToggle = <button ref={sidebarToggleRef} type="button" className="icon-button review-sidebar-toggle"
+    title={sidebarToggleLabel} aria-label={sidebarToggleLabel} aria-expanded={!sidebarCollapsed}
+    aria-controls={sidebarId} onClick={toggleSidebar}
+    onKeyDown={event => {
+      if (event.key === " " || event.key === "Enter") event.stopPropagation();
+    }}>
+    {sidebarCollapsed ? <PanelRightOpen size={17} aria-hidden="true" /> : <PanelRightClose size={17} aria-hidden="true" />}
+  </button>;
 
   return (
     <div className="app-shell">
       <div ref={reviewBackground}>
       <TopBar video={video} demo={mockMode} backgroundRef={reviewBackground} />
       <main className="study-page">
-        <div className="study-grid">
+        <div className={`study-grid${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
           <div className="study-main">
             {!mockMode && video.status !== "review_ready" && <div className="local-error" role="status"><AlertCircle size={15} /><span>字幕已保存，AI 重点尚未完成。</span><Link to={`/process?videoId=${video.id}`}>继续处理</Link></div>}
             {errors.video && <LocalError label="视频详情" error={errors.video} />}
@@ -515,6 +546,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               onDurationChange={setDuration}
               videoRef={videoRef}
               timelineRef={timelineRef}
+              headingAction={sidebarCollapsed ? sidebarToggle : undefined}
               studyProgressReady={savedStudy.ready}
               studyPositionMs={savedStudy.position}
               studyObservedAt={savedStudy.observedAt}
@@ -543,9 +575,10 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
             </div>}
             {errors.subtitles && <LocalError label="字幕" error={errors.subtitles} />}
           </div>
-          <div>
+          <div className="study-sidebar" id={sidebarId} hidden={sidebarCollapsed}>
             {errors.markers && <LocalError label="重点" error={errors.markers} />}
             <ReviewSidebar
+              headingAction={sidebarCollapsed ? undefined : sidebarToggle}
               analysisRuns={runs.data}
               analysisVideoId={mockMode ? undefined : videoId}
               mode={mode}

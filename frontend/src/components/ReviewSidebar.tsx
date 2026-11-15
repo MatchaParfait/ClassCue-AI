@@ -16,6 +16,7 @@ import "./ReviewModeGroups.css";
 import { BILIBILI_STUDY_ENABLED } from "../featureFlags";
 
 interface ReviewSidebarProps {
+  headingAction?: ReactNode;
   analysisVideoId?: number;
   analysisRuns?: AnalysisRun[];
   mode: MarkerMode;
@@ -59,6 +60,7 @@ interface ReviewSidebarProps {
 }
 
 export function ReviewSidebar({
+  headingAction,
   analysisVideoId,
   analysisRuns = [],
   mode,
@@ -210,6 +212,7 @@ export function ReviewSidebar({
             disabled={creatingQuestion || editingTitleId !== null} onClick={onCreateQuestion}>
             {creatingQuestion ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
           </button>}
+          {headingAction}
         </div>
       </div>
 

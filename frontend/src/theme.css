@@ -208,7 +208,7 @@
   .library-processing-options .readonly-config-grid { grid-template-columns: 1fr; gap: 16px; }
   .study-page { padding: 20px 16px; }
   .study-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .study-grid > div:last-child { position: static; }
+  .study-sidebar { position: static; }
   .review-sidebar { min-height: 400px; height: 620px; max-height: 85dvh; padding: 16px; }
   .topbar-inner { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 0 12px; }
   .topbar-video { display: none; }

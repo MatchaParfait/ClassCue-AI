@@ -2,7 +2,7 @@ import { useShortcuts, matchesShortcut, shortcutTitle, shortcutAria } from "../s
 import { AnimatePresence, AnimatedPopup, useEntryMotion } from "./Motion";
 import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { Captions, Check, ChevronDown, Maximize, Minimize, Pause, Play, RotateCcw, Type, Volume2, VolumeX } from "lucide-react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { SecondaryView, Subtitle, Video } from "../types";
 import { getStreamUrl } from "../api/client";
 import { formatTime } from "../utils";
@@ -21,6 +21,7 @@ export interface PlayerTimeline {
 }
 
 interface VideoPanelProps {
+  headingAction?: ReactNode;
   video: Video;
   subtitles: Subtitle[];
   videoId: number;
@@ -67,7 +68,7 @@ function readSubtitlePreferences() {
 }
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
-  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange }: VideoPanelProps) {
+  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange, headingAction }: VideoPanelProps) {
   const shortcuts = useShortcuts();
   const headingRef = useRef<HTMLDivElement>(null);
   useEntryMotion(headingRef, { duration: .14 });
@@ -641,7 +642,10 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
         <div>
           <h1>{video.display_name}</h1>
         </div>
-        <span className="source-badge">{video.status === "review_ready" ? "可复习" : "字幕可查看"}</span>
+        <div className="video-heading-actions">
+          <span className="source-badge">{video.status === "review_ready" ? "可复习" : "字幕可查看"}</span>
+          {headingAction}
+        </div>
       </div>
       <div ref={frameRef} className="video-frame" tabIndex={0} aria-label="视频播放器"
         onBlur={(event) => {

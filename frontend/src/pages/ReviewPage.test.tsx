@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
-import { act, type RefObject } from "react";
+import { act, type ReactNode, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,18 +12,24 @@ vi.mock("../api/client", () => ({
   getVideo: vi.fn(), getSubtitles: vi.fn(), getMarkers: vi.fn(), getAnalysisRuns: vi.fn(),
   getApiBaseUrl: () => "test-api",
   updateMarkerImportance: vi.fn(), updateMarkerJumpTime: vi.fn(), updateMarkerStatus: vi.fn(),
+  createManualQuestion: vi.fn(),
 }));
 vi.mock("../components/TopBar", () => ({ TopBar: () => null }));
 vi.mock("../components/ReviewTabs", () => ({ useReviewTabs: () => ({ register: registerReview }) }));
 vi.mock("../components/VideoPanel", () => ({
-  VideoPanel: ({ videoRef, navigationSeek }: {
-    videoRef: RefObject<HTMLVideoElement>; navigationSeek?: { seconds: number };
-  }) => <video ref={videoRef} data-seek-seconds={navigationSeek?.seconds} />,
+  VideoPanel: ({ videoRef, navigationSeek, headingAction }: {
+    videoRef: RefObject<HTMLVideoElement>; navigationSeek?: { seconds: number }; headingAction?: ReactNode;
+  }) => <section>{headingAction}<video ref={videoRef} data-seek-seconds={navigationSeek?.seconds} /></section>,
 }));
 // Existing markers mean the sidebar does not mount RecallAnalysisPanel.
 vi.mock("../components/ReviewSidebar", () => ({
-  ReviewSidebar: ({ markers }: { markers: { id: number; title: string }[] }) =>
-    <aside>{markers.map(marker => <p key={marker.id}>{marker.title}</p>)}</aside>,
+  ReviewSidebar: ({ markers, headingAction, editingMarkerId, onEditMarker }: {
+    markers: { id: number; title: string }[]; headingAction?: ReactNode;
+    editingMarkerId: number | null; onEditMarker: (id: number) => void;
+  }) => <aside data-editing-marker={editingMarkerId}>
+    {headingAction}{markers.map(marker => <p key={marker.id}>{marker.title}</p>)}<input aria-label="草稿" />
+    <button type="button" onClick={() => onEditMarker(markers[0].id)}>编辑跳转时间</button>
+  </aside>,
 }));
 
 let container: HTMLDivElement, root: Root, client: QueryClient;
@@ -39,6 +45,7 @@ const marker = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   vi.useFakeTimers();
   vi.resetAllMocks();
   focusManager.setFocused(true);
@@ -71,6 +78,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 async function render(path = "/review/51") {
@@ -140,4 +148,92 @@ it("keeps genuine failures visible, pauses background polling and refreshes on f
   await act(async () => focusManager.setFocused(true));
   await advance(10);
   expect(container.textContent).not.toContain("字幕已保存，AI 重点尚未完成。");
+});
+
+const sidebarPreference = "classroom-review-sidebar-collapsed";
+const toggle = () => container.querySelector<HTMLButtonElement>(".review-sidebar-toggle")!;
+
+it("collapses and restores without remounting the player or losing sidebar state, and transfers focus", async () => {
+  await render();
+  const sidebar = container.querySelector<HTMLElement>(".study-sidebar")!;
+  const sidebarContent = sidebar.querySelector("aside");
+  const player = container.querySelector("video")!;
+  const draft = container.querySelector<HTMLInputElement>('input[aria-label="草稿"]')!;
+  draft.value = "unfinished";
+  player.currentTime = 125;
+  player.playbackRate = 1.5;
+  player.volume = 0.4;
+  expect(sidebar.hidden).toBe(false);
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  expect(toggle().getAttribute("aria-controls")).toBe(sidebar.id);
+  for (let index = 0; index < 3; index++) {
+    act(() => toggle().click());
+    expect(sidebar.hidden).toBe(true);
+    expect(container.querySelector(".study-grid")?.classList.contains("is-sidebar-collapsed")).toBe(true);
+    expect(toggle().getAttribute("aria-label")).toBe("展开复习侧栏");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle());
+    expect(localStorage.getItem(sidebarPreference)).toBe("true");
+    act(() => toggle().click());
+    expect(sidebar.hidden).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("折叠复习侧栏");
+    expect(document.activeElement).toBe(toggle());
+    expect(localStorage.getItem(sidebarPreference)).toBe("false");
+  }
+  expect(container.querySelector("video")).toBe(player);
+  expect(container.querySelector("aside")).toBe(sidebarContent);
+  expect(container.querySelector('input[aria-label="草稿"]')).toBe(draft);
+  expect(draft.value).toBe("unfinished");
+  expect(player.currentTime).toBe(125);
+  expect(player.playbackRate).toBe(1.5);
+  expect(player.volume).toBe(0.4);
+});
+
+it.each(["true", "false", "invalid", "null", "1"])("restores only an explicitly collapsed preference (%s)", async saved => {
+  localStorage.setItem(sidebarPreference, saved);
+  await render();
+  expect(container.querySelector<HTMLElement>(".study-sidebar")!.hidden).toBe(saved === "true");
+});
+
+it("works when preference reads and writes are denied", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("denied"); });
+  await render();
+  expect(container.querySelector<HTMLElement>(".study-sidebar")!.hidden).toBe(false);
+  act(() => toggle().click());
+  expect(container.querySelector<HTMLElement>(".study-sidebar")!.hidden).toBe(true);
+  act(() => toggle().click());
+  expect(container.querySelector<HTMLElement>(".study-sidebar")!.hidden).toBe(false);
+});
+
+it.each(["Enter", " "])("keeps toggle activation (%s) away from global player shortcuts", async key => {
+  await render();
+  const globalKey = vi.fn();
+  document.addEventListener("keydown", globalKey);
+  try {
+    act(() => toggle().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    expect(globalKey).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener("keydown", globalKey);
+  }
+});
+
+it("preserves the time editor while allowing review shortcuts when it is hidden", async () => {
+  vi.mocked(api.createManualQuestion).mockResolvedValue({
+    ...marker, id: 2, analysis_mode: "question_extraction", title: "手动题目 · 2:05",
+    trigger_phrase: "MANUAL-question:test",
+  });
+  await render();
+  container.querySelector("video")!.currentTime = 125;
+  const edit = [...container.querySelectorAll("button")].find(button => button.textContent === "编辑跳转时间")!;
+  act(() => edit.click());
+  act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true })));
+  expect(api.createManualQuestion).not.toHaveBeenCalled();
+  act(() => toggle().click());
+  act(() => toggle().click());
+  expect(container.querySelector("aside")?.getAttribute("data-editing-marker")).toBe("1");
+  act(() => toggle().click());
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true })));
+  expect(api.createManualQuestion).toHaveBeenCalledWith(51, 125000);
+  expect(container.querySelector<HTMLElement>(".study-sidebar")!.hidden).toBe(true);
 });
