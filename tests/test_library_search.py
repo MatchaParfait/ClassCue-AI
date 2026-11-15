@@ -37,7 +37,7 @@ def test_all_four_sources_are_fused_without_losing_evidence_or_inventing_time(fi
     assert evidence["subtitles"]["evidence_type"] == "asr_transcript"
     assert evidence["subtitles"]["record_id"] == 1
     transcript = call(f, "read_transcript", video_id=identity, **timed["context_range"])
-    assert transcript["items"][0]["text"] == "这里说明自注意力的计算。"
+    assert transcript["items"][0][2] == "这里说明自注意力的计算。"
     catalog = next(item for item in found["items"] if item["sources"] == ["catalog"])
     assert catalog["position_seconds"] is None and catalog["context_range"] is None
     assert parse_qs(urlparse(catalog["play_url"]).query)["start_ms"] == ["0"]

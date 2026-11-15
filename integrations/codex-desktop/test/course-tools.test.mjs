@@ -60,3 +60,20 @@ test("missing connection never guesses a library or launches a program", async t
   await assert.rejects(callCourseTool("list_courses", {}, { CLASSCUE_CODEX_CONNECTION_FILE: "relative.json" }),
     /设置无效/);
 });
+
+test("bulk reads advertise full transcript and multi-video analysis with matching output capacity", () => {
+  const transcript = courseTools.find(t => t.name === "read_transcript");
+  assert.deepEqual(transcript.inputSchema.required, ["video_id"]);
+  assert.equal(transcript.inputSchema.properties.limit.default, 10000);
+  assert.equal(transcript.outputSchema.properties.items.maxItems, 10000);
+  assert.equal(transcript.inputSchema.properties.format.default, "compact");
+  assert.equal(transcript.inputSchema.properties.max_chars.default, 32000);
+  assert.equal(transcript.outputSchema.oneOf[0].properties.items.items.maxItems, 3);
+  const analysis = courseTools.find(t => t.name === "read_analysis");
+  assert.deepEqual(analysis.inputSchema.oneOf,
+    ["video_id", "video_ids", "course_id"].map(name => ({ required: [name] })));
+  assert.equal(analysis.inputSchema.properties.limit.default, 1000);
+  assert.equal(analysis.outputSchema.properties.items.maxItems, 1000);
+  assert.deepEqual(analysis.outputSchema.properties.video_id.type, ["integer", "null"]);
+  assert.ok(analysis.outputSchema.properties.items.items.required.includes("video_id"));
+});

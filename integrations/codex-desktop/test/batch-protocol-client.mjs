@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const [connection, videoId] = process.argv.slice(2);
+const [connection, videoId, ...bulkVideoIds] = process.argv.slice(2);
 const client = new Client({ name: "batch-protocol-test", version: "1.0.0" });
 const transport = new StdioClientTransport({
   command: process.execPath, args: [fileURLToPath(new URL("../server.bundle.mjs", import.meta.url))],
@@ -134,6 +134,25 @@ try {
   assert.equal(semanticSearch.isError, undefined);
   evidence.semanticRetrieval = semanticSearch.structuredContent.items[0].evidence[0].text === "会考，必须掌握"
     && semanticSearch.structuredContent.semantic_coverage.indexed_videos === 1;
+  const bulkTranscript = await call("read_transcript", { video_id: Number(bulkVideoIds[0]) });
+  assert.equal(bulkTranscript.isError, undefined);
+  assert.deepEqual(JSON.parse(bulkTranscript.content[0].text), bulkTranscript.structuredContent);
+  evidence.bulkTranscript = bulkTranscript.structuredContent.items.length === 1014
+    && bulkTranscript.structuredContent.has_more === false
+    && bulkTranscript.structuredContent.items[1013][2] === "课堂原文1013";
+  const detailed = await call("read_transcript", {
+    video_id: Number(bulkVideoIds[0]), format: "detailed", start_seconds: 0, end_seconds: 2,
+  });
+  assert.equal(detailed.isError, undefined);
+  assert.equal(detailed.structuredContent.items[0].segment_id, 1);
+  assert.equal(detailed.structuredContent.items[0].end_seconds, 3.55);
+  const bulkAnalysis = await call("read_analysis", {
+    video_ids: bulkVideoIds.map(Number), analysis_mode: "question_extraction",
+  });
+  assert.equal(bulkAnalysis.isError, undefined);
+  evidence.bulkAnalysis = bulkAnalysis.structuredContent.items.length === 70
+    && bulkAnalysis.structuredContent.has_more === false
+    && new Set(bulkAnalysis.structuredContent.items.map(item => item.video_id)).size === 2;
   assert.ok(Object.entries(evidence).every(([key, value]) => key === "version" || value === true));
   console.log(JSON.stringify(evidence));
 } finally {

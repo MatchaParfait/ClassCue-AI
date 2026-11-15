@@ -14,9 +14,14 @@ from threading import Thread
 from PIL import Image
 import pytest
 
+from classcue.core import TranscriptSegment
+from tests.test_course_tools import fixture, video, call
+
 
 @pytest.mark.skipif(not os.getenv("CLASSCUE_TEST_CODEX_EXECUTABLE"), reason="isolated native Codex opt-in")
-def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
+@pytest.mark.parametrize("tool_output_token_limit", [2000, 10000])
+def test_native_codex_receives_images_and_complete_compact_transcript_in_model_input(
+        tmp_path, fixture, tool_output_token_limit):
     node = os.getenv("CODEX_MCP_NODE_PATH") or shutil.which("node")
     if not node:
         pytest.skip("Node is required")
@@ -33,12 +38,25 @@ def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
         Image.new("RGB", (160, 96), color).save(output, format="JPEG")
         images[name] = base64.b64encode(output.getvalue()).decode("ascii")
     (application / "images.json").write_text(json.dumps(images), encoding="utf-8")
+    identity = video(fixture, "synthetic-transcript")
+    fixture.store.mark_transcribed(identity, [
+        TranscriptSegment(i + 1, i * 100, (i + 1) * 100, f"课堂原文{i}") for i in range(1014)])
+    transcript = call(fixture, "read_transcript", video_id=identity)
+    detailed = call(fixture, "read_transcript", video_id=identity, format="detailed", max_chars=200000)
+    assert transcript["returned_count"] == 1014 and not transcript["has_more"]
+    assert len(json.dumps(detailed, ensure_ascii=False)) > 40000
+    (application / "transcript.json").write_text(
+        json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
     (application / "scripts/codex_course_tools.py").write_text(
         "import json, sys\nfrom pathlib import Path\n"
         "name = sys.argv[2]\n"
         "args = json.load(sys.stdin)\n"
         "assert args == ({'video_id': 1, 'slide_id': 2} if name == 'read_slide' else "
-        "{'video_id': 1, 'start_seconds': 0.2})\n"
+        "({'video_id': 1, 'start_seconds': 0.2} if name == 'read_video_frame' else {'video_id': 1}))\n"
+        "if name == 'read_transcript':\n"
+        "    print(json.dumps({'result': json.loads((Path(__file__).resolve().parents[1] / 'transcript.json')"
+        ".read_text(encoding='utf-8'))}, ensure_ascii=False))\n"
+        "    sys.exit(0)\n"
         "images = json.loads((Path(__file__).resolve().parents[1] / 'images.json').read_text())\n"
         "result = {'library_id': 'synthetic', 'video_id': 1, 'image': "
         "{'mime_type': 'image/jpeg', 'data': images[name], 'width': 160, 'height': 96}}\n"
@@ -64,7 +82,8 @@ def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
             if len(requests) == 1:
                 items = []
                 for name, args in [("read_slide", {"video_id": 1, "slide_id": 2}),
-                                   ("read_video_frame", {"video_id": 1, "start_seconds": 0.2})]:
+                                   ("read_video_frame", {"video_id": 1, "start_seconds": 0.2}),
+                                   ("read_transcript", {"video_id": 1})]:
                     namespace = next((tool["name"] for tool in payload["tools"]
                                       if tool["type"] == "namespace"
                                       and any(child["name"] == name for child in tool["tools"])), None)
@@ -106,6 +125,7 @@ def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
         'model = "gpt-5.4"',
         'model_provider = "synthetic"',
         'approval_policy = "never"',
+        f'tool_output_token_limit = {tool_output_token_limit}',
         'features.remote_plugin = false',
         '[model_providers.synthetic]',
         'name = "Local synthetic transport test"',
@@ -138,7 +158,7 @@ def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
     # Inspect what the host actually sends onward, not just the raw MCP response.
     inputs = requests[-1]["input"]
     outputs = [item for item in inputs if item.get("type") == "function_call_output"]
-    assert len(outputs) == 2, result.stdout + result.stderr
+    assert len(outputs) == 3, result.stdout + result.stderr
     for name, expected in images.items():
         output = next(item["output"] for item in outputs if item["call_id"] == "call_" + name)
         assert isinstance(output, list), f"{name} lost image content: {output}"
@@ -150,3 +170,13 @@ def test_native_codex_receives_slide_and_frame_pixels_in_model_input(tmp_path):
         assert len(metadata_lines) == 1
         metadata = json.loads(metadata_lines[0])
         assert metadata["image"] == {"mime_type": "image/jpeg", "width": 160, "height": 96}
+    output = next(item["output"] for item in outputs if item["call_id"] == "call_read_transcript")
+    parts = [output] if isinstance(output, str) else [
+        part["text"] for part in output if part.get("type") == "input_text"]
+    if tool_output_token_limit == 2000:
+        assert any("truncated" in part for part in parts)
+        return
+    assert all("truncated" not in part for part in parts)
+    records = [line for part in parts for line in part.splitlines() if line.startswith("{")]
+    assert len(records) == 1
+    assert json.loads(records[0]) == transcript

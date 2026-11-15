@@ -26,6 +26,7 @@ JOB_TYPE = "course_transcribe"
 SEQUENCE_TYPE = "course_sequence"
 ACTIVE = {"queued", "running", "resource_paused"}
 MAX_INTEGER = (1 << 53) - 1
+READ_PAGE_BYTES = 512 * 1024
 
 
 class Arguments(BaseModel):
@@ -82,14 +83,17 @@ class Video(Arguments):
 
 
 class Read(Video):
-    start_seconds: float = Field(ge=0, le=1e10, allow_inf_nan=False, strict=True)
-    end_seconds: float = Field(gt=0, le=1e10, allow_inf_nan=False, strict=True)
+    start_seconds: float = Field(default=0, ge=0, le=1e10, allow_inf_nan=False, strict=True)
+    end_seconds: float | None = Field(default=None, gt=0, le=1e10, allow_inf_nan=False, strict=True)
+    limit: int = Field(default=10000, ge=1, le=10000, strict=True)
+    format: Literal["compact", "detailed"] = "compact"
+    max_chars: int = Field(default=32000, ge=1000, le=200000, strict=True)
     offset: int = Field(default=0, ge=0, le=MAX_INTEGER, strict=True)
     transcript_version: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def interval(self):
-        if self.end_seconds <= self.start_seconds:
+        if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
             raise ValueError("结束时间必须晚于开始时间")
         if self.offset and not self.transcript_version:
             raise ValueError("继续读取需提供上次返回的 transcript_version")
@@ -117,10 +121,20 @@ class SlideImage(Video):
     slide_id: int = Field(gt=0, le=MAX_INTEGER, strict=True)
 
 
-class AnalysisPage(Video):
+class AnalysisPage(Arguments):
+    video_id: int | None = Field(default=None, gt=0, le=MAX_INTEGER, strict=True)
+    video_ids: list[Annotated[int, Field(strict=True, gt=0, le=MAX_INTEGER)]] | None = Field(
+        default=None, min_length=1, max_length=500)
+    course_id: str | None = Field(default=None, min_length=1, max_length=100)
     analysis_mode: ModeId | None = None
-    limit: int = Field(default=20, ge=1, le=50, strict=True)
+    limit: int = Field(default=1000, ge=1, le=1000, strict=True)
     offset: int = Field(default=0, ge=0, le=MAX_INTEGER, strict=True)
+
+    @model_validator(mode="after")
+    def target(self):
+        if sum(value is not None for value in (self.video_id, self.video_ids, self.course_id)) != 1:
+            raise ValueError("请只提供 video_id、video_ids 或 course_id 中的一项")
+        return self
 
 
 class JobsPage(Arguments):
@@ -310,6 +324,31 @@ class CourseTools:
         page = items[args.offset:args.offset + args.limit]
         return {"total": len(items), "items": page, "has_more": args.offset + len(page) < len(items),
                 "next_offset": args.offset + len(page) if args.offset + len(page) < len(items) else None}
+
+    @staticmethod
+    def _read_page(items, args, *, metadata=None):
+        # Bound serialized records, including timestamps and JSON escaping, rather than subtitle text alone.
+        page, size = [], 2
+        max_chars = getattr(args, "max_chars", None)
+        envelope = {**(metadata or {}), "total": len(items), "items": [], "has_more": False,
+                    "next_offset": max(len(items), 1000), "returned_count": args.limit}
+        chars = len(json.dumps(envelope, ensure_ascii=False).encode("utf-16-le")) // 2
+        for item in items[args.offset:args.offset + args.limit]:
+            serialized = json.dumps(item, ensure_ascii=False)
+            item_size = len(serialized.encode("utf-8")) + 2
+            item_chars = len(serialized.encode("utf-16-le")) // 2 + 2
+            if size + item_size > READ_PAGE_BYTES or (max_chars is not None and chars + item_chars > max_chars):
+                if not page:
+                    raise ValueError("单条资料或元数据超过返回上限，请缩小范围或提高 max_chars")
+                break
+            page.append(item)
+            size += item_size
+            chars += item_chars
+        following = args.offset + len(page)
+        if max_chars is not None and chars > max_chars:
+            raise ValueError("元数据超过 max_chars，请提高字符预算")
+        return {"total": len(items), "returned_count": len(page), "items": page, "has_more": following < len(items),
+                "next_offset": following if following < len(items) else None}
 
     def list_courses(self, args):
         with self.store.connect() as db:
@@ -658,9 +697,18 @@ class CourseTools:
             return {"library_id": library_id, **result, "image": image}
 
     def read_analysis(self, args):
-        self._video(args.video_id)
-        rows = self.store.list_markers(args.video_id, args.analysis_mode)
-        items = [{"marker_id": row["id"], "analysis_mode": row["analysis_mode"],
+        videos = self._videos(args.course_id) if args.course_id is not None else [
+            self._video(identity) for identity in sorted(set(args.video_ids or [args.video_id]))]
+        if len(videos) > 500:
+            raise ValueError("一次最多读取 500 个视频的分析，请用 video_ids 限定范围")
+        items, runs, summaries = [], [], []
+        for video in videos:
+            identity = video["id"]
+            name = video["display_name"] or video["filename"]
+            rows = self.store.list_markers(identity, args.analysis_mode)
+            summaries.append({"video_id": identity, "video_name": name, "total": len(rows)})
+            items.extend([{"video_id": identity, "video_name": name,
+                  "marker_id": row["id"], "analysis_mode": row["analysis_mode"],
                   "start_seconds": row["start_ms"] / 1000, "end_seconds": row["end_ms"] / 1000,
                   "title": row["title"][:500], "note": row["note"][:1500],
                   "source_quote": row["source_quote"][:1500],
@@ -668,15 +716,16 @@ class CourseTools:
                   "review_status": row["review_status"], "source": "manual" if row["trigger_phrase"].startswith("MANUAL-") else "analysis",
                   "jump_seconds": (row["user_start_ms"] if row["user_start_ms"] is not None else row["start_ms"]) / 1000,
                   "importance": row["importance"],
-                  "play_url": self._url(args.video_id, (row["user_start_ms"] if row["user_start_ms"] is not None
+                  "play_url": self._url(identity, (row["user_start_ms"] if row["user_start_ms"] is not None
                                                         else row["start_ms"]) / 1000)}
-                 for row in rows]
-        with self.store.connect() as db:
-            runs = db.execute("SELECT analysis_mode,status,candidate_count,updated_at FROM video_analysis_runs "
-                              "WHERE video_id=? ORDER BY analysis_mode", (args.video_id,)).fetchall()
-        return {"video_id": args.video_id, **self._page(items, args),
-                "analysis_runs": [dict(row) for row in runs if not args.analysis_mode
-                                  or row["analysis_mode"] == args.analysis_mode],
+                 for row in rows])
+            with self.store.connect() as db:
+                video_runs = db.execute("SELECT analysis_mode,status,candidate_count,updated_at FROM video_analysis_runs "
+                                       "WHERE video_id=? ORDER BY analysis_mode", (identity,)).fetchall()
+            runs.extend({"video_id": identity, **dict(row)} for row in video_runs
+                        if not args.analysis_mode or row["analysis_mode"] == args.analysis_mode)
+        return {"video_id": args.video_id, **self._read_page(items, args),
+                "videos": summaries, "analysis_runs": runs,
                 "evidence_type": "saved_analysis"}
 
     def list_jobs(self, args):
@@ -718,21 +767,20 @@ class CourseTools:
         if args.transcript_version and args.transcript_version != digest:
             raise ValueError("字幕已变化，请从 offset=0 重新读取")
         matching = [s for s in segments if s.end_ms > args.start_seconds * 1000
-                    and s.start_ms < args.end_seconds * 1000]
-        page, size = [], 0
-        for s in matching[args.offset:]:
-            if len(page) >= 100 or size + len(s.text) > 12000:
-                if not page:
-                    raise ValueError("单句字幕过长，无法在本工具的返回上限内读取")
-                break
-            page.append({"segment_id": s.id, "start_seconds": s.start_ms / 1000,
-                         "end_seconds": s.end_ms / 1000, "text": s.text})
-            size += len(s.text)
-        following = args.offset + len(page)
-        return {"video_id": args.video_id, "video_name": video["display_name"] or video["filename"],
-                "has_subtitles": bool(segments), "transcript_version": digest, "items": page,
-                "has_more": following < len(matching), "next_offset": following if following < len(matching) else None,
-                "play_url": self._url(args.video_id, args.start_seconds)}
+                    and (args.end_seconds is None or s.start_ms < args.end_seconds * 1000)]
+        metadata = {"video_id": args.video_id, "video_name": video["display_name"] or video["filename"],
+                    "has_subtitles": bool(segments), "transcript_version": digest, "format": args.format,
+                    "play_url": self._url(args.video_id, args.start_seconds)}
+        if args.format == "compact":
+            metadata["columns"] = ["start_seconds", "end_seconds", "text"]
+            last_seek_second = max(0, (video["duration_ms"] - 1) // 1000)
+            items = [[min((s.start_ms + 500) // 1000, last_seek_second),
+                      (s.end_ms + 500) // 1000, s.text] for s in matching]
+        else:
+            items = [{"segment_id": s.id, "start_seconds": s.start_ms / 1000,
+                      "end_seconds": s.end_ms / 1000, "text": s.text} for s in matching]
+        return {**metadata, **self._read_page(
+            items, args, metadata={"library_id": self.provider.library_id(), **metadata})}
 
     def open_video(self, args):
         video = self._video(args.video_id)

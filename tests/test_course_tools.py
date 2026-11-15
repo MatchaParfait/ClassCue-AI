@@ -112,15 +112,113 @@ def test_read_bounded_continuation_and_changed_subtitles(fixture):
     identity = video(f, "长字幕")
     segments = [TranscriptSegment(i + 1, i * 100, (i + 1) * 100, "中" * 200) for i in range(200)]
     f.store.mark_transcribed(identity, segments)
-    first = call(f, "read_transcript", video_id=identity, start_seconds=0, end_seconds=100)
+    first = call(f, "read_transcript", video_id=identity, start_seconds=0, end_seconds=100,
+                 limit=60, format="detailed")
     assert first["has_more"] and len(first["items"]) == 60
     second = call(f, "read_transcript", video_id=identity, start_seconds=0, end_seconds=100,
-                  offset=first["next_offset"], transcript_version=first["transcript_version"])
+                  offset=first["next_offset"], transcript_version=first["transcript_version"], format="detailed")
     assert second["items"][0]["segment_id"] == 61
     f.store.mark_transcribed(identity, [TranscriptSegment(1, 0, 1000, "变化")])
     with pytest.raises(ValueError, match="字幕已变化"):
         call(f, "read_transcript", video_id=identity, start_seconds=0, end_seconds=100,
              offset=60, transcript_version=first["transcript_version"])
+
+
+def test_read_full_hour_transcript_in_one_call_and_keep_range_boundaries(fixture):
+    f = fixture
+    identity = f.store.create_video("full-hour", "full-hour.mp4", str(f.root / "full-hour.mp4"),
+                                    "unused.wav", 3600000)
+    segments = [TranscriptSegment(i + 1, i * 3550, (i + 1) * 3550,
+                                  f"课堂原文{i}") for i in range(1014)]
+    f.store.mark_transcribed(identity, segments)
+    result = call(f, "read_transcript", video_id=identity)
+    assert result["total"] == result["returned_count"] == 1014
+    assert not result["has_more"] and result["next_offset"] is None
+    assert result["columns"] == ["start_seconds", "end_seconds", "text"]
+    assert [item[2] for item in result["items"]] == [s.text for s in segments]
+    assert len(json.dumps(result, ensure_ascii=False).encode("utf-16-le")) // 2 <= 32000
+    part = call(f, "read_transcript", video_id=identity, start_seconds=1, end_seconds=4)
+    assert [item[2] for item in part["items"]] == [s.text for s in segments[:2]]
+    assert part["items"][0][0] == 0 and part["items"][-1][1] == 7
+    tail = call(f, "read_transcript", video_id=identity, start_seconds=3599)
+    assert [item[2] for item in tail["items"]] == [segments[-1].text]
+
+
+def test_compact_rounds_seconds_but_keeps_original_filtering_text_and_detailed_identity(fixture):
+    f = fixture
+    identity = video(f, "原始精度")
+    segments = [TranscriptSegment(11, 1499, 1501, " 原文\n\"\\ "),
+                TranscriptSegment(23, 2001, 2400, "短句")]
+    f.store.mark_transcribed(identity, segments)
+    compact = call(f, "read_transcript", video_id=identity)
+    assert compact["items"] == [[1, 2, segments[0].text], [2, 2, "短句"]]
+    detailed = call(f, "read_transcript", video_id=identity, format="detailed")
+    assert detailed["items"] == [
+        {"segment_id": s.id, "start_seconds": s.start_ms / 1000,
+         "end_seconds": s.end_ms / 1000, "text": s.text} for s in segments]
+    assert detailed["transcript_version"] == compact["transcript_version"]
+    assert "columns" not in detailed and detailed["format"] == "detailed"
+    # Rounded ranges are display values; the exact intersection still selects the short original sentence.
+    part = call(f, "read_transcript", video_id=identity, start_seconds=2.1, end_seconds=2.2)
+    assert part["items"] == [[2, 2, "短句"]]
+    assert [(s.id, s.start_ms, s.end_ms, s.text) for s in f.store.get_segments(identity)] == [
+        (s.id, s.start_ms, s.end_ms, s.text) for s in segments]
+
+
+def test_transcript_character_budget_has_complete_json_and_lossless_continuation(fixture):
+    f = fixture
+    identity = video(f, "字符预算")
+    texts = [f"原文{i} " + '"\\\n\U0001f600' * 12 for i in range(40)]
+    f.store.mark_transcribed(identity, [
+        TranscriptSegment(i + 1, i * 1000, (i + 1) * 1000, text) for i, text in enumerate(texts)])
+    collected, args = [], {"video_id": identity, "max_chars": 1000}
+    while True:
+        result = call(f, "read_transcript", **args)
+        assert len(json.dumps(result, ensure_ascii=False).encode("utf-16-le")) // 2 <= 1000
+        assert result["returned_count"] == len(result["items"]) > 0
+        collected.extend(result["items"])
+        if not result["has_more"]:
+            break
+        assert result["next_offset"] == len(collected) < result["total"]
+        args.update(offset=result["next_offset"], transcript_version=result["transcript_version"])
+    assert [item[2] for item in collected] == texts
+
+
+def test_compact_last_subsecond_sentence_still_has_a_valid_video_seek_time(fixture):
+    f = fixture
+    identity = video(f, "末尾短句")
+    f.store.mark_transcribed(identity, [TranscriptSegment(1, 119600, 119900, "结束")])
+    result = call(f, "read_transcript", video_id=identity)
+    assert result["items"] == [[119, 120, "结束"]]
+    assert call(f, "open_video", video_id=identity, start_seconds=result["items"][0][0])["navigation"] == "requested"
+
+
+def test_large_transcript_continues_only_at_serialized_budget_without_losing_text(fixture, monkeypatch):
+    f = fixture
+    identity = video(f, "字节边界")
+    segments = [TranscriptSegment(i + 1, i * 1000, (i + 1) * 1000,
+                                  '原文"\\\n' * 8) for i in range(15)]
+    f.store.mark_transcribed(identity, segments)
+    monkeypatch.setattr(tools, "READ_PAGE_BYTES", 700)
+    collected, args = [], {"video_id": identity}
+    while True:
+        result = call(f, "read_transcript", **args)
+        assert len(json.dumps(result["items"], ensure_ascii=False).encode("utf-8")) <= 700
+        collected.extend(result["items"])
+        if not result["has_more"]:
+            break
+        assert result["items"] and result["next_offset"] == len(collected)
+        args.update(offset=result["next_offset"], transcript_version=result["transcript_version"])
+    assert [item[2] for item in collected] == [s.text for s in segments]
+    monkeypatch.setattr(tools, "READ_PAGE_BYTES", 10)
+    with pytest.raises(ValueError, match="单条资料"):
+        call(f, "read_transcript", video_id=identity)
+
+
+def test_read_missing_subtitles_does_not_start_processing(fixture):
+    result = call(fixture, "read_transcript", video_id=video(fixture, "尚无字幕"))
+    assert not result["has_subtitles"] and result["items"] == [] and result["total"] == 0
+    assert not result["has_more"] and fixture.store.list_active_jobs() == []
 
 
 def test_root_search_keeps_match_in_long_snippet_and_paginates(fixture):
@@ -335,6 +433,13 @@ def test_legacy_terminal_job_does_not_show_video_as_still_running(fixture):
     ("read_transcript", {"video_id": 1, "start_seconds": 10, "end_seconds": 5}),
     ("read_transcript", {"video_id": 1, "start_seconds": float("inf"), "end_seconds": 5}),
     ("read_transcript", {"video_id": 1, "start_seconds": 0, "end_seconds": 5, "offset": 1}),
+    ("read_transcript", {"video_id": 1, "limit": 10001}),
+    ("read_transcript", {"video_id": 1, "format": "unknown"}),
+    ("read_transcript", {"video_id": 1, "max_chars": 999}),
+    ("read_analysis", {}),
+    ("read_analysis", {"video_id": 1, "video_ids": [1]}),
+    ("read_analysis", {"course_id": "root", "video_ids": [1]}),
+    ("read_analysis", {"video_ids": [True]}),
     ("list_courses", {"limit": True}),
 ])
 def test_invalid_arguments(fixture, tool, args):

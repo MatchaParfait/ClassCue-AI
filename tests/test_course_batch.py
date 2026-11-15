@@ -270,6 +270,19 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     ids = register_library_videos(batch, count=1)
     from classcue.study_bookmarks import StudyBookmarkStore
     StudyBookmarkStore(batch.store).create(ids[0], 200, "自注意力：Q/K/V 计算示例")
+    from classcue.core import TranscriptSegment
+    bulk_ids = []
+    for index in range(2):
+        identity = batch.store.create_video(
+            f"bulk-{index}", f"bulk-{index}.mp4", str(batch.root / f"bulk-{index}.mp4"),
+            "unused.wav", 3600000)
+        bulk_ids.append(identity)
+        batch.store.mark_transcribed(identity, [
+            TranscriptSegment(i + 1, i * 3550, (i + 1) * 3550, f"课堂原文{i}")
+            for i in range(1014)])
+        for question in range(35):
+            batch.store.add_marker(identity, question * 1000, question * 1000 + 500,
+                                   f"合成例题{question}", "", "原句", "例题", 0.9, "question_extraction")
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
@@ -300,19 +313,20 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     }), encoding="utf-8")
     try:
         result = subprocess.run(
-            [node, str(client_script), str(connection_file), str(ids[0])],
+            [node, str(client_script), str(connection_file), str(ids[0]), *map(str, bulk_ids)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         evidence = json.loads(result.stdout)
         assert evidence == {
-            "version": "0.13.0", "preview": True, "completed": True,
+            "version": "0.14.0", "preview": True, "completed": True,
             "reused": True, "validationError": True, "requestConflict": True,
             "sequenceCompleted": True, "sequenceReused": True,
             "retrieval": True, "nativeImages": True, "analysis": True,
             "phoneticRetrieval": True,
             "jobDiscovery": True, "processingStatus": True, "bookmarks": True,
             "semanticSetup": True, "semanticReused": True, "semanticRetrieval": True,
+            "bulkTranscript": True, "bulkAnalysis": True,
         }
         assert len(batch.asr) == len(batch.ai) == 1
     finally:

@@ -208,6 +208,59 @@ def test_analysis_paging_manual_source_and_completed_empty_run(retrieval):
     assert first["analysis_runs"][0]["candidate_count"] == 0
 
 
+def test_read_week_analysis_in_one_call_with_per_video_empty_and_missing_status(retrieval):
+    f = retrieval
+    folder = f.store.create_folder("目标课程")
+    child = f.store.create_folder("本周", folder)
+    one, two = video(f, "第一讲", folder), video(f, "第二讲", child)
+    empty, missing = video(f, "已提取无题", child), video(f, "尚未提取", child)
+    outside = video(f, "其他课程")
+    for identity in (one, two, outside):
+        for index in range(35):
+            f.store.add_marker(identity, index * 1000, index * 1000 + 500,
+                               f"合成题目{index}", "", "合成原句", "例题", 0.9, "question_extraction")
+        f.store.add_marker(identity, 50000, 51000, "其他方案", "", "", "", 0.9, "medium_recall")
+    with f.store.connect() as db:
+        for identity, count in ((one, 35), (two, 35), (empty, 0)):
+            db.execute("INSERT INTO video_analysis_runs(video_id,analysis_mode,status,candidate_count) "
+                       "VALUES(?,'question_extraction','completed',?)", (identity, count))
+    selected = [one, two, empty, missing]
+    result = call(f, "read_analysis", video_ids=[*selected, one], analysis_mode="question_extraction")
+    assert result["video_id"] is None and result["total"] == 70 and len(result["items"]) == 70
+    assert not result["has_more"] and result["next_offset"] is None
+    assert {row["video_id"] for row in result["videos"]} == set(selected)
+    assert {row["video_id"] for row in result["items"]} == {one, two}
+    assert all(row["video_name"] and row["source"] == "analysis" for row in result["items"])
+    assert {row["video_id"]: row["candidate_count"] for row in result["analysis_runs"]} == {
+        one: 35, two: 35, empty: 0}
+    scoped = call(f, "read_analysis", course_id=f"folder:{folder}", analysis_mode="question_extraction")
+    assert scoped["items"] == result["items"]
+    assert f.store.list_active_jobs() == []
+
+
+def test_analysis_byte_budget_continuation_preserves_video_sources(retrieval, monkeypatch):
+    import classcue.course_tools as tools
+    f = retrieval
+    ids = [video(f, "讲次一"), video(f, "讲次二")]
+    for identity in ids:
+        f.store.create_manual_question(identity, 1000)
+        f.store.create_manual_question(identity, 2000)
+    monkeypatch.setattr(tools, "READ_PAGE_BYTES", 800)
+    rows, offset = [], 0
+    while True:
+        result = call(f, "read_analysis", video_ids=ids, offset=offset)
+        assert len(json.dumps(result["items"], ensure_ascii=False).encode("utf-8")) <= 800
+        rows.extend(result["items"])
+        if not result["has_more"]:
+            break
+        assert result["next_offset"] > offset
+        offset = result["next_offset"]
+    assert len(rows) == 4 and len({row["marker_id"] for row in rows}) == 4
+    assert {row["video_id"] for row in rows} == set(ids)
+    with pytest.raises(KeyError):
+        call(f, "read_analysis", video_ids=[ids[0], 999999])
+
+
 def test_list_jobs_filters_before_pagination_and_does_not_return_private_request(retrieval):
     f = retrieval
     identity = video(f, "任务")

@@ -1,10 +1,10 @@
 # Codex 可选配套：安装与更新
 
 ClassCue APP 和 Codex 插件在同一仓库维护，插件位于
-`integrations/codex-desktop/`，当前版本为 `0.11.0`。
+`integrations/codex-desktop/`，当前版本为 `0.14.0`。
 插件不是 APP 的运行依赖。普通用户直接使用 APP 即可，无需安装 Codex、Node.js 或插件。
 
-插件包含 19 个课程工具、4 个讨论与界面工具，以及两个学习 Skill。
+插件包含 23 个课程工具、4 个讨论与界面工具，以及两个学习 Skill。
 能力与调用示例见[课程工具](codex-course-tools.md)；
 原题和课堂片段的持久讨论见[桌面讨论](codex-desktop-bridge.md)。
 

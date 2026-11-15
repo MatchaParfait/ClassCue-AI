@@ -21,7 +21,7 @@ test("shipped MCP works without node_modules and rereads APP setup without resta
   const client = new Client({ name: "synthetic-package-test", version: "1" });
   t.after(async () => { await client.close(); await rm(root, { recursive: true, force: true }); });
   await client.connect(transport);
-  assert.equal(client.getServerVersion().version, "0.13.0");
+  assert.equal(client.getServerVersion().version, "0.14.0");
   const tools = (await client.listTools()).tools;
   assert.equal(tools.length, 27);
   assert.equal(tools.find(tool => tool.name === "search_library").annotations.readOnlyHint, true);

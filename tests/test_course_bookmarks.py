@@ -29,7 +29,7 @@ def test_user_note_finds_video_and_readable_subtitle_range_without_transcription
     assert query["start_ms"] == ["14220"]
     assert query["library_id"] == [found["library_id"]]
     transcript = call(f, "read_transcript", video_id=identity, **item["context_range"])
-    assert transcript["items"][0]["text"] == "这里比较注意力机制的计算。"
+    assert transcript["items"][0][2] == "这里比较注意力机制的计算。"
     assert f.store.list_active_jobs() == []
     assert repo.bookmarks()[0]["note"] == item["note"]
 
