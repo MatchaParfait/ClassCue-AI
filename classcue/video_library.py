@@ -16,6 +16,7 @@ from filelock import FileLock
 import classcue.asr_storage as asr_storage
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
+from classcue.video_import_control import ImportOperation
 
 
 DUPLICATE_NOTICE = "重复视频已复用，保留原视频库归属和来源文件"
@@ -61,9 +62,10 @@ def video_filename(value: str | None, source: Path) -> str:
     return name
 
 
-def hash_video_source(store: VideoStore, source: Path) -> tuple[str, os.stat_result]:
+def hash_video_source(store: VideoStore, source: Path,
+                      operation: ImportOperation | None = None) -> tuple[str, os.stat_result]:
     before = source.stat()
-    digest = store.file_hash(source)
+    digest = operation.file_hash(source) if operation else store.file_hash(source)
     if video_pipeline._file_identity(before) != video_pipeline._file_identity(source.stat()):
         raise ValueError("视频在读取期间发生变化，请重新导入，原文件已保留")
     return digest, before
@@ -211,7 +213,10 @@ def register_managed_video(
     _verified_source: tuple[str, os.stat_result] | None = None,
     _consume_upload: bool = False,
     rename: bool = False,
+    operation: ImportOperation | None = None,
 ) -> tuple[int, Path, bool, str | None]:
+    if operation:
+        operation.checkpoint()
     source = Path(raw_path).expanduser().absolute()
     if source.resolve() != source or source.is_symlink():
         raise ValueError("请使用真实视频文件，不能移动符号链接或目录联接中的文件")
@@ -228,17 +233,22 @@ def register_managed_video(
 
     # Serialize registration and renaming, including clients in another process.
     with FileLock(str(Path(store.path).parent / "video-library.lock"), timeout=30):
+        if operation:
+            operation.checkpoint()
         current = store.get_video_by_path(source)
         if current and source.is_relative_to(library_dir) and name == source.name and validate_content is None and _verified_source is None:
             video_id, path, existed = video_pipeline.register_local_video(
                 store, source, audio_dir, secondary_only=secondary_only,
+                **({"_on_registered": operation.committed, "_before_commit": operation.begin_commit} if operation else {}),
             )
             if on_registered:
                 on_registered(video_id)
+            if operation:
+                operation.committed(video_id, path, existed)
             return video_id, path, existed, None
 
         if _verified_source is None:
-            digest, before = hash_video_source(store, source)
+            digest, before = hash_video_source(store, source, operation)
         else:
             digest, verified_source_stat = _verified_source
             before = source.stat()
@@ -250,19 +260,27 @@ def register_managed_video(
         if existing and not rename:
             managed = Path(existing["video_path"])
             if managed.is_relative_to(library_dir) and managed.is_file():
-                if managed.resolve() != managed or hash_video_source(store, managed)[0] != digest:
+                if managed.resolve() != managed or hash_video_source(store, managed, operation)[0] != digest:
                     raise ValueError("已有视频库文件校验失败，来源文件已保留")
+                if operation:
+                    operation.begin_commit()
                 if existing["is_secondary"] and not secondary_only:
                     store.promote_secondary_video(int(existing["id"]))
                 if on_registered:
                     on_registered(int(existing["id"]))
+                if operation:
+                    operation.committed(int(existing["id"]), managed, True)
                 return int(existing["id"]), managed, True, DUPLICATE_NOTICE
             name = video_filename(existing["filename"], Path(existing["filename"]))
         destination = library_dir / digest / name
+        restored = bool(existing and not Path(existing["video_path"]).is_file() and not rename)
         verified_stat = before
         if destination.parent.resolve() != destination.parent:
             raise ValueError("视频库中的目标目录不能是符号链接或目录联接")
+        new_directory = not destination.parent.exists()
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if operation and new_directory:
+            operation.own(destination.parent, directory=True, recursive=False)
         created = False
         if destination == source and destination.name != source.name:
             intermediate = source.with_name(f".rename-{uuid4().hex}.tmp")
@@ -276,7 +294,8 @@ def register_managed_video(
         if destination != source:
             if destination.exists():
                 verified_stat = destination.stat()
-                if destination.is_symlink() or not destination.is_file() or store.file_hash(destination) != digest:
+                if (destination.is_symlink() or not destination.is_file()
+                        or (operation.file_hash(destination) if operation else store.file_hash(destination)) != digest):
                     raise ValueError("视频库中存在不同内容的同名文件，未覆盖任何文件")
                 if video_pipeline._file_identity(verified_stat) != video_pipeline._file_identity(destination.stat()):
                     raise ValueError("视频库文件在校验期间发生变化，请重新导入")
@@ -286,6 +305,8 @@ def register_managed_video(
                     raise ValueError("视频在校验后发生变化，请重新上传")
                 source.rename(destination)
                 created = True
+                if operation:
+                    operation.own(destination)
                 try:
                     verified_stat = destination.stat()
                     if video_pipeline._file_identity(before)[:-1] != video_pipeline._file_identity(verified_stat)[:-1]:
@@ -300,12 +321,23 @@ def register_managed_video(
                 try:
                     with NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as output:
                         temporary = Path(output.name)
+                        if operation:
+                            operation.own(temporary)
                         with source.open("rb") as input_file:
-                            shutil.copyfileobj(input_file, output, length=4 * 1024 * 1024)
+                            if operation:
+                                while True:
+                                    operation.checkpoint()
+                                    chunk = input_file.read(4 * 1024 * 1024)
+                                    if not chunk:
+                                        break
+                                    output.write(chunk)
+                            else:
+                                shutil.copyfileobj(input_file, output, length=4 * 1024 * 1024)
                         output.flush()
                         os.fsync(output.fileno())
                     copied_stat = temporary.stat()
-                    if store.file_hash(temporary) != digest:
+                    copied_digest = operation.file_hash(temporary) if operation else store.file_hash(temporary)
+                    if copied_digest != digest:
                         raise ValueError("视频复制校验失败，原文件未移动")
                     if video_pipeline._file_identity(copied_stat) != video_pipeline._file_identity(temporary.stat()):
                         raise ValueError("视频副本在校验期间发生变化，原文件未移动")
@@ -316,13 +348,15 @@ def register_managed_video(
                     else:
                         os.link(temporary, destination)
                     created = True
+                    if operation:
+                        operation.own(destination)
                     verified_stat = destination.stat()
                     # Renaming may change ctime; the copied file itself must stay identical.
                     if video_pipeline._file_identity(copied_stat)[:-1] != video_pipeline._file_identity(verified_stat)[:-1]:
                         destination.unlink(missing_ok=True)
                         raise ValueError("视频副本在校验后发生变化，原文件未移动")
                 finally:
-                    if temporary is not None:
+                    if temporary is not None and operation is None:
                         temporary.unlink(missing_ok=True)
 
         registered = False
@@ -330,8 +364,11 @@ def register_managed_video(
             video_id, path, existed = video_pipeline.register_local_video(
                 store, destination, audio_dir, secondary_only=secondary_only,
                 _verified_content=(digest, verified_stat),
+                **({"_on_registered": operation.committed, "_before_commit": operation.begin_commit} if operation else {}),
             )
             registered = True
+            if operation:
+                operation.committed(video_id, path, existed)
             original_folder = str(source.parent) if not source.is_relative_to(library_dir) else None
             if source_folder is not None:
                 original_folder = existing["source_folder"] if existing else source_folder
@@ -347,11 +384,12 @@ def register_managed_video(
                 on_registered(video_id)
         except Exception:
             # Once registration commits, retain the valid library copy even if metadata fails.
-            if created and not registered:
+            if created and not registered and operation is None:
                 destination.unlink(missing_ok=True)
             raise
 
-        warning = DUPLICATE_NOTICE if existing and not rename else None
+        warning = (f"已恢复“{existing['display_name'] or existing['filename']}”的库内文件，来源文件已保留"
+                   if restored else DUPLICATE_NOTICE if existing and not rename else None)
         if (destination != source and delete_source_after_import and (not existing or rename)
                 and not (_consume_upload and not source.exists())):
             try:

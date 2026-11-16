@@ -98,15 +98,15 @@ def test_upload_never_consumes_the_users_original(library, tmp_path, move):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_new_install_copies_and_old_install_retains_implicit_move_mode(tmp_path, existing):
+def test_unsaved_import_preference_copies_regardless_of_existing_database(tmp_path, existing):
     project, data = tmp_path / "application", tmp_path / "library"
     if existing:
         VideoStore(data / "project.db")
     asr_storage.initialize_import_preference(project, data)
-    assert asr_storage.delete_source_after_import(project, data) is existing
+    assert asr_storage.delete_source_after_import(project, data) is False
     VideoStore(data / "project.db")
     asr_storage.initialize_import_preference(project, data)
-    assert asr_storage.delete_source_after_import(project, data) is existing
+    assert asr_storage.delete_source_after_import(project, data) is False
 
 
 def test_native_bridge_forwards_actual_paths_checks_origin_and_unbinds():
@@ -156,6 +156,9 @@ def test_duplicate_repairs_legacy_or_missing_files_without_overwriting_names(lib
     assert Path(result["video"]["video_path"]).read_bytes() == duplicate.read_bytes()
     assert duplicate.exists()
     assert result["video"]["storage_warning"]
+    if missing:
+        assert "已恢复" in result["video"]["storage_warning"]
+        assert "saved custom name" in result["video"]["storage_warning"]
     assert library.store.get_video(identity)["source_folder"] == str(tmp_path)
 
 

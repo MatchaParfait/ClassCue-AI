@@ -134,6 +134,8 @@ def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
 def register_local_video(
     store: VideoStore, raw_path: str | Path, audio_dir: str | Path, *, secondary_only: bool = False,
     _verified_content: tuple[str, os.stat_result] | None = None,
+    _on_registered: Callable[[int, Path, bool], None] | None = None,
+    _before_commit: Callable[[], None] | None = None,
 ) -> tuple[int, Path, bool]:
     video_path = Path(raw_path).expanduser().resolve()
     if not video_path.is_file():
@@ -148,6 +150,10 @@ def register_local_video(
         raise ValueError("视频在校验后发生变化，请重新导入")
     existing_path = store.get_video_by_path(video_path)
     if _verified_content is None and existing_path and int(existing_path["source_size"] or 0) == stat.st_size and int(existing_path["source_mtime_ns"] or 0) == stat.st_mtime_ns:
+        if _before_commit:
+            _before_commit()
+        if _on_registered:
+            _on_registered(int(existing_path["id"]), video_path, True)
         if existing_path["is_secondary"] and not secondary_only:
             store.promote_secondary_video(int(existing_path["id"]))
         return int(existing_path["id"]), video_path, True
@@ -156,7 +162,11 @@ def register_local_video(
     digest = _verified_content[0] if _verified_content is not None else store.file_hash(video_path)
     existing = store.get_video_by_hash(digest)
     if existing:
+        if _before_commit:
+            _before_commit()
         store.update_video_path(int(existing["id"]), str(video_path), stat.st_size, stat.st_mtime_ns)
+        if _on_registered:
+            _on_registered(int(existing["id"]), video_path, True)
         if existing["is_secondary"] and not secondary_only:
             store.promote_secondary_video(int(existing["id"]))
         return int(existing["id"]), video_path, True
@@ -166,19 +176,26 @@ def register_local_video(
     if duration > MAX_VIDEO_DURATION_MS:
         raise ValueError("仅接受不超过 60 分钟的视频")
     audio_path = Path(audio_dir) / f"{digest}.wav"
+    if _before_commit:
+        _before_commit()
     if existing_path:
         store.reset_video_content(
             int(existing_path["id"]), digest, video_path.name, str(video_path), str(audio_path), duration,
             stat.st_size, stat.st_mtime_ns,
         )
+        if _on_registered:
+            _on_registered(int(existing_path["id"]), video_path, False)
         if existing_path["is_secondary"] and not secondary_only:
             store.promote_secondary_video(int(existing_path["id"]))
         return int(existing_path["id"]), video_path, False
-    return store.create_video(
+    video_id = store.create_video(
         digest, video_path.name, str(video_path), str(audio_path), duration,
         source_size=stat.st_size, source_mtime_ns=stat.st_mtime_ns,
         secondary_only=secondary_only,
-    ), video_path, False
+    )
+    if _on_registered:
+        _on_registered(video_id, video_path, False)
+    return video_id, video_path, False
 
 
 @dataclass(frozen=True)

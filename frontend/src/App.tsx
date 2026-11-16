@@ -58,6 +58,7 @@ import { RecycleConfirmDialog } from "./components/RecycleConfirmDialog";
 import { ReviewTabs, ReviewTabsProvider, useReviewTabs } from "./components/ReviewTabs";
 import { MarkerImportanceCounts } from "./components/MarkerImportanceCounts";
 import { LibraryFileImport } from "./components/LibraryFileImport";
+import { VideoImportReady } from "./hooks/useVideoImport";
 import { LibraryProcessing, canSelectForProcessing, DEFAULT_LIBRARY_PROCESS_FORM } from "./components/LibraryProcessing";
 import type { ProcessForm } from "./processOptions";
 import { RecallSelectionScope, RecallSelectionSync, useRecallSelection } from "./hooks/useRecallSelection";
@@ -156,13 +157,16 @@ function Workbench({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (library.data?.library_id) reviewTabs?.setLibrary(library.data.library_id);
   }, [library.data?.library_id, reviewTabs?.setLibrary]);
-  return <RecallSelectionScope.Provider value={library.data?.library_id || library.data?.library_scope || library.data?.data_root || "default"}>
+  const importReady = library.isSuccess && Boolean(library.data?.library_id || library.data?.library_scope
+    || library.data?.data_root || library.data?.database_path);
+  return <VideoImportReady.Provider value={importReady}>
+    <RecallSelectionScope.Provider value={library.data?.library_id || library.data?.library_scope || library.data?.data_root || "default"}>
     {library.data?.library_id && <RecallSelectionSync libraryId={library.data.library_id} />}
     <WorkbenchContents key={library.data?.library_scope || library.data?.data_root || "default"} visible={visible}
       libraryId={library.data?.library_id} workspaceSettled={library.isFetched} startupView={startup.view} onStartupRestored={startup.dismiss}
       scope={library.data?.library_scope || library.data?.data_root || "default"}
       activeJobId={library.data?.active_job_id ?? null} />
-  </RecallSelectionScope.Provider>;
+  </RecallSelectionScope.Provider></VideoImportReady.Provider>;
 }
 
 function WorkbenchContents({ visible, scope, activeJobId, libraryId, workspaceSettled, startupView, onStartupRestored }: {

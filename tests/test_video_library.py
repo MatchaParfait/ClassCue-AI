@@ -1,3 +1,15 @@
+# 视频库后端回归测试：覆盖入库、上传、改名、去重、文件保护及存储目录设置。
+# 阅读顺序：library 准备隔离环境，test_ 开头的函数发起操作，assert 声明必须满足的结果。
+#
+# 覆盖边界：
+# - SQLite、临时磁盘文件、API 路由及指定的线程/异步流程会真实执行。
+# - TestClient 在当前 Python 进程内调用 API，不启动独立 HTTP 服务或浏览器。
+# - .mp4 文件只有合成字节，视频时长被替换；这里不验证视频解码、播放或 ASR/AI 效果。
+# - tests/conftest.py 默认替换 Windows Shell 回收动作；这里主要检查暂存、登记与撤销，
+#   真实系统回收站传输由 tests/test_windows_recycle.py 单独覆盖。
+# - monkeypatch 和 SQLite 触发器用于主动制造故障，检查源文件保护、清理及恢复规则。
+# - parametrize 会让同一测试按不同参数分别执行；一个函数可以对应多个测试用例。
+
 from pathlib import Path
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -16,10 +28,13 @@ from classcue.video_library import register_managed_video, video_filename
 from classcue.video_store import VideoStore
 
 
+# 每个使用 library 参数的测试都获得独立环境，避免复用个人视频库或其他测试的数据。
 @pytest.fixture
 def library(tmp_path, monkeypatch):
+    # 固定时长为 1 秒，跳过真实媒体探测；monkeypatch 会在测试结束后恢复被替换的函数。
     monkeypatch.setattr(video_pipeline, "video_duration_ms", lambda _: 1000)
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "application")
+    # 数据库和来源文件都放在 pytest 提供的临时目录；扩展名不代表这是真实可播放视频。
     store = VideoStore(tmp_path / "workspace" / "project.db")
     source = tmp_path / "downloads" / "lesson.mp4"
     source.parent.mkdir()
@@ -27,21 +42,26 @@ def library(tmp_path, monkeypatch):
     root = tmp_path / "workspace" / "videos"
     application = api_main.create_app(store)
     client = TestClient(application)
+    # yield 将环境交给测试函数；测试结束后继续执行下方的后台任务清理。
     yield store, source, root, client
     application.state.jobs.shutdown(wait=True)
 
 
+# 直接调用生产入库函数的辅助入口；需要检查 HTTP 行为的用例则通过 client 请求 API。
 def move(library, filename=None):
     store, source, root, _ = library
     return register_managed_video(store, source, root.parent / "temporary_audio", root, filename)
 
 
+# 移动入库：校验库内路径、文件内容和登记结果，并确认视频读取接口能返回入库后的字节。
 def test_import_moves_verified_bytes_and_serves_library_file(library):
     store, source, root, client = library
+    set_copy_mode(client, False)
     response = client.post("/api/videos/register", json={"path": str(source), "filename": "chapter"})
     assert response.status_code == 200
     video = response.json()["video"]
     destination = Path(video["video_path"])
+    # 成功响应之外，还要确认文件确实归档到视频库，且移动成功后来源文件已经移除。
     assert destination.is_relative_to(root)
     assert destination.name == "chapter.mp4"
     assert destination.read_bytes() == b"video fixture"
@@ -49,12 +69,15 @@ def test_import_moves_verified_bytes_and_serves_library_file(library):
     assert video["display_name"] == "chapter"
     assert video["source_folder"] == str(source.parent)
     assert video["storage_warning"] is None
+    # 这里验证 API 的文件读取链路；合成字节不能证明浏览器可以解码播放。
     assert client.get(f'/api/videos/{video["id"]}/stream').content == b"video fixture"
     assert len(store.list_videos()) == 1
 
 
+# 删除与撤销：检查库文件和数据库记录同步移除、同步恢复；系统回收动作由共享夹具替换。
 def test_delete_moves_video_to_recycle_bin_and_undo_restores_it(library):
     store, source, root, client = library
+    set_copy_mode(client, False)
     response = client.post("/api/videos/register", json={"path": str(source), "filename": "chapter"})
     video = response.json()["video"]
     managed = Path(video["video_path"])
@@ -67,6 +90,7 @@ def test_delete_moves_video_to_recycle_bin_and_undo_restores_it(library):
     assert store.list_videos() == []
     assert source.exists() is False
 
+    # 撤销必须恢复原内容和数据库路径，仅返回成功消息还不够。
     restored = client.post("/api/recycle-bin/undo")
     assert restored.status_code == 200
     assert restored.json()["videos"] == 1
@@ -75,6 +99,7 @@ def test_delete_moves_video_to_recycle_bin_and_undo_restores_it(library):
     assert store.get_video(video["id"])["video_path"] == str(managed.resolve())
 
 
+# 上传入库：模拟上传请求，检查保留客户端来源、文件可读取，以及重复上传复用同一记录。
 def test_upload_streams_browser_bytes_into_managed_library_without_deleting_original(library):
     store, source, root, client = library
     response = client.post("/api/videos/upload", params={"filename": "课堂 #1.MP4"}, content=source.read_bytes())
@@ -89,12 +114,14 @@ def test_upload_streams_browser_bytes_into_managed_library_without_deleting_orig
     assert response.json()["existed"] is False
     assert len(store.list_videos()) == 1
     assert client.get(f'/api/videos/{video["id"]}/stream').content == source.read_bytes()
+    # 再次上传相同内容应返回 existed，而不是重复登记一个视频。
     again = client.post("/api/videos/upload", params={"filename": destination.name}, content=source.read_bytes())
     assert again.status_code == 200
     assert again.json()["existed"] is True
     assert len(store.list_videos()) == 1
 
 
+# 先通过本机路径登记，再上传同一内容：保留原有来源目录信息。
 def test_upload_preserves_known_original_folder_for_existing_video(library):
     _, source, _, client = library
     content = source.read_bytes()
@@ -105,6 +132,7 @@ def test_upload_preserves_known_original_folder_for_existing_video(library):
     assert response.json()["video"]["source_folder"] == original_folder
 
 
+# 让暂存目录带有 alias/.. 路径别名，检查上传仍能正确归档同一份文件内容。
 def test_upload_resolves_server_temporary_directory_alias(library, monkeypatch):
     _, source, _, client = library
     temporary_directory = api_main.TemporaryDirectory
@@ -123,6 +151,7 @@ def test_upload_resolves_server_temporary_directory_alias(library, monkeypatch):
     assert Path(response.json()["video"]["video_path"]).read_bytes() == source.read_bytes()
 
 
+# 非视频扩展名、路径穿越和 Windows 保留名分别执行；拒绝请求后不登记视频、不删除来源。
 @pytest.mark.parametrize("filename", ["notes.txt", "../lesson.mp4", r"..\lesson.mp4", "NUL.mp4"])
 def test_upload_rejects_unsupported_formats_and_unsafe_names(library, filename):
     store, source, _, client = library
@@ -132,15 +161,53 @@ def test_upload_rejects_unsupported_formats_and_unsafe_names(library, filename):
     assert source.exists()
 
 
-def test_upload_enforces_size_limit_and_cleans_up_temporary_file(library, monkeypatch):
-    store, _, _, client = library
+# 真正创建上传暂存目录后拒绝超限/空文件；两类入口都要清理磁盘且允许下一次正常导入。
+@pytest.mark.parametrize("controlled", [False, True])
+@pytest.mark.parametrize("content", [b"12345", b""], ids=["oversized", "empty"])
+def test_upload_enforces_size_limit_and_cleans_up_temporary_file(library, monkeypatch, controlled, content):
+    store, source, root, client = library
+    created = []
+    temporary_directory, mkdtemp = api_main.TemporaryDirectory, api_main.mkdtemp
+
+    def directory(*args, **kwargs):
+        result = temporary_directory(*args, **kwargs)
+        created.append(Path(result.name))
+        return result
+
+    def make_directory(*args, **kwargs):
+        result = mkdtemp(*args, **kwargs)
+        created.append(Path(result))
+        return result
+
+    monkeypatch.setattr(api_main, "TemporaryDirectory", directory)
+    monkeypatch.setattr(api_main, "mkdtemp", make_directory)
+    maximum = api_main.MAX_VIDEO_BYTES
     monkeypatch.setattr(api_main, "MAX_VIDEO_BYTES", 4)
-    response = client.post("/api/videos/upload", params={"filename": "large.mp4"}, content=b"12345")
-    assert response.status_code == 413
+    params = {"filename": "invalid.mp4"}
+    if controlled:
+        params["operation_id"] = client.post("/api/videos/imports").json()["id"]
+    response = client.post("/api/videos/upload", params=params, content=content)
+    assert response.status_code == (413 if content and not controlled else 400)
     assert store.list_videos() == []
-    assert client.post("/api/videos/upload", params={"filename": "empty.mp4"}, content=b"").status_code == 400
+    assert created and all(not path.exists() for path in created)
+    assert not list(root.glob("classroom-upload-*"))
+    assert not list(root.rglob("*.part"))
+    assert not list(root.rglob("*.mp4"))
+    if controlled:
+        status = client.get(f"/api/videos/imports/{params['operation_id']}").json()
+        assert status["status"] == "failed"
+        assert status["cleanup_errors"] == []
+        assert status["remaining_bytes"] == 0
+    monkeypatch.setattr(api_main, "MAX_VIDEO_BYTES", maximum)
+    params = {"filename": "valid.mp4"}
+    if controlled:
+        params["operation_id"] = client.post("/api/videos/imports").json()["id"]
+    assert client.post("/api/videos/upload", params=params, content=source.read_bytes()).status_code == 200
+    assert len(store.list_videos()) == 1
+    assert all(not path.exists() for path in created)
 
 
+# 用替身故意让登记函数报错；API 必须返回错误，并清理曾接收上传内容的临时目录。
 def test_upload_cleans_up_when_registration_fails(library, monkeypatch):
     _, _, _, client = library
     paths = []
@@ -158,6 +225,7 @@ def test_upload_cleans_up_when_registration_fails(library, monkeypatch):
     assert not paths[0].parent.exists()
 
 
+# 上传应在视频库同卷暂存、只计算一次哈希；禁止再次复制视频，完成后清理暂存目录。
 def test_upload_stages_on_library_volume_and_publishes_without_copy(library, monkeypatch):
     store, source, root, client = library
     temporary_directory = api_main.TemporaryDirectory
@@ -188,6 +256,7 @@ def test_upload_stages_on_library_volume_and_publishes_without_copy(library, mon
     assert temporary_paths and all(not path.exists() for path in temporary_paths)
 
 
+# 文件已进入归档流程但数据库登记失败：移除未登记副本和暂存目录，保留原始上传来源。
 def test_consumed_upload_failure_removes_unregistered_file(library, monkeypatch):
     store, source, root, client = library
 
@@ -203,6 +272,7 @@ def test_consumed_upload_failure_removes_unregistered_file(library, monkeypatch)
     assert not store.list_videos()
 
 
+# 视频已登记、后续副视角关联失败：保留已登记的有效库文件，清理上传暂存目录。
 def test_consumed_upload_callback_failure_retains_registered_file(library, monkeypatch):
     store, source, root, client = library
     store.create_video("primary", "primary.mp4", str(source), "", 1000)
@@ -219,6 +289,7 @@ def test_consumed_upload_callback_failure_retains_registered_file(library, monke
     assert not list(root.glob("classroom-upload-*"))
 
 
+# 分别在创建暂存目录、登记视频两个阶段暂停工作线程，再取消等待中的异步请求。
 @pytest.mark.parametrize("phase", ["temporary", "register"])
 def test_task_cancel_waits_for_video_worker_and_cleans_temporary(library, monkeypatch, phase):
     from starlette.requests import Request
@@ -260,6 +331,7 @@ def test_task_cancel_waits_for_video_worker_and_cleans_temporary(library, monkey
                                             filename="camera.mp4", secondary_for=None))
         try:
             assert await asyncio.to_thread(started.wait, 10)
+            # 取消不能提前关闭工作线程仍在使用的暂存目录；先等待线程安全结束。
             task.cancel()
             await asyncio.sleep(0)
             assert not task.done()
@@ -272,11 +344,13 @@ def test_task_cancel_waits_for_video_worker_and_cleans_temporary(library, monkey
     asyncio.run(exercise())
     assert paths and all(not path.exists() for path in paths)
     videos = store.list_videos()
+    # 登记阶段已经开始时允许保留已成功入库的文件；取消不保证撤销服务端已完成的操作。
     assert len(videos) == (1 if phase == "register" else 0)
     if videos:
         assert Path(videos[0]["video_path"]).read_bytes() == b"synthetic recording"
 
 
+# 库内改名应直接改名而非复制：模拟零剩余空间，仍须成功，文件身份不变且只哈希一次。
 def test_rename_needs_no_video_copy_space_and_hashes_only_once(library, monkeypatch):
     store, _, root, client = library
     video_id, path, _, _ = move(library)
@@ -304,10 +378,12 @@ def test_rename_needs_no_video_copy_space_and_hashes_only_once(library, monkeypa
     assert len(list(root.rglob("*.mp4"))) == 1
 
 
+# 用真实 SQLite 触发器阻止文件名更新，检查磁盘改名失败补偿和数据库原记录都完整保留。
 def test_rename_database_failure_restores_original_filename(library):
     store, _, root, client = library
     video_id, path, _, _ = move(library)
     before = dict(store.get_video(video_id))
+    # 故障注入发生在数据库写入时，用来覆盖磁盘操作已开始、登记无法提交的情况。
     with store.connect() as connection:
         connection.execute("""CREATE TRIGGER reject_file_rename BEFORE UPDATE OF filename ON videos
                               BEGIN SELECT RAISE(ABORT, 'synthetic rename failure'); END""")
@@ -319,6 +395,7 @@ def test_rename_database_failure_restores_original_filename(library):
     assert [entry.name for entry in path.parent.iterdir()] == [path.name]
 
 
+# 只改变文件名大小写时若数据库拒绝提交，磁盘和数据库都必须恢复原来的大小写。
 def test_case_only_rename_database_failure_restores_original_spelling(library):
     store, _, _, client = library
     video_id, path, _, _ = move(library)
@@ -331,6 +408,7 @@ def test_case_only_rename_database_failure_restores_original_spelling(library):
     assert Path(store.get_video(video_id)["video_path"]).name == path.name
 
 
+# 手动构造改名日志及各中断阶段，同时覆盖普通改名和仅大小写变化；这里不真实终止进程。
 @pytest.mark.parametrize("phase", ["before_move", "case_intermediate", "before_commit", "after_commit"])
 @pytest.mark.parametrize("case_only", [False, True])
 def test_rename_journal_recovers_interrupted_move_without_losing_recording(library, phase, case_only):
@@ -350,6 +428,7 @@ def test_rename_journal_recovers_interrupted_move_without_losing_recording(libra
         if phase == "after_commit":
             store.update_video_file(video_id, target)
     video_library.recover_managed_rename(store)
+    # 数据库提交前恢复原名，提交后保留新名；无论停在哪个阶段都不能丢失文件内容。
     expected = target if phase == "after_commit" else source
     assert [entry.name for entry in source.parent.iterdir()] == [expected.name]
     assert Path(store.get_video(video_id)["video_path"]).read_bytes() == b"video fixture"
@@ -357,6 +436,7 @@ def test_rename_journal_recovers_interrupted_move_without_losing_recording(libra
     video_library.recover_managed_rename(store)
 
 
+# 恢复时目标名称已被另一份内容占用：保留两份文件和恢复日志，禁止覆盖冲突文件。
 def test_rename_recovery_refuses_conflicting_recordings(library):
     store, _, _, _ = library
     video_id, source, _, _ = move(library)
@@ -373,6 +453,7 @@ def test_rename_recovery_refuses_conflicting_recordings(library):
     assert video_library._rename_journal(store).exists()
 
 
+# 构造磁盘已改名但数据库未提交的状态，验证进入 API 启动生命周期时会自动恢复原名。
 def test_api_startup_recovers_uncommitted_managed_rename(library):
     store, _, _, _ = library
     video_id, source, _, _ = move(library)
@@ -389,6 +470,7 @@ def test_api_startup_recovers_uncommitted_managed_rename(library):
         assert client.get(f"/api/videos/{video_id}/stream").content == b"video fixture"
 
 
+# 模拟已完成改名的日志暂时无法删除；后续重导入或删除后，旧日志不能重放并破坏新状态。
 @pytest.mark.parametrize("next_operation", ["reimport", "delete"])
 def test_completed_journal_cleanup_failure_cannot_replay_later_file_changes(library, monkeypatch, next_operation):
     store, _, root, client = library
@@ -420,6 +502,7 @@ def test_completed_journal_cleanup_failure_cannot_replay_later_file_changes(libr
             assert not store.list_videos()
 
 
+# 恢复日志冲突或损坏时，保留日志和全部文件，阻止继续改名，但健康检查和读取视频仍可用。
 @pytest.mark.parametrize("invalid", ["conflict", "malformed"])
 def test_unrecoverable_rename_record_keeps_api_available_and_files_untouched(library, invalid):
     store, _, _, _ = library
@@ -446,6 +529,7 @@ def test_unrecoverable_rename_record_keeps_api_available_and_files_untouched(lib
     assert journal.read_bytes() == before
 
 
+# 改名遇到已有不同内容的目标文件：拒绝操作，保留原视频、目标文件和原数据库记录。
 def test_rename_conflict_preserves_existing_target(library):
     store, _, _, client = library
     video_id, path, _, _ = move(library)
@@ -459,6 +543,7 @@ def test_rename_conflict_preserves_existing_target(library):
     assert dict(store.get_video(video_id)) == before
 
 
+# 来源已预先校验但入库前发生变化：拒绝复用过期校验结果，并保留变化后的来源。
 def test_verified_source_changed_before_import_is_rejected(library):
     store, source, root, _ = library
     verified = video_library.hash_video_source(store, source)
@@ -469,6 +554,7 @@ def test_verified_source_changed_before_import_is_rejected(library):
     assert not store.list_videos()
 
 
+# 通过真实设置 API 切换复制/移动规则；enabled=True 表示入库后保留来源文件。
 def set_copy_mode(client, enabled=True):
     data = client.get("/api/settings/directories").json()
     payload = {key: data[key] for key in ("asr_storage_root", "audio_cache_dir", "log_dir", "video_library_dir")}
@@ -476,6 +562,7 @@ def set_copy_mode(client, enabled=True):
     assert client.put("/api/settings/directories", json=payload).status_code == 200
 
 
+# 复制入库要同时保留来源与库内副本；随后移除来源，库内读取仍应正常。
 def test_copy_import_preserves_source_and_library_survives_source_cleanup(library):
     store, source, root, client = library
     set_copy_mode(client)
@@ -492,6 +579,7 @@ def test_copy_import_preserves_source_and_library_survives_source_cleanup(librar
     assert client.get(f'/api/videos/{video["id"]}/stream').content == b"video fixture"
 
 
+# 复制模式下改库内文件名：只替换库内旧路径，保留导入前的来源文件。
 def test_rename_in_copy_mode_removes_old_library_filename_but_keeps_original(library):
     _, source, _, client = library
     set_copy_mode(client)
@@ -504,6 +592,7 @@ def test_rename_in_copy_mode_removes_old_library_filename_but_keeps_original(lib
     assert source.read_bytes() == b"video fixture"
 
 
+# 从复制切回移动，仅后续入库移除其来源；此前复制导入的来源文件仍保留。
 def test_reenabling_move_applies_to_next_import(library):
     _, source, _, client = library
     set_copy_mode(client)
@@ -517,6 +606,7 @@ def test_reenabling_move_applies_to_next_import(library):
     assert source.read_bytes() == Path(first["video_path"]).read_bytes() == b"video fixture"
 
 
+# 文件改名只改变文件定位和名称；原字幕、考点跳转调整、文件夹归属及处理状态都要保留。
 def test_rename_keeps_transcript_markers_folder_and_adjusted_time(library):
     store, source, root, client = library
     video_id, path, _, _ = move(library)
@@ -541,6 +631,7 @@ def test_rename_keeps_transcript_markers_folder_and_adjusted_time(library):
     assert renamed.is_relative_to(root)
 
 
+# 再次登记库内同一文件应返回原视频 ID，不移动文件、不增加数据库记录。
 def test_reregister_managed_file_is_idempotent(library):
     store, _, _, client = library
     video_id, path, _, _ = move(library)
@@ -552,6 +643,7 @@ def test_reregister_managed_file_is_idempotent(library):
     assert len(store.list_videos()) == 1
 
 
+# 同名但内容不同的两份视频可以分别入库；独立存储路径不能互相覆盖，原文件名可相同。
 def test_different_videos_with_same_filename_do_not_overwrite(library):
     store, source, root, _ = library
     first_id, first, _, _ = move(library)
@@ -565,6 +657,7 @@ def test_different_videos_with_same_filename_do_not_overwrite(library):
     assert len(store.list_videos()) == 2
 
 
+# 从来源目录重复导入相同内容：复用原视频和库内路径，并保留本次重复来源。
 def test_identical_reimport_reuses_record(library):
     store, source, _, _ = library
     video_id, path, _, _ = move(library)
@@ -576,6 +669,7 @@ def test_identical_reimport_reuses_record(library):
     assert source.read_bytes() == b"video fixture"
 
 
+# 逐项检查空名、越界路径、保留名、非法字符和变更媒体扩展名；拒绝时保留来源且不登记。
 @pytest.mark.parametrize("name", ["", "../escape", r"..\escape", "CON", "AUX.mp4", "a:b", "movie.mov"])
 def test_invalid_names_preserve_source(library, name):
     store, source, _, client = library
@@ -585,6 +679,7 @@ def test_invalid_names_preserve_source(library, name):
     assert store.list_videos() == []
 
 
+# 模拟视频库没有剩余空间：开始复制前拒绝入库，保留原文件且不新增记录。
 def test_no_free_space_preserves_source(library, monkeypatch):
     store, source, _, _ = library
     monkeypatch.setattr(video_library.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
@@ -594,6 +689,7 @@ def test_no_free_space_preserves_source(library, monkeypatch):
     assert not store.list_videos()
 
 
+# 故意把副本写成损坏字节，检查完整性校验会拒绝登记并清理副本及 .part 文件。
 def test_failed_verification_preserves_source_and_removes_partial(library, monkeypatch):
     store, source, root, _ = library
     monkeypatch.setattr(video_library.shutil, "copyfileobj", lambda _source, output, **_kwargs: output.write(b"broken"))
@@ -605,6 +701,7 @@ def test_failed_verification_preserves_source_and_removes_partial(library, monke
     assert not store.list_videos()
 
 
+# 在来源哈希计算后立刻改写来源，检查文件身份变化会阻止继续复制和登记。
 def test_source_changing_during_hash_is_rejected_before_copy(library, monkeypatch):
     store, source, root, _ = library
     original_hash = store.file_hash
@@ -622,6 +719,7 @@ def test_source_changing_during_hash_is_rejected_before_copy(library, monkeypatc
     assert not store.list_videos()
 
 
+# 副本哈希返回前修改 .part 文件，检查校验期间变化同样会被拒绝，并清理未登记副本。
 def test_copy_changing_during_verification_is_rejected(library, monkeypatch):
     store, source, root, _ = library
     original_hash = store.file_hash
@@ -641,6 +739,7 @@ def test_copy_changing_during_verification_is_rejected(library, monkeypatch):
     assert not store.list_videos()
 
 
+# 副本通过初次校验后、正式登记前再被改写：登记入口仍须重新核对文件身份。
 def test_copy_changing_before_registration_is_rejected(library, monkeypatch):
     store, source, root, _ = library
     original_register = video_pipeline.register_local_video
@@ -657,6 +756,7 @@ def test_copy_changing_before_registration_is_rejected(library, monkeypatch):
     assert not store.list_videos()
 
 
+# 库内文件属性未变化时复用已有身份；把哈希函数替换成报错函数，确认此路径不会重读视频。
 def test_reimport_of_unchanged_managed_file_does_not_hash(library, monkeypatch):
     store, _, _, _ = library
     video_id, path, _, _ = move(library)
@@ -669,6 +769,7 @@ def test_reimport_of_unchanged_managed_file_does_not_hash(library, monkeypatch):
     assert result[:3] == (video_id, path, True)
 
 
+# 模拟数据库创建记录失败：保留来源文件，并移除尚未成功登记的库内副本。
 def test_failed_db_registration_preserves_source(library, monkeypatch):
     store, source, root, _ = library
     def denied(*_args, **_kwargs):
@@ -680,8 +781,10 @@ def test_failed_db_registration_preserves_source(library, monkeypatch):
     assert not list(root.rglob("*.mp4"))
 
 
+# 库内副本和登记已成功，但来源文件被占用无法删除：保留两份内容并返回明确警告。
 def test_failed_source_deletion_retains_valid_library_and_returns_warning(library, monkeypatch):
     _, source, _, client = library
+    set_copy_mode(client, False)
     unlink = Path.unlink
     def denied(path, *args, **kwargs):
         if path == source:
@@ -695,6 +798,7 @@ def test_failed_source_deletion_retains_valid_library_and_returns_warning(librar
     assert source.read_bytes() == Path(video["video_path"]).read_bytes()
 
 
+# 在登记更新后改写来源，模拟删除前的竞争；保留新来源，不把它当作旧内容删除。
 def test_changed_source_is_not_deleted(library, monkeypatch):
     store, source, _, _ = library
     update = store.update_video_file
@@ -708,6 +812,7 @@ def test_changed_source_is_not_deleted(library, monkeypatch):
     assert "发生变化" in warning
 
 
+# 即使目标目录按来源哈希命名，已有目标内容不同也必须报错，不能仅凭目录名信任它。
 def test_collision_does_not_overwrite_or_delete_source(library):
     store, source, root, _ = library
     target = root / store.file_hash(source) / source.name
@@ -719,6 +824,7 @@ def test_collision_does_not_overwrite_or_delete_source(library):
     assert source.read_bytes() == b"video fixture"
 
 
+# 直接写入运行/资源暂停任务状态，检查导入、上传及该任务视频改名都会被拒绝。
 @pytest.mark.parametrize("status", ["running", "resource_paused"])
 def test_active_jobs_block_import_and_rename(library, status):
     store, source, _, client = library
@@ -732,6 +838,7 @@ def test_active_jobs_block_import_and_rename(library, status):
     assert source.read_bytes() == b"another"
     assert path.exists()
 
+# 手动构造单视频、新批处理及旧批处理队列，检查改名锁只保护实际任务成员。
 @pytest.mark.parametrize("status", ["queued", "running", "resource_paused"])
 @pytest.mark.parametrize("kind", ["single", "batch", "legacy_batch"])
 def test_only_task_members_are_locked_for_rename(library, status, kind):
@@ -763,6 +870,7 @@ def test_only_task_members_are_locked_for_rename(library, status, kind):
     assert Path(result.json()["video_path"]).read_bytes() == b"unrelated fixture"
     assert not other_path.exists()
     assert first_path.read_bytes() == b"video fixture"
+    # 无关视频改名后学习数据仍保留，运行中任务的状态与请求快照也不能被改动。
     assert store.get_video(other_id)["library_folder_id"] == folder
     assert store.get_segments(other_id)[0].text == "saved subtitles"
     assert store.list_markers(other_id)[0]["user_start_ms"] == 300
@@ -770,6 +878,7 @@ def test_only_task_members_are_locked_for_rename(library, status, kind):
     assert json.loads(store.get_job("busy")["request_json"]) == request
 
 
+# 这一例真正提交后台任务，用 Event 固定执行时序；确认无关视频改名不会停止当前任务。
 def test_rename_does_not_interrupt_an_actual_running_job(library):
     store, source, _, client = library
     busy_id, busy_path, _, _ = move(library)
@@ -792,11 +901,13 @@ def test_rename_does_not_interrupt_an_actual_running_job(library):
         assert client.patch(f"/api/videos/{busy_id}/filename", json={"filename": "blocked"}).status_code == 409
         assert store.get_job(job_id)["status"] == "running"
     finally:
+        # 无论断言是否成功都释放等待中的工作线程，避免遗留后台任务。
         release.set()
         future.result(timeout=10)
     assert store.get_job(job_id)["status"] == "completed"
 
 
+# 已结束、中断或等待修复 AI 的旧队列不应继续占用文件；逐种状态检查改名权限恢复。
 @pytest.mark.parametrize("status", ["completed", "failed", "interrupted", "awaiting_api"])
 def test_finished_or_awaiting_api_queues_release_file_locks(library, status):
     store, _, _, client = library
@@ -812,6 +923,7 @@ def test_finished_or_awaiting_api_queues_release_file_locks(library, status):
     assert not path.exists()
 
 
+# 资源暂停任务起初锁定视频；经取消 API 停止后，应立即解除改名保护。
 def test_paused_task_can_be_stopped_to_release_its_video(library):
     store, _, _, client = library
     video_id, _, _, _ = move(library)
@@ -824,6 +936,7 @@ def test_paused_task_can_be_stopped_to_release_its_video(library):
     assert client.patch(f"/api/videos/{video_id}/filename", json={"filename": "new"}).status_code == 200
 
 
+# 模型准备任务没有占用具体视频，不应把视频库中无关文件一起锁住。
 @pytest.mark.parametrize("status", ["running", "resource_paused"])
 def test_model_tasks_do_not_lock_unrelated_video_files(library, status):
     store, _, _, client = library
@@ -833,6 +946,7 @@ def test_model_tasks_do_not_lock_unrelated_video_files(library, status):
     assert client.patch(f"/api/videos/{video_id}/filename", json={"filename": "allowed"}).status_code == 200
 
 
+# 待导入队列尚无 video_id 时，也要通过来源路径或内容哈希识别并保护已有库文件。
 @pytest.mark.parametrize("entry_kind", ["source_path", "content_hash"])
 def test_pending_import_of_an_existing_video_protects_its_file(library, entry_kind):
     store, _, _, client = library
@@ -847,6 +961,7 @@ def test_pending_import_of_an_existing_video_protects_its_file(library, entry_ki
     assert path.exists()
 
 
+# 存储迁移采用全库文件保护；迁移标记存在时，视频改名仍须返回冲突。
 def test_storage_migration_still_locks_all_file_changes(library):
     store, _, _, client = library
     video_id, _, _, _ = move(library)
@@ -858,6 +973,7 @@ def test_storage_migration_still_locks_all_file_changes(library):
         client.app.state.storage_migrating.clear()
 
 
+# 旧记录仅引用外部文件时，改名须先归档到库内，同时保留原字幕。
 def test_renaming_legacy_reference_migrates_it_without_resetting_results(library):
     store, source, root, client = library
     video_id, _, _ = video_pipeline.register_local_video(store, source, root.parent / "temporary_audio")
@@ -869,6 +985,7 @@ def test_renaming_legacy_reference_migrates_it_without_resetting_results(library
     assert store.get_segments(video_id)[0].text == "exam"
 
 
+# 旧外部引用的文件内容已经改变时，拒绝按原视频身份改名，保留当前来源文件。
 def test_changed_legacy_content_cannot_be_renamed_as_old_video(library):
     store, source, root, client = library
     video_id, _, _ = video_pipeline.register_local_video(store, source, root.parent / "temporary_audio")
@@ -879,6 +996,7 @@ def test_changed_legacy_content_cannot_be_renamed_as_old_video(library):
     assert source.read_bytes() == b"changed"
 
 
+# 通过设置 API 选择自定义视频目录；后续导入及重新创建应用都应继续使用该目录。
 def test_custom_library_survives_reopening_as_an_application_setting(library, tmp_path):
     store, source, root, client = library
     custom = tmp_path / "durable-videos"
@@ -899,12 +1017,13 @@ def test_custom_library_survives_reopening_as_an_application_setting(library, tm
         reopened.state.jobs.shutdown(wait=True)
 
 
+# 合成目录混入非视频文件时拒绝整批导入；不移动来源文件，也不生成视频记录。
 def test_batch_import_rejects_mixed_directory_without_moving_files(library, monkeypatch):
     store, source, root, client = library
     keep = source.parent / "notes.txt"
     keep.write_text("keep")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda _: None)
-    # Mixed directories must be rejected before registration or job submission.
+    # 这里替换模型检查和任务提交；拒绝应发生在真正登记或执行批处理之前。
     monkeypatch.setattr(client.app.state.jobs, "submit", lambda *_args, **_kwargs: "fake-job")
     response = client.post("/api/batch/process", json={"folders": [str(source.parent)]})
     assert response.status_code == 400
@@ -913,6 +1032,7 @@ def test_batch_import_rejects_mixed_directory_without_moving_files(library, monk
     assert not store.list_videos()
 
 
+# 入库回执回调故意报错时保留来源；即使数据库已有有效副本，也不能提前删除来源。
 def test_registration_receipt_failure_never_deletes_source(library):
     store, source, root, _ = library
 
@@ -925,6 +1045,7 @@ def test_registration_receipt_failure_never_deletes_source(library):
     assert Path(store.list_videos()[0]["video_path"]).read_bytes() == b"video fixture"
 
 
+# 音频缓存或日志目录与视频库重叠时拒绝设置，避免后续缓存维护影响持久视频。
 @pytest.mark.parametrize("field", ["audio_cache_dir", "log_dir"])
 def test_cache_directories_cannot_overlap_video_library(library, field):
     _, source, root, client = library
@@ -935,10 +1056,12 @@ def test_cache_directories_cannot_overlap_video_library(library, field):
     assert source.exists()
 
 
+# 纯文件名规则测试：补充原扩展名并保留大小写，不把改名变成媒体格式转换。
 def test_filename_keeps_extension_without_changing_media_format():
     assert video_filename("chapter", Path("lesson.MP4")) == "chapter.MP4"
 
 
+# 仅大小写变化也要真实更新磁盘文件名，不能只更新数据库或凭大小写不敏感判断为无需操作。
 def test_case_only_rename_changes_the_actual_disk_filename(library):
     _, _, _, client = library
     video_id, path, _, _ = move(library)
@@ -948,6 +1071,7 @@ def test_case_only_rename_changes_the_actual_disk_filename(library):
     assert names == ["LESSON.mp4"]
 
 
+# 更换视频目录时检查旧文件迁出、新路径与内容正确、API 可读，且新库仍禁止缓存目录重叠。
 def test_changing_library_root_moves_managed_videos_and_protects_the_new_library(library, tmp_path):
     store, source, root, client = library
     video_id, old_path, _, _ = move(library)

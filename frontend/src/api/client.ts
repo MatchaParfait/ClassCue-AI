@@ -795,9 +795,59 @@ export async function deleteAiConnection(id: string): Promise<AiSettings> {
   return normalizeAiSettings(await request(`/api/settings/ai/connections/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
-export async function importVideoPath(path: string, signal?: AbortSignal): Promise<{ video: Video; existed: boolean }> {
+export type VideoImportResult = { video: Video; video_id?: number; existed: boolean };
+export interface VideoImportState {
+  id: string;
+  filename?: string | null;
+  status: "ready" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "cleanup_failed";
+  cancel_requested: boolean;
+  result: VideoImportResult | null;
+  error: string | null;
+  cleanup_errors: { filename: string; bytes: number; error: string }[];
+  remaining_bytes: number;
+}
+
+function normalizeVideoImport(state: VideoImportState): VideoImportState {
+  return { ...state, result: state.result ? { ...state.result, video: normalizeVideo(state.result.video) } : null };
+}
+
+export async function createVideoImport(filename?: string): Promise<VideoImportState> {
+  const query = filename ? `?filename=${encodeURIComponent(filename)}` : "";
+  return normalizeVideoImport(await request(`/api/videos/imports${query}`, { method: "POST", signal: AbortSignal.timeout(15_000) }));
+}
+
+export async function listVideoImports(): Promise<VideoImportState[]> {
+  const states = await request<VideoImportState[]>("/api/videos/imports", { signal: AbortSignal.timeout(15_000) });
+  return states.map(normalizeVideoImport);
+}
+
+export async function acknowledgeVideoImport(id: string): Promise<VideoImportState> {
+  return normalizeVideoImport(await request(`/api/videos/imports/${encodeURIComponent(id)}/acknowledge`, {
+    method: "POST", signal: AbortSignal.timeout(15_000),
+  }));
+}
+
+export async function getVideoImport(id: string): Promise<VideoImportState> {
+  return normalizeVideoImport(await request(`/api/videos/imports/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(15_000) }));
+}
+
+export async function cancelVideoImport(id: string): Promise<VideoImportState> {
+  return normalizeVideoImport(await request(`/api/videos/imports/${encodeURIComponent(id)}/cancel`, {
+    method: "POST", signal: AbortSignal.timeout(15_000),
+  }));
+}
+
+export async function retryVideoImportCleanup(id: string): Promise<VideoImportState> {
+  return normalizeVideoImport(await request(`/api/videos/imports/${encodeURIComponent(id)}/cleanup`, {
+    method: "POST", signal: AbortSignal.timeout(45_000),
+  }));
+}
+
+export async function importVideoPath(path: string, signal?: AbortSignal, operationId?: string,
+  options?: { filename?: string; display_name?: string }): Promise<VideoImportResult> {
   const raw = await request<{ video: Video; existed: boolean }>("/api/videos/register", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }), signal,
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...options, ...(operationId ? { operation_id: operationId } : {}) }), signal,
   });
   return { ...raw, video: normalizeVideo(raw.video) };
 }
@@ -805,10 +855,13 @@ export async function importVideoPath(path: string, signal?: AbortSignal): Promi
 export interface VideoUploadOptions {
   signal: AbortSignal;
   onProgress: (loaded: number, total: number) => void;
+  operationId?: string;
 }
 
 export async function uploadVideo(file: File, options?: VideoUploadOptions): Promise<{ video: Video; existed: boolean }> {
-  const path = `/api/videos/upload?filename=${encodeURIComponent(file.name)}`;
+  const path = `/api/videos/upload?filename=${encodeURIComponent(file.name)}${
+    options?.operationId ? `&operation_id=${encodeURIComponent(options.operationId)}` : ""
+  }`;
   const raw = options ? await new Promise<{ video: Video; existed: boolean }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let timer: ReturnType<typeof setTimeout> | undefined;

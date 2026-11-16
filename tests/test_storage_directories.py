@@ -47,7 +47,7 @@ def test_read_is_observational_and_reports_effective_defaults(directories):
     assert data["asr_storage_root"] == str(project)
     assert data["package_cache_dir"] == str(project / ".runtime" / "cache")
     assert not data["restart_required"]
-    assert data["delete_source_after_import"] is True
+    assert data["delete_source_after_import"] is False
     assert not project.exists()
     assert not (workspace / "temporary_audio").exists()
     assert store.list_videos() == []

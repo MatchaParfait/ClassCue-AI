@@ -44,7 +44,7 @@ async function main() {
   await new Promise((resolve) => socket.close(resolve));
   const base = `http://127.0.0.1:${port}`;
   async function startServer() {
-    server = spawn(`${root}/.venv/Scripts/python.exe`, [`${root}/tests/fixtures/workbench_server.py`, output, String(port)], {
+    server = spawn(process.env.CLASSROOM_TEST_PYTHON || `${root}/.venv/Scripts/python.exe`, [`${root}/tests/fixtures/workbench_server.py`, output, String(port)], {
       cwd: fixture, windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" },
     });
     for (const stream of [server.stdout, server.stderr]) stream.on("data", (data) => { logs = (logs + data).slice(-6000); });
@@ -149,7 +149,9 @@ async function main() {
         return json({ job_id: job.id, status: "queued", job_type: job.job_type, video_ids: payload.video_ids, total: payload.video_ids.length }, 202);
       }
       if (/\/api\/videos\/\d+\/folder$/.test(pathname) && failMove) { failMove = false; return json({ detail: "fixture move failed" }, 503); }
-      const response = await route.fetch({ url: `${base}${pathname}${url.search}` });
+      // This test proxy forwards to a second loopback origin, like a local API client.
+      const response = await route.fetch({ url: `${base}${pathname}${url.search}`,
+        headers: { ...route.request().headers(), host: new URL(base).host, origin: base } });
       await route.fulfill({ response });
     });
     const visible = () => page.locator(".workbench-screen:not([hidden])");
@@ -238,6 +240,7 @@ async function main() {
       return;
     }
     await card(2).waitFor();
+    async function checkWorkbenchBeforeImports() {
     await page.evaluate(async () => { await Promise.all([400, 500, 600].map((weight) => document.fonts.load(`${weight} 14px "Noto Sans SC"`))); });
     assert.ok(await page.evaluate(() => [...document.fonts].some((font) => font.family === "Noto Sans SC" && font.status === "loaded")));
     assert.ok(await page.locator('body').evaluate((body) => getComputedStyle(body).fontFamily.startsWith('"Noto Sans SC"')));
@@ -626,21 +629,24 @@ async function main() {
     await page.keyboard.press("Escape");
     await page.waitForURL(`${origin}/`);
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '查看任务详情');
+    }
+    if (!process.env.IMPORT_QA) await checkWorkbenchBeforeImports();
     // External OS-file drags use real uploads against the disposable API.
-    async function fileTransfer(name, suffix = "") {
-      const bytes = fs.readFileSync(`${workspace}/lesson.mp4`);
+    async function fileTransfer(name, suffix = "", source = `${workspace}/lesson.mp4`) {
+      const bytes = fs.readFileSync(source);
       return page.evaluateHandle(({ name, bytes, suffix }) => {
         const transfer = new DataTransfer();
         transfer.items.add(new File([Uint8Array.from(bytes), suffix], name, { type: "video/mp4" }));
         return transfer;
       }, { name, bytes: [...bytes], suffix });
     }
-    const existingVideo = await fileTransfer("existing-lesson.mp4");
+    const existingRows = await (await fetch(`${base}/api/videos`)).json();
+    const existingVideo = await fileTransfer("existing-lesson.mp4", "", existingRows[0].video_path);
     const dropTarget = page.locator(".library-inner .video-card").first();
     await dropTarget.dispatchEvent("dragover", { dataTransfer: existingVideo });
     await page.getByText("松开即可导入视频", { exact: true }).waitFor();
     await dropTarget.dispatchEvent("drop", { dataTransfer: existingVideo });
-    await page.locator(".library-import-status").filter({ hasText: "1 个视频已在库中" }).waitFor();
+    await page.locator(".library-import-status").filter({ hasText: "已导入 0 个文件，剩余 0 个文件未导入，1 个文件已在库中" }).waitFor();
     assert.equal(await page.locator(".library-file-drop-overlay").count(), 0);
     await page.getByLabel("关闭导入结果", { exact: true }).click();
 
@@ -671,7 +677,7 @@ async function main() {
     }
     await page.setViewportSize({ width: 1316, height: 949 });
     await empty.dispatchEvent("drop", { dataTransfer: dropped });
-    await page.locator(".library-import-status").filter({ hasText: "已导入 1 个视频" }).waitFor();
+    await page.locator(".library-import-status").filter({ hasText: "已导入 1 个文件，剩余 0 个文件未导入" }).waitFor();
     await page.locator(".library-inner .video-card").filter({ hasText: "拖拽课堂 #1" }).waitFor();
     assert.equal(fs.existsSync(`${workspace}/lesson.mp4`), true);
     assert.equal(await page.locator(".empty-library").count(), 0);
@@ -690,11 +696,23 @@ async function main() {
     assert.match(await page.locator(".library-import-issues").innerText(), /notes.txt：不支持的格式/);
     await page.screenshot({ path: `${output}/file-drop-failure.png`, fullPage: true });
     await page.getByRole("button", { name: "重试失败项", exact: true }).click();
-    await page.locator(".library-import-status").filter({ hasText: "已导入 1 个视频" }).waitFor();
+    await page.locator(".library-import-status").filter({ hasText: "已导入 1 个文件，剩余 0 个文件未导入" }).waitFor();
     assert.equal(await page.locator(".library-import-issues").count(), 0);
     await page.locator(".library-inner .video-card").filter({ hasText: "retry-lesson" }).waitFor();
     assert.equal(await page.locator(".library-inner .video-card").count(), 2);
     await existingVideo.dispose(); await dropped.dispose(); await mixed.dispose();
+    if (process.env.IMPORT_QA) {
+      assert.deepEqual(errors, []);
+      protectedFiles.forEach((file, index) => {
+        if (originals[index]) assert.ok(fs.readFileSync(`${root}/${file}`).equals(originals[index]), `Protected file changed during QA: ${file}`);
+        else assert.equal(fs.existsSync(`${root}/${file}`), false);
+      });
+      fs.writeFileSync(`${output}/requests.json`, JSON.stringify(requests, null, 2));
+      console.log(JSON.stringify({ passed: true, output, importsOnly: true,
+        tests: ["duplicate import on existing card", "empty-library file drop", "hover at four PC widths",
+          "real upload", "unsupported file rejection", "503 failure and deliberate retry"] }, null, 2));
+      return;
+    }
 
     // Library processing stays on the current list and uses a batch only for multiple IDs.
     const libraryIds = await page.locator(".library-inner .video-card").evaluateAll((cards) =>

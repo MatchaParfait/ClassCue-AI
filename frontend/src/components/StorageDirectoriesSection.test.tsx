@@ -18,7 +18,7 @@ const data: StorageDirectories = {
   video_library_dir: "D:\\course\\videos", video_library_default_dir: "D:\\course\\videos",
   model_dir: "D:\\assets\\models\\asr", runtime_dir: "D:\\assets\\.runtime", package_cache_dir: "D:\\assets\\.runtime\\cache",
   config_dir: "C:\\app\\data", active_asr_storage_root: "D:\\assets", active_log_dir: "D:\\logs",
-  restart_required: false, busy: false, has_paused_jobs: false,
+  restart_required: false, busy: false, has_paused_jobs: false, delete_source_after_import: true,
 };
 let container: HTMLDivElement, root: Root, client: QueryClient;
 const onSuccess = vi.fn(), onError = vi.fn(), onRetry = vi.fn();
@@ -233,6 +233,32 @@ it("preserves copy-only mode when editing directories and reverting drafts", asy
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="撤销未保存的目录修改"]')!.click());
   expect(mode("copy").checked).toBe(true);
   expect(directory("视频与音频存储目录").value).toBe(data.media_storage_root);
+  expect(save().disabled).toBe(true);
+});
+
+it("defaults a missing import preference to copy and preserves it when saving another directory", async () => {
+  const { delete_source_after_import: _savedPreference, ...missingPreference } = data;
+  render(missingPreference);
+  expect(mode("copy").checked).toBe(true);
+  expect(mode("move").checked).toBe(false);
+  expect(save().disabled).toBe(true);
+  expect(saveStorageDirectories).not.toHaveBeenCalled();
+  await choose("诊断日志目录", "E:\\new-logs");
+  expect(mode("copy").checked).toBe(true);
+  const result = { ...missingPreference, log_dir: "E:\\new-logs", delete_source_after_import: false };
+  vi.mocked(getStorageDirectories).mockResolvedValue(result);
+  onSuccess.mockImplementation(value => render(value));
+  await act(async () => save().click());
+  await settle(() => expect(container.textContent).toContain("确认迁移范围"));
+  expect(previewStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
+    log_dir: "E:\\new-logs", delete_source_after_import: false,
+  }));
+  await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes("开始迁移"))!.click());
+  await settle(() => expect(onSuccess).toHaveBeenCalledWith(result));
+  expect(startStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
+    log_dir: "E:\\new-logs", delete_source_after_import: false,
+  }));
+  expect(mode("copy").checked).toBe(true);
   expect(save().disabled).toBe(true);
 });
 

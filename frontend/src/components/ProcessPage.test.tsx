@@ -17,6 +17,9 @@ vi.mock("../api/client", () => ({
   getAiSettings: vi.fn(),
   getRecallSchemes: vi.fn(),
   openPicker: vi.fn(), processVideo: vi.fn(), registerVideo: vi.fn(), retryVideo: vi.fn(),
+  importVideoPath: vi.fn(), createVideoImport: vi.fn(), getVideoImport: vi.fn(),
+  cancelVideoImport: vi.fn(), retryVideoImportCleanup: vi.fn(), listVideoImports: vi.fn(),
+  acknowledgeVideoImport: vi.fn(),
   resumeJob: vi.fn(),
   renameVideoFile: vi.fn(),
   getAsrResourceProfile: vi.fn(),
@@ -35,6 +38,12 @@ const video = {
   id: 1, display_name: "Lesson", filename: "lesson.mp4", duration_ms: 10000,
   video_path: "D:\\lesson.mp4", status: "failed",
 };
+function importOperation(status: api.VideoImportState["status"], patch: Partial<api.VideoImportState> = {}): api.VideoImportState {
+  return {
+    id: "process-operation", status, filename: "lesson.mp4", cancel_requested: false, result: null,
+    error: null, cleanup_errors: [], remaining_bytes: 0, ...patch,
+  };
+}
 let container: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
@@ -42,6 +51,10 @@ let client: QueryClient;
 beforeEach(() => {
   window.localStorage.removeItem(`${RECALL_SELECTION_KEY}:default`);
   vi.resetAllMocks();
+  vi.mocked(api.listVideoImports).mockResolvedValue([]);
+  vi.mocked(api.createVideoImport).mockResolvedValue(importOperation("ready"));
+  vi.mocked(api.getVideoImport).mockResolvedValue(importOperation("failed"));
+  vi.mocked(api.acknowledgeVideoImport).mockResolvedValue(importOperation("succeeded"));
   vi.mocked(api.getRecallSchemes).mockResolvedValue([]);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -587,18 +600,98 @@ describe("desktop processing workflow", () => {
 
   it("registers the file selected from the central button", async () => {
     vi.mocked(api.openPicker).mockResolvedValue({ path: video.video_path, status: "completed" });
-    vi.mocked(api.registerVideo).mockResolvedValue(video);
+    vi.mocked(api.importVideoPath).mockResolvedValue({ video, existed: false });
     await mount("/process");
     act(() => container.querySelector<HTMLButtonElement>(".video-file-picker button")!.click());
     await settle(() => expect(container.querySelector(".video-info strong")?.textContent).toBe("lesson.mp4"));
     const register = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("导入视频库"))!;
     act(() => register.click());
-    await settle(() => expect(api.registerVideo).toHaveBeenCalledWith({ video_path: video.video_path, filename: video.filename }));
+    await settle(() => expect(api.importVideoPath).toHaveBeenCalledWith(video.video_path,
+      expect.any(AbortSignal), "process-operation", { filename: video.filename }));
     await settle(() => expect(container.querySelector(".video-info .status-badge")).toBeTruthy());
     expect(container.querySelector(".video-file-picker")).toBeNull();
     expect(container.querySelector("#video-filename")).toBeNull();
     expect(container.querySelector("h1")?.textContent).toBe("处理视频");
     expect(container.textContent).toContain("已导入视频库");
+    expect(api.registerVideo).not.toHaveBeenCalled();
+  });
+
+  it("cancels a manual-path import and waits for confirmed cleanup before releasing the file fields", async () => {
+    vi.mocked(api.openPicker).mockResolvedValue({ path: video.video_path, status: "completed" });
+    vi.mocked(api.importVideoPath).mockImplementationOnce((_path, signal) => new Promise((_resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(new Error("browser request cancelled")));
+    }));
+    vi.mocked(api.cancelVideoImport).mockResolvedValue(importOperation("cancelling", { cancel_requested: true }));
+    let cleaned!: (state: api.VideoImportState) => void;
+    vi.mocked(api.getVideoImport).mockImplementationOnce(() => new Promise(resolve => { cleaned = resolve; }));
+    await mount("/process");
+    act(() => selectionButton().click());
+    await settle(() => expect(container.querySelector(".video-info strong")?.textContent).toBe("lesson.mp4"));
+    act(() => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "导入视频库")!.click());
+    await settle(() => expect(api.importVideoPath).toHaveBeenCalledOnce());
+    const cancel = [...container.querySelectorAll("button")].find(button => button.textContent === "取消导入")!;
+    await act(async () => cancel.click());
+    expect(cancel.textContent).toBe("正在取消");
+    expect(cancel.querySelector(".spin")).not.toBeNull();
+    expect(container.querySelector<HTMLInputElement>("#video-path")!.disabled).toBe(true);
+    expect(selectionButton().disabled).toBe(true);
+    expect(api.cancelVideoImport).toHaveBeenCalledWith("process-operation");
+    await act(async () => cleaned(importOperation("cancelled", { cancel_requested: true })));
+    await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 1 个文件未导入"));
+    expect(container.querySelector<HTMLInputElement>("#video-path")!.value).toBe(video.video_path);
+    expect(selectionButton().disabled).toBe(false);
+    vi.mocked(api.importVideoPath).mockResolvedValueOnce({ video, existed: false });
+    act(() => [...container.querySelectorAll("button")].find(button => button.textContent === "重试失败项")!.click());
+    await settle(() => expect(container.querySelector(".video-info-selected")).not.toBeNull());
+    expect(api.importVideoPath).toHaveBeenLastCalledWith(video.video_path, expect.any(AbortSignal),
+      "process-operation", { filename: video.filename });
+  });
+
+  it("keeps a custom import filename and queries an unknown response before allowing another import", async () => {
+    vi.mocked(api.importVideoPath).mockRejectedValueOnce(new Error("connection lost"));
+    vi.mocked(api.getVideoImport).mockRejectedValueOnce(new Error("offline"));
+    await mount("/process");
+    act(() => {
+      const path = container.querySelector<HTMLInputElement>("#video-path")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(path, video.video_path);
+      path.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      const name = container.querySelector<HTMLInputElement>("#video-filename")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "custom-name.mp4");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "导入视频库")!.click());
+    await settle(() => expect(container.textContent).toContain("导入结果待确认"));
+    expect(api.importVideoPath).toHaveBeenCalledWith(video.video_path, expect.any(AbortSignal),
+      "process-operation", { filename: "custom-name.mp4" });
+    expect(selectionButton().disabled).toBe(true);
+    expect(container.textContent).not.toContain("重试失败项");
+    vi.mocked(api.getVideoImport).mockResolvedValueOnce(importOperation("succeeded", { result: { video, existed: false } }));
+    await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "重新查询")!.click());
+    await settle(() => expect(container.querySelector(".video-info-selected")).not.toBeNull());
+    expect(api.importVideoPath).toHaveBeenCalledOnce();
+  });
+
+  it("recovers a cleanup failure created by another import entry and shows cancelling until retry finishes", async () => {
+    vi.mocked(api.listVideoImports).mockResolvedValueOnce([importOperation("cleanup_failed", {
+      cancel_requested: true, cleanup_errors: [{ filename: "partial.part", bytes: 4096, error: "文件被占用" }],
+      remaining_bytes: 4096,
+    })]);
+    let cleaned!: (state: api.VideoImportState) => void;
+    vi.mocked(api.retryVideoImportCleanup).mockImplementationOnce(() => new Promise(resolve => { cleaned = resolve; }));
+    await mount("/process");
+    await settle(() => expect(container.textContent).toContain("重试清理"));
+    expect(selectionButton().disabled).toBe(true);
+    const retry = [...container.querySelectorAll("button")].find(button => button.textContent === "重试清理")!;
+    await act(async () => retry.click());
+    expect(retry.textContent).toBe("正在取消");
+    expect(retry.querySelector(".spin")).not.toBeNull();
+    await act(async () => cleaned(importOperation("cancelled", { cancel_requested: true })));
+    await settle(() => expect(container.textContent).toContain("已恢复的导入结果：已导入 0 个文件，剩余 1 个文件未导入"));
+    expect(selectionButton().disabled).toBe(false);
+    expect(api.importVideoPath).not.toHaveBeenCalled();
+    expect(api.acknowledgeVideoImport).toHaveBeenCalledOnce();
   });
 
   it("edits the real filename and updates the playback path without a display-name field", async () => {

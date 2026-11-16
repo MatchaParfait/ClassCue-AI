@@ -32,7 +32,6 @@ import {
   getAiSettings,
   openPicker,
   processVideo,
-  registerVideo,
   renameVideoFile,
   retryVideo,
   resumeJob,
@@ -49,6 +48,8 @@ import { WarmAtmosphere } from "./WarmAtmosphere";
 import { useAsrStatus } from "../hooks/useAsrStatus";
 import { useTaskStatus } from "../hooks/useTaskStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
+import { useVideoImport } from "../hooks/useVideoImport";
+import { VideoImportFeedback } from "./VideoImportFeedback";
 
 const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"];
 
@@ -83,6 +84,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const importer = useVideoImport(active);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialVideoId = videoId ?? Number(searchParams.get("videoId") ?? 0);
   const requestedJobId = guided ? null : searchParams.get("jobId");
@@ -264,13 +266,11 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
     }
   }, [currentJob, queryClient, registeredVideo?.id]);
 
-  const registerMutation = useMutation({
-    mutationFn: () =>
-      registerVideo({
-        video_path: videoPath.trim(),
-        filename: filename.trim() || undefined,
-      }),
-    onSuccess: (video) => {
+  const importSelectedFile = () => {
+    const file = Object.assign(new File(["local"], filename.trim() || fileName(videoPath)), {
+      localPath: videoPath.trim(), importFilename: filename.trim() || undefined,
+    });
+    void importer.importFiles([file], ({ video }) => {
       queryClient.setQueryData(["process", "video", video.id], { value: video, source: "api" });
       setRegisteredVideo(video);
       setEditingFilename(false);
@@ -279,10 +279,8 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
       setFormError(null);
       setNotice(video.storage_warning || "视频已导入视频库，可以开始处理");
       onRegistered?.(video);
-      void queryClient.invalidateQueries({ queryKey: ["videos"] });
-    },
-    onError: (error) => setFormError(errorMessage(error)),
-  });
+    });
+  };
 
   const renameMutation = useMutation({
     mutationFn: () => renameVideoFile(registeredVideo!.id, filename.trim()),
@@ -355,7 +353,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
     },
   });
 
-  const canRegister = Boolean(videoPath.trim()) && !registerMutation.isPending && !renameMutation.isPending;
+  const canRegister = Boolean(videoPath.trim()) && !importer.busy && !renameMutation.isPending;
   const validExtension = useMemo(() => hasVideoExtension(videoPath), [videoPath]);
   const stopped = Boolean(currentJob && ["interrupted", "cancelled", "canceled"].includes(currentJob.status));
   useEffect(() => {
@@ -378,7 +376,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   const showRetry = stopped || currentJob?.status === "failed" || registeredVideo?.status === "failed"
     || registeredVideo?.status === "resource_paused";
   const pickerBusy = openingPicker || pickerId !== null;
-  const fileChangesBusy = isProcessing || registerMutation.isPending || renameMutation.isPending
+  const fileChangesBusy = isProcessing || importer.busy || renameMutation.isPending
     || Boolean(registeredVideo && options.isLoading);
   useEffect(() => {
     if (!notice || !active) return;
@@ -419,7 +417,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
       setFormError(`仅支持 ${VIDEO_EXTENSIONS.join("、")} 视频格式`);
       return;
     }
-    registerMutation.mutate();
+    importSelectedFile();
   };
 
   const startProcess = () => {
@@ -508,7 +506,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
               <summary>手动输入路径</summary>
               <div className="field-group">
                 <label className="field-label" htmlFor="video-path">本机视频路径</label>
-                <input id="video-path" value={videoPath} disabled={isProcessing || registerMutation.isPending || renameMutation.isPending} onChange={(event) => {
+                <input id="video-path" value={videoPath} disabled={isProcessing || importer.busy || renameMutation.isPending} onChange={(event) => {
                   const nextPath = event.target.value;
                   setVideoPath(nextPath);
                   setFilename(fileName(nextPath));
@@ -570,14 +568,15 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
                 }} placeholder="使用原文件名" />
             </div>
             {registeredVideo && <button className="icon-button" type="button" title="保存文件名" aria-label="保存文件名"
-              disabled={isProcessing || registerMutation.isPending || renameMutation.isPending || !filename.trim() || filename.trim() === registeredVideo.filename}
+              disabled={isProcessing || importer.busy || renameMutation.isPending || !filename.trim() || filename.trim() === registeredVideo.filename}
               onClick={() => renameMutation.mutate()}>{renameMutation.isPending ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}</button>}
           </div>}
           {(!registeredVideo || registeredVideo.status === "review_ready" || registeredVideo.has_transcript) && <div className="process-actions">
-            {!registeredVideo && <button className="primary-button" type="button" onClick={register} disabled={!canRegister || isProcessing}><FileVideo size={16} /> {registerMutation.isPending ? "正在导入视频库…" : "导入视频库"}</button>}
+            {!registeredVideo && <button className="primary-button" type="button" onClick={register} disabled={!canRegister || isProcessing}><FileVideo size={16} /> {importer.progress ? "正在导入视频库…" : "导入视频库"}</button>}
             {!guided && registeredVideo?.status === "review_ready" && <button className="secondary-button" type="button" onClick={() => navigate(`/review/${registeredVideo.id}`)}>打开复习页面 <ArrowRight size={16} /></button>}
             {!guided && registeredVideo?.has_transcript && registeredVideo.status !== "review_ready" && !isProcessing && <button className="secondary-button" type="button" onClick={() => navigate(`/review/${registeredVideo.id}`)}>查看已保存字幕 <ArrowRight size={16} /></button>}
           </div>}
+          {active && !showSpace && <VideoImportFeedback importer={importer} />}
         </section>
 
         <section hidden={showSpace} className="process-section process-options-section">

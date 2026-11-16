@@ -62,6 +62,9 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "create_judge", create)
     application = api_main.create_app(store)
     with TestClient(application) as client:
+        current = client.get("/api/settings/directories").json()
+        values = {key: current[key] for key in ("asr_storage_root", "audio_cache_dir", "log_dir", "video_library_dir")}
+        assert client.put("/api/settings/directories", json={**values, "delete_source_after_import": True}).status_code == 200
         yield SimpleNamespace(
             store=store, client=client, root=tmp_path, outcomes=outcomes,
             asr=asr_calls, ai=ai_calls, modes=ai_modes, keys=keys, application=application,

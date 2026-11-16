@@ -53,6 +53,15 @@ it("sends the file body, reports upload completion and keeps waiting for the nor
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("sends the operation identity with a controlled upload", async () => {
+  const pending = uploadVideo(file(), { signal: controller.signal, onProgress, operationId: "synthetic-operation" });
+  const xhr = UploadRequest.current;
+  expect(xhr.open).toHaveBeenCalledWith("POST",
+    `/api/videos/upload?filename=${encodeURIComponent(file().name)}&operation_id=synthetic-operation`);
+  xhr.respond({ video: { id: 3 }, existed: false });
+  expect((await pending).existed).toBe(false);
+});
+
 it("resets inactivity only on advancing bytes, then releases a stalled upload without claiming rollback", async () => {
   const pending = start(), xhr = UploadRequest.current;
   const rejected = expect(pending).rejects.toThrow("刷新视频库核对结果");

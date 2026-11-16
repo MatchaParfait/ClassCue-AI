@@ -188,6 +188,7 @@ files = [
     "classcue/transcript_events.py",
     "classcue/video_app.py",
     "classcue/video_library.py",
+    "classcue/video_import_control.py",
     "classcue/video_pipeline.py",
     "classcue/video_store.py",
     "classcue/slide_extractor.py",
