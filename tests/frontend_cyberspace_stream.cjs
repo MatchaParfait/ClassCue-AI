@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
-const output = path.resolve(__dirname, '..', '.runtime', `cyberspace-stream-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace-stream");
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });

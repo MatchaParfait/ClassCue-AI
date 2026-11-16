@@ -1,7 +1,8 @@
 """Native ClassCue -> DSH acceptance using synthetic content and an isolated profile.
 
 Install the plugin into a Harness home under this checkout's .runtime first.
-No model message is sent. All evidence and disposable app data stay in .runtime.
+It is used as a template; writable copies and evidence stay in the current test run.
+No model message is sent.
 """
 
 import argparse
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+import shutil
 from urllib.request import Request, urlopen
 
 from playwright.async_api import async_playwright
@@ -21,6 +23,7 @@ from playwright.async_api import async_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from classcue.dsh_pipe import PipeClient
+from tests.artifacts import artifact_dir, main_session, run
 
 
 def unused_port():
@@ -31,9 +34,17 @@ def unused_port():
 
 def isolated(path):
     resolved = path.resolve()
-    if not resolved.is_relative_to((ROOT / ".runtime").resolve()):
+    if not (resolved.is_relative_to((ROOT / ".runtime").resolve()) or resolved.is_relative_to(run().root)):
         raise ValueError("Acceptance paths must be inside this checkout's .runtime")
     return resolved
+
+
+def profile_copy(source, output, name):
+    # Supplied profiles are reusable templates; only the run-owned copy is opened.
+    source = isolated(source)
+    destination = output / name
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns("Singleton*", "lockfile"))
+    return destination
 
 
 def ipc(project, action):
@@ -80,10 +91,9 @@ def pdf_content():
 
 
 async def main(args):
-    harness_home = isolated(args.harness_home)
-    electron_profile = isolated(args.electron_profile)
-    output = ROOT / ".runtime/study-dsh-desktop"
-    output.mkdir(parents=True, exist_ok=True)
+    output = artifact_dir("desktop", "study-dsh")
+    harness_home = profile_copy(args.harness_home, output, "harness-home")
+    electron_profile = profile_copy(args.electron_profile, output, "electron-profile")
     prepared = subprocess.run(
         [str(args.python), "tests/fixtures/desktop_application.py"], cwd=ROOT,
         capture_output=True, text=True, check=True,
@@ -314,4 +324,4 @@ if __name__ == "__main__":
     parser.add_argument("--dsh-executable", type=Path, required=True)
     parser.add_argument("--harness-home", type=Path, required=True)
     parser.add_argument("--electron-profile", type=Path, required=True)
-    asyncio.run(main(parser.parse_args()))
+    main_session("study-dsh", lambda: asyncio.run(main(parser.parse_args())))

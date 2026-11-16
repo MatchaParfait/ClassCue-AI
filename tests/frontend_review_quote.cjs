@@ -7,7 +7,7 @@ const path = require("node:path");
 (async () => {
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
   const videoId = Number(process.env.REVIEW_VIDEO_ID || 4);
-  const output = path.resolve(__dirname, `../.runtime/review-quote-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "review-quote");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({
     ...(process.env.CLASSROOM_BROWSER_EXECUTABLE

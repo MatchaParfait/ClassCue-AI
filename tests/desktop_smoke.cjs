@@ -5,11 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
-const environment = [".venv", path.join(".runtime", "venv")]
-  .map(directory => path.join(root, directory, "Scripts"))
-  .find(directory => fs.existsSync(path.join(directory, "python.exe")));
-assert.ok(environment, "Prepare the desktop Python environment first");
-const python = path.join(environment, "python.exe");
+const python = require("./artifacts.cjs").testPython();
+assert.ok(fs.existsSync(python), "Prepare the desktop Python environment or set CLASSROOM_TEST_PYTHON first");
 const prepared = spawnSync(python, ["tests/fixtures/desktop_application.py"], { cwd: root, encoding: "utf8" });
 assert.equal(prepared.status, 0, prepared.stderr);
 const fixture = JSON.parse(prepared.stdout.trim().split("\n").at(-1));

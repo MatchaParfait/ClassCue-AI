@@ -20,6 +20,7 @@ if str(SOURCE) not in sys.path:
 from classcue.app_updates import read_json, write_json
 from classcue.release_security import MARKER, asset_url, config, digest, verify
 from scripts.release import feed, verify_package
+from tests.artifacts import artifact_dir, main_session, run
 
 
 def free_port():
@@ -95,7 +96,7 @@ def snapshot(record):
 
 
 def prepare(args):
-    root = args.root.absolute()
+    root = run().contains(args.root) if args.root else artifact_dir("desktop", "release") / ".runtime" / "install"
     if root.exists():
         raise ValueError("Choose a new, empty test installation path")
     if ".runtime" not in root.parts:
@@ -193,7 +194,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     prep = commands.add_parser("prepare")
-    prep.add_argument("--root", type=Path, required=True)
+    prep.add_argument("--root", type=Path)
     prep.add_argument("--package", type=Path, required=True)
     prep.add_argument("--descriptor", type=Path)
     prep.add_argument("--external", action="store_true")
@@ -205,8 +206,10 @@ def main():
     check.add_argument("--root", type=Path, required=True)
     check.add_argument("--expected-version", required=True)
     args = parser.parse_args()
+    if args.command != "prepare":
+        run().contains(args.root)
     {"prepare": prepare, "start": start, "inspect": inspect}[args.command](args)
 
 
 if __name__ == "__main__":
-    main()
+    main_session("release-acceptance", main)

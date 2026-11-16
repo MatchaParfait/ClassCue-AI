@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const root = path.resolve(process.argv[2] || "");
+const root = require("./artifacts.cjs").run().contains(path.resolve(process.argv[2] || ""));
 const action = process.argv[3] || "upgrade";
 const recordPath = path.join(root, ".runtime/release-qa.json");
 assert(fs.existsSync(recordPath), "Only a prepared release acceptance install may be controlled");
@@ -12,7 +12,7 @@ const record = JSON.parse(fs.readFileSync(recordPath, "utf8"));
 assert.equal(path.resolve(record.root), root);
 const origin = `http://127.0.0.1:${record.api_port}`;
 const endpoint = `http://127.0.0.1:${record.debug_port}`;
-const evidence = path.join(root, ".runtime/acceptance");
+const evidence = require("./artifacts.cjs").artifactDir("browser", "release");
 fs.mkdirSync(evidence, { recursive: true });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, message, timeout = 120000) {

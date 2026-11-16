@@ -4,15 +4,19 @@ import argparse
 from io import BytesIO
 from pathlib import Path
 import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests.artifacts import artifact_dir, frontend_dist, main_session, run
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--port", type=int, default=18880)
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
-    root = args.root.resolve()
+    root = run().contains(args.root) if args.root else artifact_dir("browser", "study-materials-server")
     root.mkdir(parents=True, exist_ok=True)
     (root / "data").mkdir(exist_ok=True)
     shutil.copyfile(project / "pyproject.toml", root / "pyproject.toml")
@@ -57,7 +61,7 @@ def main():
     classcue.paths.PROJECT_ROOT = root
     import classcue.frontend_host as frontend
     mount = frontend.mount_frontend
-    frontend.mount_frontend = lambda api, _: mount(api, project)
+    frontend.mount_frontend = lambda api, _: mount(api, frontend_dist().parent.parent)
     from classcue.video_store import VideoStore
     from api.main import create_app
     import uvicorn
@@ -68,11 +72,11 @@ def main():
     async def qa_identity(request, call_next):
         if request.url.path == "/api/study-qa":
             from fastapi.responses import JSONResponse
-            return JSONResponse({"synthetic": True})
+            return JSONResponse({"synthetic": True, "fixtures": str(fixtures)})
         return await call_next(request)
 
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":
-    main()
+    main_session("study-materials-server", main)

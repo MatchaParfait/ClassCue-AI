@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 
 (async () => {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `nested-library-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "nested-library");
   const fixture = path.join(output, "application");
   fs.mkdirSync(fixture, { recursive: true });
   for (const name of fs.readdirSync(root)) {
@@ -25,7 +25,7 @@ const assert = require("node:assert/strict");
   const base = `http://127.0.0.1:${port}`;
   const origin = process.env.FRONTEND_URL || base;
   let logs = "", browser;
-  const server = spawn(path.join(root, ".venv/Scripts/python.exe"), [
+  const server = spawn(require("./artifacts.cjs").testPython(), [
     path.join(root, "tests/fixtures/web_batch_server.py"), output, String(port),
   ], { cwd: fixture, windowsHide: true, env: {
     ...process.env, PYTHONUTF8: "1", QA_FRONTEND_PROJECT_ROOT: root,

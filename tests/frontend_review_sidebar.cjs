@@ -8,7 +8,7 @@ const net = require("node:net");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const output = path.join(root, ".runtime", `review-sidebar-qa-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "review-sidebar");
 const preference = "classroom-review-sidebar-collapsed";
 let fixture, browser, server, page, logs = "";
 
@@ -25,7 +25,7 @@ async function main() {
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const base = `http://127.0.0.1:${port}`;
-  fixture = spawn(process.env.CLASSROOM_TEST_PYTHON || path.join(root, ".runtime/review-venv/Scripts/python.exe"),
+  fixture = spawn(require("./artifacts.cjs").testPython(),
     [path.join(__dirname, "fixtures/workbench_server.py"), output, String(port)],
     { cwd: application, windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" } });
   for (const stream of [fixture.stdout, fixture.stderr])
@@ -38,7 +38,7 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(ready, `Fixture did not start: ${logs}`);
-  const dist = path.join(root, "frontend/dist");
+  const dist = require("./artifacts.cjs").frontendDist();
   server = http.createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
     const candidate = path.resolve(dist, `.${pathname}`);

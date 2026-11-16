@@ -5,7 +5,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 
 (async () => {
-  const output = path.resolve(__dirname, "../.runtime", `updates-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "updates");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const page = await browser.newPage();

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5176";
-const output = path.resolve(__dirname, "../.runtime/qa/study-sync-ui");
+const output = require("./artifacts.cjs").artifactDir("browser", "study-sync");
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });

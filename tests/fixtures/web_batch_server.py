@@ -7,6 +7,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path.cwd()))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
 
 import api.main as api_main
 from classcue.ai_provider import ProviderProfile
@@ -17,7 +19,7 @@ from classcue.video_store import VideoStore
 import uvicorn
 
 
-root = Path(sys.argv[1])
+root = run("web-batch-server").contains(sys.argv[1])
 store = VideoStore(root / "workspace" / "project.db")
 paths = {}
 for name in ["pure", "mixed", "nested", "one/course", "two/course"]:

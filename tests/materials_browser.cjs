@@ -5,10 +5,10 @@ const path = require("node:path");
 const { chromium } = require("./playwright.cjs");
 let activePage;
 let activeBrowser;
+const output = require("./artifacts.cjs").artifactDir("browser", "materials");
 
 async function main() {
   const base = process.env.CLASSROOM_MATERIALS_QA_URL || "http://127.0.0.1:8879";
-  const output = path.resolve(__dirname, "../.runtime/materials-browser");
   await fs.mkdir(output, { recursive: true });
   const browser = await chromium.launch({ headless: true, channel: process.env.CLASSROOM_BROWSER_CHANNEL || "msedge" });
   activeBrowser = browser;
@@ -90,7 +90,7 @@ async function main() {
 main().catch(async error => {
   console.error(error);
   if (activePage) {
-    await activePage.screenshot({ path: path.resolve(__dirname, "../.runtime/materials-browser/failure.png"), fullPage: true });
+    await activePage.screenshot({ path: path.join(output, "failure.png"), fullPage: true });
     console.error(await activePage.locator("body").innerText());
   }
   await activeBrowser?.close();

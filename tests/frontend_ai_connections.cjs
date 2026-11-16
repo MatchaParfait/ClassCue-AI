@@ -8,7 +8,7 @@ const net = require("node:net");
 
 async function main() {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `ai-connections-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "ai-connections");
   fs.mkdirSync(output, { recursive: true });
   const port = await new Promise(resolve => {
     const server = net.createServer();
@@ -19,7 +19,7 @@ async function main() {
   });
   const origin = `http://127.0.0.1:${port}`;
   const logs = fs.openSync(path.join(output, "api.log"), "a");
-  const service = spawn(path.join(root, ".venv/Scripts/python.exe"),
+  const service = spawn(require("./artifacts.cjs").testPython(),
     [path.join(root, "tests/fixtures/ai_connections_server.py"), output, String(port)],
     { cwd: root, windowsHide: true, stdio: ["ignore", logs, logs] });
   let browser;

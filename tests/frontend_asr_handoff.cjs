@@ -2,7 +2,7 @@
 const { chromium } = require("./playwright.cjs");
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
-const output = path.resolve(__dirname, '..', '.runtime', `asr-row-handoff-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "asr-handoff");
 const modules = '/@fs/' + path.resolve(__dirname, '../experiments/subtitle-cyberspace/src').replaceAll('\\', '/');
 
 (async () => {

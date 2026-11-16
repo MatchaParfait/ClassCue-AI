@@ -6,8 +6,8 @@ const path = require("node:path");
 const net = require("node:net");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
-const python = path.join(root, ".venv/Scripts/python.exe");
-const pythonw = path.join(root, ".venv/Scripts/pythonw.exe");
+const python = require("./artifacts.cjs").testPython();
+const pythonw = require("./artifacts.cjs").testPython(true);
 const fixtureRun = spawnSync(python, ["tests/fixtures/desktop_application.py"],
   { cwd: root, encoding: "utf8", windowsHide: true });
 assert.equal(fixtureRun.status, 0, fixtureRun.stderr);

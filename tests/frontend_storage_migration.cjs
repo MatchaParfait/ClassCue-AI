@@ -8,14 +8,14 @@ const { spawn } = require("node:child_process");
 
 (async () => {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `storage-migration-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "storage-migration");
   fs.mkdirSync(output, { recursive: true });
   const socket = net.createServer();
   await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const api = `http://127.0.0.1:${port}`;
-  const server = spawn(path.join(root, ".venv", "Scripts", "python.exe"),
+  const server = spawn(require("./artifacts.cjs").testPython(),
     [path.join(__dirname, "fixtures", "storage_migration_server.py"), output, String(port)],
     { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const logs = [];

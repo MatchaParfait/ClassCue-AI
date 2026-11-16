@@ -8,7 +8,7 @@ const path = require("node:path");
 
 (async () => {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `study-share-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "study-share");
   fs.mkdirSync(output, { recursive: true });
   const socket = net.createServer();
   await new Promise(resolve => socket.listen(0, "127.0.0.1", resolve));
@@ -16,7 +16,7 @@ const path = require("node:path");
   await new Promise(resolve => socket.close(resolve));
   const base = `http://127.0.0.1:${port}`;
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5177";
-  const server = spawn(path.join(root, ".venv/Scripts/python.exe"), [
+  const server = spawn(require("./artifacts.cjs").testPython(), [
     path.join(root, "tests/fixtures/study_share_server.py"), output, String(port),
   ], { cwd: output, windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" } });
   let logs = "", browser, page;

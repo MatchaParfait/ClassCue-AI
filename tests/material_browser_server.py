@@ -5,15 +5,19 @@ from io import BytesIO
 import json
 from pathlib import Path
 import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests.artifacts import artifact_dir, frontend_dist, main_session, run
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--port", type=int, default=8879)
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
-    sandbox = args.root.resolve()
+    sandbox = run().contains(args.root) if args.root else artifact_dir("browser", "materials-server")
     sandbox.mkdir(parents=True, exist_ok=True)
     (sandbox / "data").mkdir(exist_ok=True)
     shutil.copyfile(project / "pyproject.toml", sandbox / "pyproject.toml")
@@ -24,7 +28,7 @@ def main():
     classcue.paths.PROJECT_ROOT = sandbox
     import classcue.frontend_host as frontend
     mount = frontend.mount_frontend
-    frontend.mount_frontend = lambda api, _: mount(api, project)
+    frontend.mount_frontend = lambda api, _: mount(api, frontend_dist().parent.parent)
     from classcue.video_store import VideoStore
     from classcue.material_store import MaterialStore
     from classcue.material_parser import parse_document
@@ -92,4 +96,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main_session("materials-server", main)

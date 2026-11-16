@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 (async () => {
-  const output = path.resolve(__dirname, "..", ".runtime", `application-data-ui-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "application-data");
   fs.mkdirSync(output, { recursive: true });
   const destination = path.join(os.tmpdir(), `classroom-data-preview-${Date.now()}`);
   const browser = await chromium.launch({

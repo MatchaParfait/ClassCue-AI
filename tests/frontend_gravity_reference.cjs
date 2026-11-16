@@ -6,7 +6,7 @@ process.chdir(path.resolve(__dirname,'..'));
 // Original assets are QA-only and never enter frontend/dist.
 const results=[];
 const moduleBase='/@fs/'+process.cwd().replaceAll('\\','/')+'/experiments/subtitle-cyberspace/src';
-const out=path.resolve('.runtime/gravity-reference-parity');fs.mkdirSync(out,{recursive:true});
+const out=require("./artifacts.cjs").artifactDir("browser", "gravity-reference");fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
  const errors=[];
@@ -64,7 +64,7 @@ window.ready=true;
   await page.close();
  }
  } finally { await browser.close(); }
- const diff=JSON.parse(execFileSync(path.resolve('.venv/Scripts/python.exe'),['-c',`
+ const diff=JSON.parse(execFileSync(require("./artifacts.cjs").testPython(),['-c',`
 from PIL import Image
 import numpy as np,json,sys
 from pathlib import Path

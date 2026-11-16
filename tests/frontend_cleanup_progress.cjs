@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 async function main() {
-  const output = path.resolve(__dirname, `../.runtime/cleanup-progress-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "cleanup-progress");
   fs.mkdirSync(output, { recursive: true });
   const models = [
     ["qwen3-asr-1.7b", "Qwen3-ASR 1.7B", "qwen"],

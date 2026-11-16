@@ -5,7 +5,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 
 (async () => {
-  const output = path.resolve(__dirname, `../.runtime/character-eye-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "character");
   fs.mkdirSync(output, { recursive: true });
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });

@@ -10,7 +10,10 @@ import uvicorn
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
-root = Path(sys.argv[1])
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
+
+root = run("video-library-server").contains(sys.argv[1])
 source = root / "downloads" / "lesson.mp4"
 source.parent.mkdir(parents=True, exist_ok=True)
 source.write_bytes(b"disposable video fixture")

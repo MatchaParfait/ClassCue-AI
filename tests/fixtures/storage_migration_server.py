@@ -10,10 +10,11 @@ sys.path.insert(0, str(ROOT))
 import api.main as api_main
 import classcue.storage_migration as storage_migration
 from classcue.video_store import VideoStore
+from tests.artifacts import run
 
 
 def application(directory):
-    directory = Path(directory).resolve()
+    directory = run("storage-migration-server").contains(directory)
     project = directory / "application"
     data = directory / "library"
     assets = directory / "assets"

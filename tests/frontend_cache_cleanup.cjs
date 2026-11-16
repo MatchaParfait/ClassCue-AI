@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 async function main() {
-  const output = path.resolve(__dirname, "../.runtime/review/cache-cleanup-ui");
+  const output = require("./artifacts.cjs").artifactDir("browser", "cache-cleanup");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({
     executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true,

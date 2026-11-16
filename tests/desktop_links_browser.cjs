@@ -3,7 +3,8 @@ const { chromium } = require("./playwright.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const [origin, target, output] = process.argv.slice(2);
+const [origin, target] = process.argv.slice(2);
+const output = require("./artifacts.cjs").artifactDir("browser", "desktop-links");
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });

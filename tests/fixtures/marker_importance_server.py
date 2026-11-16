@@ -11,7 +11,10 @@ import uvicorn
 from classcue.video_store import VideoStore
 
 
-root = Path(sys.argv[1])
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
+
+root = run("marker-importance-server").contains(sys.argv[1])
 store = VideoStore(root / "workspace" / "project.db")
 if not store.list_videos():
     source = root / "workspace" / "videos" / "lesson.mp4"

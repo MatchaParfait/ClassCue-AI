@@ -5,7 +5,10 @@ import os
 import sys
 
 sys.path.insert(0, str(Path.cwd()))
-root = Path(sys.argv[1]).resolve()
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
+
+root = run("ai-connections-server").contains(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True)
 os.environ["CLASSROOM_DATA_ROOT"] = str(root / "workspace")
 

@@ -52,6 +52,10 @@ Pop-Location
 
 ## 可选的浏览器回归测试
 
+测试输出按运行时间归入独立目录，入口及清理说明见
+[测试产物目录](docs/testing-artifacts.md)。浏览器验证使用本轮构建，
+例如 `node tests/run_validation.cjs --build -- node tests/frontend_review_sidebar.cjs`。
+
 在 `frontend` 中安装 Playwright：
 
 ```powershell

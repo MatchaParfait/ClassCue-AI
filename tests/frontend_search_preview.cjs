@@ -10,7 +10,7 @@ const path = require("node:path");
   const search = await (await fetch(`${origin}/api/library/search?${new URLSearchParams({ q: query })}`)).json();
   assert.ok(search.items?.length >= 3, "Choose a query with at least three saved subtitle hits");
   const videoId = search.items[0].video_id;
-  const output = path.resolve(__dirname, `../.runtime/search-preview-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "search-preview");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const errors = [], mutations = [], previewRequests = [];

@@ -12,7 +12,10 @@ from api.main import create_app
 from classcue.video_store import VideoStore
 
 
-root = Path(sys.argv[1]) / "workspace"
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
+
+root = run("thumbnail-server").contains(sys.argv[1]) / "workspace"
 store = VideoStore(root / "project.db")
 if not store.list_videos():
     for index, dimensions in enumerate([(640, 360), (180, 360)]):

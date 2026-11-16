@@ -6,7 +6,7 @@ const path = require("node:path");
 
 (async () => {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `recall-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "recall");
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });

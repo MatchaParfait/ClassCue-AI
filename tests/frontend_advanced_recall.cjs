@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const output = path.join(root, ".runtime", `advanced-recall-qa-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "advanced-recall");
 const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
 const builder = [
   "import json,sys",
@@ -14,7 +14,7 @@ const builder = [
   "print(json.dumps(preview_recall_prompt(RecallPromptInput.model_validate_json(sys.stdin.buffer.read())),ensure_ascii=True))",
 ].join("\n");
 function preview(payload) {
-  return JSON.parse(execFileSync(path.join(root, ".venv/Scripts/python.exe"), ["-c", builder], {
+  return JSON.parse(execFileSync(require("./artifacts.cjs").testPython(), ["-c", builder], {
     cwd: root, input: JSON.stringify(payload), encoding: "utf8", windowsHide: true,
   }));
 }

@@ -5,11 +5,11 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
-const output = path.resolve(__dirname, "../.runtime", `library-drag-scroll-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "library-drag-scroll");
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });
-  const dist = path.resolve(__dirname, "../frontend/dist");
+  const dist = require("./artifacts.cjs").frontendDist();
   const server = http.createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
     const candidate = path.resolve(dist, `.${pathname}`);

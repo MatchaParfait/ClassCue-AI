@@ -217,7 +217,8 @@ API 默认只监听 `127.0.0.1:8765`，前端默认地址为 `http://127.0.0.1:5
 刷新、重开页面和切换视频后沿用，首次默认展开；存储不可用时仍可当次切换。
 切换保留播放器、侧栏筛选、编辑草稿和列表滚动位置，不改变播放状态。
 隐藏侧栏后原有复习快捷键继续有效，不自动展开列表。
-生产构建后可运行 `node tests/frontend_review_sidebar.cjs` 完成合成视频业务回归，
+可运行 `node tests/run_validation.cjs --build -- node tests/frontend_review_sidebar.cjs`
+完成合成视频业务回归，
 通过 `CLASSROOM_TEST_PYTHON` 指定隔离测试解释器，浏览器依赖沿用 `tests/playwright.cjs`。
 
 Windows 也可以先执行一次 `cd frontend; npm install`，之后直接双击 `scripts/启动本地前端.cmd`，它会同时启动 API 和 Vite。
@@ -633,6 +634,10 @@ Windows 无法回收时取消删除并恢复原文件，不回退为永久删除
 如果程序、电脑或网络任务中断，管理页会显示“恢复中断任务”。将卡住的视频标记为失败后重新处理，已有字幕和成功的 AI 字幕块会被复用。不要重置仍在运行的任务。
 
 ## 开发与测试
+
+测试、浏览器验收与验证构建的输出统一按运行时间归档，
+入口、目录规则和手动清理方式见[测试产物目录](testing-artifacts.md)。
+普通测试命令已自动接入；本地验证构建使用 `npm --prefix frontend run build:test`。
 
 ### Dolphin 中文离线转写
 

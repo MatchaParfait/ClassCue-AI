@@ -10,7 +10,7 @@ const expect = baseExpect.configure({ timeout: 15000 });
 const origin = process.env.FRONTEND_URL;
 const fixtureRoot = process.env.CLASSROOM_UNDO_QA_ROOT;
 assert.ok(origin && fixtureRoot, "Set FRONTEND_URL and CLASSROOM_UNDO_QA_ROOT to an isolated fixture");
-const output = path.resolve(fixtureRoot, "screenshots");
+const output = require("./artifacts.cjs").artifactDir("browser", "undo");
 
 async function main() {
   const browser = await chromium.launch({ channel: "msedge", headless: true });

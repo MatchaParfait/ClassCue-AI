@@ -2,7 +2,7 @@
 const { chromium } = require("./playwright.cjs");
 const path = require("node:path"), fs = require("node:fs"), assert = require("node:assert/strict");
 (async () => {
-  const output = path.resolve(__dirname, `../.runtime/unsaved-ui-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "unsaved");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   try {

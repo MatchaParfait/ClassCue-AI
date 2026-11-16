@@ -10,7 +10,10 @@ from classcue.core import TranscriptSegment
 import uvicorn
 from classcue.video_store import VideoStore
 
-root = Path(sys.argv[1])
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
+
+root = run("library-sync-server").contains(sys.argv[1])
 store = VideoStore(root / "workspace" / "project.db")
 folder_id = store.create_folder("测试课程")
 for index in (1, 2):

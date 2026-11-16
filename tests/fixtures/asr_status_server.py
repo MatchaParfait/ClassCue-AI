@@ -7,6 +7,8 @@ from threading import RLock
 import time
 
 sys.path.insert(0, str(Path.cwd()))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
 
 import api.main as api_main
 import uvicorn
@@ -51,7 +53,7 @@ for name in ("paraformer_cuda_status", "nano_cuda_status", "dolphin_cuda_status"
         "gpu_prepare_available": True, "gpu_name": "Fixture GPU",
     })
 
-application = api_main.create_app(VideoStore(Path(sys.argv[1]) / "project.db"))
+application = api_main.create_app(VideoStore(run("asr-status-server").contains(sys.argv[1]) / "project.db"))
 
 
 @application.get("/__qa__/calls")

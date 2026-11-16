@@ -6,7 +6,7 @@ const { chromium } = require("./playwright.cjs");
 
 async function main() {
   const base = process.env.CLASSROOM_MATERIALS_QA_URL || "http://127.0.0.1:8879";
-  const output = path.resolve(__dirname, "../.runtime/materials-paused-browser");
+  const output = require("./artifacts.cjs").artifactDir("browser", "materials-paused");
   await fs.mkdir(output, { recursive: true });
   const browser = await chromium.launch({ headless: true, channel: process.env.CLASSROOM_BROWSER_CHANNEL || "msedge" });
   try {

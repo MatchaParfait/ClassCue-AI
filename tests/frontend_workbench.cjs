@@ -7,7 +7,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 
 const root = path.resolve(__dirname, "..").replaceAll("\\", "/");
-const output = `${root}/.runtime/workbench-qa-${Date.now()}`;
+const output = require("./artifacts.cjs").artifactDir("browser", "workbench").replaceAll("\\", "/");
 const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
 let server, browser, page, logs = "";
 const requests = [];
@@ -44,7 +44,7 @@ async function main() {
   await new Promise((resolve) => socket.close(resolve));
   const base = `http://127.0.0.1:${port}`;
   async function startServer() {
-    server = spawn(process.env.CLASSROOM_TEST_PYTHON || `${root}/.venv/Scripts/python.exe`, [`${root}/tests/fixtures/workbench_server.py`, output, String(port)], {
+    server = spawn(require("./artifacts.cjs").testPython(), [`${root}/tests/fixtures/workbench_server.py`, output, String(port)], {
       cwd: fixture, windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" },
     });
     for (const stream of [server.stdout, server.stderr]) stream.on("data", (data) => { logs = (logs + data).slice(-6000); });

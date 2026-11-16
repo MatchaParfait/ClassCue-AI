@@ -6,8 +6,8 @@ const { chromium } = require("./playwright.cjs");
 
 async function main() {
   const base = process.env.CLASSROOM_STUDY_QA_URL || "http://127.0.0.1:18880";
-  const fixtures = path.resolve(process.env.CLASSROOM_STUDY_FIXTURES || ".runtime/study-qa/fixtures");
-  const output = path.resolve(".runtime/study-materials-browser");
+  let fixtures = process.env.CLASSROOM_STUDY_FIXTURES ? path.resolve(process.env.CLASSROOM_STUDY_FIXTURES) : null;
+  const output = require("./artifacts.cjs").artifactDir("browser", "study-materials");
   await fs.mkdir(output, { recursive: true });
   const browser = await chromium.launch({ channel: process.env.CLASSROOM_BROWSER_CHANNEL || "msedge", headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
@@ -16,7 +16,12 @@ async function main() {
   try {
     const identity = await page.request.get(`${base}/api/study-qa`);
     assert.equal(identity.status(), 200, "Acceptance requires the isolated synthetic QA server");
-    assert.equal((await identity.json()).synthetic, true);
+    const identityData = await identity.json();
+    assert.equal(identityData.synthetic, true);
+    if (!fixtures) {
+      assert.ok(identityData.fixtures, "The synthetic QA server must publish its fixture directory");
+      fixtures = require("./artifacts.cjs").run().contains(identityData.fixtures);
+    }
     const status = await (await page.request.get(`${base}/api/library/status`)).json();
     const old = await (await page.request.get(`${base}/api/study-documents`)).json();
     for (const doc of old) await page.request.delete(`${base}/api/study-documents/${doc.id}`);

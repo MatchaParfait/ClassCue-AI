@@ -20,7 +20,7 @@ const path = require("node:path");
   assert.ok(videos.every(video => video.library_id === status.library_id));
   assert.equal(directories.library_id, status.library_id);
   assert.equal((await fetch(`${origin}/api/settings/workspace`)).status, 404);
-  const output = path.resolve(__dirname, `../.runtime/single-library-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "single-library");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({
     executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true,

@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 import shutil
 import sys
-import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from tests.artifacts import artifact_dir, frontend_dist, main_session
 
 
 def main():
@@ -16,8 +16,7 @@ def main():
     import numpy as np
     from classcue.video_store import VideoStore
 
-    project = ROOT / ".runtime" / f"desktop-qa-{time.time_ns()}"
-    project.mkdir(parents=True)
+    project = artifact_dir("desktop", "application")
     for name in ("pyproject.toml", "release_config.json", "uv.lock"):
         shutil.copy2(ROOT / name, project / name)
     for folder in ("classcue", "api", "scripts"):
@@ -37,7 +36,7 @@ def main():
     assert "SpecialFolders" not in shortcut_script
     (project / "scripts" / "install_desktop_shortcuts.ps1").write_text(shortcut_script, encoding="utf-8-sig")
     shutil.copy2(ROOT / "scripts" / "desktop_launcher.vbs", project / "scripts" / "desktop_launcher.vbs")
-    shutil.copytree(ROOT / "frontend" / "dist", project / "frontend" / "dist")
+    shutil.copytree(frontend_dist(), project / "frontend" / "dist")
     (project / ".runtime").mkdir()
     (project / "data").mkdir()
     (project / "data" / "desktop_settings.json").write_text(
@@ -80,4 +79,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main_session("desktop-application", main)

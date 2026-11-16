@@ -4,6 +4,29 @@ from __future__ import annotations
 
 import starlette.testclient
 import pytest
+from tests.artifacts import run
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    context = run("pytest")
+    output = context.directory("backend", "p")
+    # pytest deletes basetemp before use; it must never receive the whole run.
+    config.option.basetemp = str(output / "t")
+    config.inicfg["cache_dir"] = str(output / "cache")
+    config.option.xmlpath = str(output / "junit.xml")
+    config._classcue_artifacts = output
+
+
+def pytest_report_header(config):
+    return f"Test artifacts: {config._classcue_artifacts}"
+
+
+def pytest_sessionfinish(session, exitstatus):
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    counts = {key: len(items) for key, items in reporter.stats.items()
+              if key in {"passed", "failed", "skipped", "error"}} if reporter else {}
+    run().finish(int(exitstatus), counts=counts)
 
 # The production request boundary only trusts real loopback host names, so
 # implicit TestClient bases must not use the fictional http://testserver.

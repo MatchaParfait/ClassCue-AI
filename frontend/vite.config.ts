@@ -1,10 +1,13 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import frontendIdentity from "./identity-plugin.mjs";
+import { validationArtifacts } from "./test-artifacts.mjs";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
+  const artifacts = validationArtifacts(mode);
   return {
+    ...(artifacts ? { cacheDir: `${artifacts}/vite` } : {}),
     plugins: [react(), frontendIdentity()],
     resolve: { dedupe: ["three"] },
     server: {
@@ -23,6 +26,11 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       setupFiles: ["./src/test/routerRequest.js"],
+      ...(artifacts ? {
+        reporters: ["default", "junit"],
+        outputFile: { junit: `${artifacts}/junit.xml` },
+        coverage: { reportsDirectory: `${artifacts}/coverage` },
+      } : {}),
     },
   };
 });

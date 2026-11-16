@@ -6,13 +6,13 @@ const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
-const output = path.resolve(__dirname, '..', '.runtime', `cyberspace-qa-${Date.now()}`);
+const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace");
 const key = 'classroom.experimental.subtitle-space.v1';
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });
   const media = path.join(output, 'mock-video.mp4');
-  execFileSync(path.resolve(__dirname, '../.venv/Scripts/python.exe'), ['-c', `
+  execFileSync(require("./artifacts.cjs").testPython(), ['-c', `
 import av, numpy as np, sys
 with av.open(sys.argv[1], 'w') as container:
     stream = container.add_stream('libx264', rate=10)

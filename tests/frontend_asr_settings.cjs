@@ -6,7 +6,7 @@ const path = require("node:path");
 
 async function main() {
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
-  const output = path.resolve(__dirname, `../.runtime/asr-settings-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "asr-settings");
   fs.mkdirSync(output, { recursive: true });
   const common = { downloaded: true, cache_size_bytes: 1024 ** 3, runtime_size_bytes: 4 * 1024 ** 3,
     status_checked_at: 1792075800, inspection_status: "ready", gpu_available: true, gpu_runtime_ready: true,

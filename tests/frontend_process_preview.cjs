@@ -13,7 +13,7 @@ const path = require("node:path");
   const source = videos.find(video => video.id === id && video.status === "uploaded")
     ?? videos.find(video => video.status === "uploaded");
   assert.ok(source, "Playback QA requires an imported, unprocessed video");
-  const output = path.resolve(__dirname, `../.runtime/process-preview-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "process-preview");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const errors = [], writes = [], streams = [];

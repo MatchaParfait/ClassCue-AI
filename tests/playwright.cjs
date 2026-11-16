@@ -1,4 +1,5 @@
 const path = require("node:path");
+require("./artifacts.cjs").run();
 
 module.exports = require(
   process.env.CLASSROOM_PLAYWRIGHT_MODULE

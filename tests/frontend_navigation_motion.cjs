@@ -7,7 +7,7 @@ const path = require("node:path");
 
 (async () => {
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
-  const output = path.resolve(__dirname, `../.runtime/navigation-motion-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "navigation-motion");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   let context;

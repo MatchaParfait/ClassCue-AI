@@ -18,15 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from classcue.dsh_pipe import PipeClient
-from tests.study_dsh_desktop import isolated, ipc, unused_port, until
+from tests.study_dsh_desktop import isolated, ipc, unused_port, until, profile_copy
+from tests.artifacts import artifact_dir, main_session
 
 
 async def main(args):
-    home = isolated(args.harness_home)
-    profile = isolated(args.electron_profile)
-    run_id = str(time.time_ns())
-    output = ROOT / ".runtime" / f"dsh-tree-acceptance-{run_id}"
-    output.mkdir(parents=True)
+    output = artifact_dir("desktop", "dsh-tree")
+    home = profile_copy(args.harness_home, output, "harness-home")
+    profile = profile_copy(args.electron_profile, output, "electron-profile")
     prepared = subprocess.run(
         [sys.executable, "tests/fixtures/desktop_application.py"], cwd=ROOT,
         capture_output=True, text=True, check=True,
@@ -249,4 +248,4 @@ if __name__ == "__main__":
     parser.add_argument("--dsh-executable", type=Path, required=True)
     parser.add_argument("--harness-home", type=Path, required=True)
     parser.add_argument("--electron-profile", type=Path, required=True)
-    asyncio.run(main(parser.parse_args()))
+    main_session("dsh-tree", lambda: asyncio.run(main(parser.parse_args())))

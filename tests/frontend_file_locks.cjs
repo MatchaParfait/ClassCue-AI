@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 (async () => {
-  const output = path.resolve(__dirname, "..", ".runtime", `file-lock-qa-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "file-locks");
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({
     executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true,

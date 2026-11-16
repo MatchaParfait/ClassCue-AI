@@ -7,6 +7,8 @@ import os
 import sys
 
 sys.path.insert(0, str(Path.cwd()))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from tests.artifacts import run
 
 import av
 import numpy as np
@@ -16,7 +18,7 @@ from classcue.core import TranscriptSegment
 from classcue.video_store import VideoStore
 
 
-root = Path(sys.argv[1])
+root = run("workbench-server").contains(sys.argv[1])
 workspace = root / "workspace"
 store = VideoStore(workspace / "project.db")
 source = workspace / "lesson.mp4"

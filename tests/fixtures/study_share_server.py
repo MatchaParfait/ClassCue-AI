@@ -16,7 +16,9 @@ from classcue.study_share import export_package
 from classcue.video_store import VideoStore
 
 
-root = Path(sys.argv[1]).resolve()
+from tests.artifacts import run
+
+root = run("study-share-server").contains(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True)
 api_main.DIRECTORY_PROJECT_ROOT = root / "application"
 source = root / "synthetic.mp4"

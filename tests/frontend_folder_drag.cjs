@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 
 (async () => {
   const root = path.resolve(__dirname, "..");
-  const output = path.join(root, ".runtime", `folder-drag-${Date.now()}`);
+  const output = require("./artifacts.cjs").artifactDir("browser", "folder-drag");
   const fixture = path.join(output, "application");
   fs.mkdirSync(fixture, { recursive: true });
   for (const file of fs.readdirSync(root)) {
@@ -24,7 +24,7 @@ const assert = require("node:assert/strict");
   await new Promise(resolve => listener.close(resolve));
   const base = `http://127.0.0.1:${port}`;
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
-  const server = spawn(path.join(root, ".venv/Scripts/python.exe"), [
+  const server = spawn(require("./artifacts.cjs").testPython(), [
     path.join(root, "tests/fixtures/workbench_server.py"), output, String(port),
   ], { cwd: fixture, windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" } });
   let logs = "", browser, page;
