@@ -25,6 +25,12 @@ test("shipped MCP works without node_modules and rereads APP setup without resta
   const tools = (await client.listTools()).tools;
   assert.equal(tools.length, 27);
   assert.equal(tools.find(tool => tool.name === "search_library").annotations.readOnlyHint, true);
+  for (const name of ["list_videos", "search_library", "read_analysis", "read_transcript", "open_video"]) {
+    const { outputSchema } = tools.find(tool => tool.name === name);
+    assert.deepEqual(outputSchema.properties.play_url_scope.enum, ["preferred", "temporary"]);
+    assert.ok(!outputSchema.required.includes("play_url_scope"));
+  }
+  assert.equal(tools.find(tool => tool.name === "read_video_frame").outputSchema, undefined);
   assert.ok(!tools.some(tool => ["search_bookmarks", "search_subtitles"].includes(tool.name)));
   const unconnected = await client.callTool({ name: "list_courses", arguments: {} });
   assert.equal(unconnected.isError, true);

@@ -17,7 +17,7 @@ from classcue.asr_models import frozen_selection, selection_snapshot, get_model,
 from classcue.diagnostics import redact_text
 from classcue.library_search import LibrarySearch, search_library
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.playback_links import playback_url
+from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
 from classcue.transcriber import require_prepared_asr_model
 
@@ -258,11 +258,18 @@ SCHEMAS = {"list_courses": Page, "list_videos": ScopedPage, "search_library": Li
            "start_semantic_prepare": SemanticPrepare, "start_semantic_setup": SemanticSetup}
 
 
+PLAYBACK_TOOLS = frozenset({
+    "list_videos", "search_library", "search_bookmarks", "search_subtitles",
+    "read_analysis", "read_video_frame", "open_video",
+})
+
+
 class CourseTools:
     def __init__(self, provider, jobs, *, ensure_changes, origin, batch=None):
         self.provider, self.jobs = provider, jobs
         self.ensure_changes, self.origin = ensure_changes, origin.rstrip("/")
         self.batch = batch
+        self.play_url_scope = "preferred" if self.origin == PREFERRED_PLAYBACK_ORIGIN else "temporary"
 
     @property
     def store(self):
@@ -273,11 +280,15 @@ class CourseTools:
             raise ValueError("未知课程工具")
         args = SCHEMAS[name].model_validate(arguments)
         if name in {"read_slide", "read_video_frame"}:
-            return self._read_image(args, frame=name == "read_video_frame",
-                                    expected_library_id=expected_library_id)
-        if name == "search_library":
-            return self.search_library(args, expected_library_id=expected_library_id)
-        return {"library_id": self.provider.library_id(), **getattr(self, name)(args)}
+            result = self._read_image(args, frame=name == "read_video_frame",
+                                      expected_library_id=expected_library_id)
+        elif name == "search_library":
+            result = self.search_library(args, expected_library_id=expected_library_id)
+        else:
+            result = {"library_id": self.provider.library_id(), **getattr(self, name)(args)}
+        if name in PLAYBACK_TOOLS:
+            result["play_url_scope"] = self.play_url_scope
+        return result
 
     def _folder(self, course_id):
         if course_id is None:
@@ -770,7 +781,7 @@ class CourseTools:
                     and (args.end_seconds is None or s.start_ms < args.end_seconds * 1000)]
         metadata = {"video_id": args.video_id, "video_name": video["display_name"] or video["filename"],
                     "has_subtitles": bool(segments), "transcript_version": digest, "format": args.format,
-                    "play_url": self._url(args.video_id, args.start_seconds)}
+                    "play_url": self._url(args.video_id, args.start_seconds), "play_url_scope": self.play_url_scope}
         if args.format == "compact":
             metadata["columns"] = ["start_seconds", "end_seconds", "text"]
             last_seek_second = max(0, (video["duration_ms"] - 1) // 1000)

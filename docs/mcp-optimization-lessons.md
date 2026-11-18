@@ -46,3 +46,17 @@
 返回结构改变必须同步 schema、Skill 和调用方验证。
 已保存分析的 `videos`／`analysis_runs` 元数据随目标范围返回；极大课程需要缩小视频集合，
 仅降低条目 `limit` 不能缩减这部分元数据。
+
+## 回放链接
+
+### 区分笔记回放入口和临时地址
+
+2026-11-18 · 关联源码：[桌面启动器](../scripts/start_frontend.py)、
+[课程工具](../classcue/course_tools.py)、[课程 Skill](../integrations/codex-desktop/skills/classcue-courses/SKILL.md)
+
+**原来的问题：** 端口冲突后，MCP 会把当前临时端口当作普通回放链接返回，
+而下一次启动还会优先沿用它。笔记记录的入口因此可能随服务端口变化而失效。
+
+**优化后解决的问题：** 正常新启动或主动重启优先选择 `8765`，
+工具通过 `play_url_scope` 区分笔记首选和临时链接。Skill 在只有临时链接时保留视频名与时间，
+以后可以重新取得首选地址。链接仍依赖本地服务和同一视频库。

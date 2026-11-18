@@ -61,6 +61,7 @@ def fake_asr(monkeypatch, callback=None):
     return calls
 
 
+@pytest.mark.parametrize("port,scope", [(8765, "preferred"), (9999, "temporary")])
 @pytest.mark.parametrize("tool,arguments,position", [
     ("list_videos", {}, 0),
     ("search_library", {"query": "synthetic-link"}, 10000),
@@ -68,16 +69,26 @@ def fake_asr(monkeypatch, callback=None):
     ("read_transcript", {"start_seconds": 12.345, "end_seconds": 20}, 12345),
     ("open_video", {"start_seconds": 12.345}, 12345),
 ])
-def test_course_results_link_directly_to_web_with_library_and_position(fixture, monkeypatch, tool, arguments, position):
+def test_course_results_link_directly_to_web_with_library_and_position(
+    fixture, monkeypatch, tool, arguments, position, port, scope,
+):
     f = fixture
     identity = video(f, "synthetic-lesson", text="synthetic-link")
     monkeypatch.setattr("classcue.course_connection.navigate_desktop",
                         lambda *_a, **_k: pytest.fail("Generating links must not open a window"))
-    result = call(f, tool, video_id=identity, **arguments) if tool in {
-        "read_transcript", "open_video"} else call(f, tool, **arguments)
+    if tool in {"read_transcript", "open_video"}:
+        arguments = {**arguments, "video_id": identity}
+    result = f.client.post(
+        f"http://127.0.0.1:{port}/api/course-tools/{tool}",
+        json={"library_id": f.app.state.jobs.provider.library_id(), "arguments": arguments},
+        headers={"Authorization": f"Bearer {connection_token()}"},
+    )
+    assert result.status_code == 200
+    result = result.json()
+    assert result["play_url_scope"] == scope
     item = result if "play_url" in result else result["items"][0]
     url = urlsplit(item["play_url"])
-    assert url.scheme == "http" and url.netloc == "127.0.0.1:9999"
+    assert url.scheme == "http" and url.netloc == f"127.0.0.1:{port}"
     assert url.path == f"/review/{identity}"
     assert parse_qs(url.query) == {
         "start_ms": [str(position)],

@@ -78,6 +78,7 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
     else:
         blocker.close()
     requested_port = api_port
+    api_ports = {requested_port}
     environment = {**os.environ, "CLASSROOM_APP_NO_BROWSER": "1", "PYTHONUTF8": "1"}
     for key in (
         "CLASSROOM_DATA_ROOT", "CLASSROOM_API_PORT", "CLASSROOM_FRONTEND_PORT",
@@ -95,12 +96,21 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
     page_port = frontend_port
 
     def control(action, env=environment):
+        command = ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                   "-File", str(launcher), "-Action", action]
+        if desktop:
+            # Exercise the production preference with a fixture-only default port.
+            command = [str(root / ".venv/Scripts/python.exe"), "-c",
+                       "import sys; from scripts import start_frontend as s; "
+                       "s.API_PORT = int(sys.argv[1]); sys.exit(s.main(sys.argv[2]))",
+                       str(requested_port), action]
         result = subprocess.run(
-            ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
-             "-File", str(launcher), "-Action", action], cwd=root, env=env,
+            command, cwd=root, env=env,
             capture_output=True, encoding="utf-8", timeout=60,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
+        if state_path.is_file():
+            api_ports.add(state()["api_port"])
         assert result.returncode == 0, result.stdout + result.stderr
 
     def request(path, payload=None):
@@ -140,8 +150,13 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
         assert state()["instance_id"] == first["instance_id"]
 
         # The single library persists across a restart without env overrides.
+        if desktop:
+            blocker.close()
         control("restart")
         restarted = state()
+        if desktop:
+            page_port = requested_port
+            api_port = requested_port
         assert restarted["data_root"] == str(initial_workspace)
         assert restarted["instance_id"] != first["instance_id"]
         assert restarted["api_port"] == api_port
@@ -197,7 +212,7 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
         records = webui_process.snapshot()
         roots = [
             pid for pid, record in records.items()
-            if webui_process.matches_service(record, "api", root, api_port)
+            if any(webui_process.matches_service(record, "api", root, port) for port in api_ports)
             or webui_process.matches_service(record, "vite", root, frontend_port)
         ]
         members = webui_process.descendants(roots, records)

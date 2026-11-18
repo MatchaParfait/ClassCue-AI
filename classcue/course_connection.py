@@ -59,7 +59,7 @@ def ensure_service():
     from scripts import start_frontend
     expected = library_identity(PROJECT_ROOT, load_data_root() / "project.db")
     state = start_frontend.read_state()
-    port = state.get("api_port")
+    port = state.get("api_port") if state.get("status") != "stopped" else None
     origin = f"http://127.0.0.1:{port}" if type(port) is int and 0 < port <= 65535 else ""
     health = None
     if origin:

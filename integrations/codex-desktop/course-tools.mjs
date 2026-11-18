@@ -11,6 +11,10 @@ const course = { course_id: { type: "string", maxLength: 100,
   description: "list_courses 返回的课程 ID；省略则为全库。" } };
 const resultSchema = { type: "object", properties: { library_id: { type: "string" } },
   required: ["library_id"], additionalProperties: true };
+const playbackOutput = { play_url_scope: { enum: ["preferred", "temporary"],
+  description: "preferred 使用本机 8765 回放入口，适合长期笔记。temporary 是当前服务的临时地址。" } };
+const playbackTools = new Set(["list_videos", "search_library", "search_bookmarks", "search_subtitles",
+  "read_analysis", "read_transcript", "open_video"]);
 const coverage = { type: "object", properties: {
   video_count: { type: "integer", minimum: 0 }, with_subtitles: { type: "integer", minimum: 0 }, missing_subtitles: { type: "integer", minimum: 0 },
 }, required: ["video_count", "with_subtitles", "missing_subtitles"] };
@@ -213,8 +217,11 @@ function tool(name, description, properties, required = [], readOnly = true, ann
     : ["start_batch_processing", "retry_batch", "resume_batch", "start_processing_sequence",
       "start_semantic_prepare", "start_semantic_setup", "get_job", "cancel_job"].includes(name)
       ? batchJobSchema : resultSchema);
+  const schema = playbackTools.has(name)
+    ? { ...outputSchema, properties: { ...outputSchema.properties, ...playbackOutput } }
+    : outputSchema;
   return { name, description, inputSchema: { type: "object", properties,
-    required, additionalProperties: false, ...rules }, ...(outputSchema ? { outputSchema } : {}),
+    required, additionalProperties: false, ...rules }, ...(schema ? { outputSchema: schema } : {}),
   annotations: { readOnlyHint: readOnly, destructiveHint: false, openWorldHint: false, ...annotations } };
 }
 const allCourseTools = [
@@ -281,7 +288,7 @@ const allCourseTools = [
       offset: pagination.offset, transcript_version: { type: "string",
         description: "继续读取时必须传入上一页返回的字幕版本。" } },
     ["video_id"]),
-  tool("open_video", "用户希望立即观看时，直接唤起 ClassCue 桌面版并定位到指定秒数；未保存修改会阻止导航。返回导航请求，不保证播放器已完成定位。结果中的 play_url 是直接打开网页端的回放链接，请原样引用。",
+  tool("open_video", "用户希望立即观看时，直接唤起 ClassCue 桌面版并定位到指定秒数；未保存修改会阻止导航。返回导航请求，不保证播放器已完成定位。play_url 直接打开网页回放；长期笔记只原样引用 play_url_scope=preferred 的链接。",
     { video_id: id, start_seconds: { ...seconds, default: 0 } }, ["video_id"], false),
   tool("start_transcription", "使用当前默认的已准备本地 ASR 为课程或指定视频生成字幕；跳过已有字幕，返回后台任务 ID。不提取考点。",
     { course_id: course.course_id, video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 } },

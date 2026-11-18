@@ -98,13 +98,14 @@ def test_service_rejects_wrong_library_and_instance(monkeypatch, tmp_path):
             connection.ensure_service()
 
 
-def test_service_starts_once_without_showing_window(monkeypatch, tmp_path):
+@pytest.mark.parametrize("previous", [{}, {"api_port": 9988, "status": "stopped"}])
+def test_service_starts_once_without_showing_window(monkeypatch, tmp_path, previous):
     from scripts import start_frontend
     import classcue.app_storage as storage
     import classcue.asr_storage as asr_storage
     monkeypatch.setattr(storage, "load_data_root", lambda: tmp_path)
     monkeypatch.setattr(asr_storage, "library_identity", lambda *_: "synthetic")
-    state, starts = {}, []
+    state, starts = dict(previous), []
     monkeypatch.setattr(start_frontend, "read_state", lambda: state)
     monkeypatch.setattr(connection, "connection_token", lambda: "unused")
     monkeypatch.setenv("CLASSROOM_DESKTOP_MODE", "0")
@@ -113,12 +114,14 @@ def test_service_starts_once_without_showing_window(monkeypatch, tmp_path):
         import os
         assert os.environ["CLASSROOM_DESKTOP_MODE"] == "1" and os.environ["CLASSROOM_APP_NO_BROWSER"] == "1"
         starts.append(action)
-        state.update(api_port=9988, instance_id="instance")
+        state.update(api_port=8765, instance_id="instance", status="running")
         return 0
     monkeypatch.setattr(start_frontend, "main", start)
-    monkeypatch.setattr(connection, "http_json", lambda *_a, **_k: {
-        "service": "classroom-video-study", "library_id": "synthetic", "instance_id": "instance"})
-    assert connection.ensure_service() == ("http://127.0.0.1:9988", "synthetic")
+    def health(url, **_kwargs):
+        assert url == "http://127.0.0.1:8765/api/health"
+        return {"service": "classroom-video-study", "library_id": "synthetic", "instance_id": "instance"}
+    monkeypatch.setattr(connection, "http_json", health)
+    assert connection.ensure_service() == ("http://127.0.0.1:8765", "synthetic")
     assert starts == ["start"]
 
 

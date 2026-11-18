@@ -345,11 +345,14 @@ def test_api_port_selection_handles_permission_denied(monkeypatch):
 def test_desktop_fallback_persists_actual_port_and_restores_environment(frontend_launch, monkeypatch):
     context = frontend_launch
     monkeypatch.setenv("CLASSROOM_DESKTOP_MODE", "1")
-    monkeypatch.setenv("CLASSROOM_API_PORT", "8765")
     dist = start_frontend.FRONTEND_ROOT / "dist"
     dist.mkdir()
     (dist / "index.html").touch()
-    monkeypatch.setattr(start_frontend, "select_api_port", lambda _preferred: 18765)
+    preferred_ports = []
+    monkeypatch.setattr(start_frontend, "select_api_port", lambda preferred:
+                        preferred_ports.append(preferred) or 18765)
+    monkeypatch.setattr(start_frontend, "live_data_root", lambda *_args, **_kwargs:
+                        start_frontend.PROJECT_ROOT if context.state["api"] else None)
     seen = []
     monkeypatch.setattr(start_frontend, "static_frontend_is_ready", lambda url, *_args:
                         seen.append(url) or context.state["api"])
@@ -359,10 +362,48 @@ def test_desktop_fallback_persists_actual_port_and_restores_environment(frontend
     assert saved["frontend_url"] == "http://127.0.0.1:18765"
     assert "18765" in context.spawned[0][1]
     assert set(seen) == {"http://127.0.0.1:18765"}
-    assert os.environ["CLASSROOM_API_PORT"] == "8765"
+    assert "CLASSROOM_API_PORT" not in os.environ
     assert not context.cleaned
     assert start_frontend.main() == 0
     assert len(context.spawned) == 1
+    assert preferred_ports == [8765]
+
+
+@pytest.mark.parametrize("action,status,migration,expected_port", [
+    ("start", "stopped", False, 8765),
+    ("restart", "stopped", False, 8765),
+    ("restart", "running", False, 8765),
+    ("restart", "running", True, 18765),
+])
+def test_desktop_tries_preferred_port_without_retargeting_old_process(
+    frontend_launch, monkeypatch, action, status, migration, expected_port,
+):
+    context = frontend_launch
+    monkeypatch.setenv("CLASSROOM_DESKTOP_MODE", "1")
+    dist = start_frontend.FRONTEND_ROOT / "dist"
+    dist.mkdir()
+    (dist / "index.html").touch()
+    context.runtime.mkdir()
+    start_frontend.write_state({
+        "api_port": 18765, "frontend_port": 15175, "data_root": str(start_frontend.PROJECT_ROOT),
+        "status": status,
+    })
+    if migration:
+        monkeypatch.setenv("CLASSROOM_DATA_MIGRATION_ID", "sample")
+        monkeypatch.setenv("CLASSROOM_API_PORT", "18765")
+        monkeypatch.setattr(start_frontend.application_data_migration, "read_journal",
+                            lambda *_args: {"id": "sample", "status": "cancelled"})
+    stopped = []
+    monkeypatch.setattr(start_frontend, "stop_services",
+                        lambda _state, api, frontend: stopped.append((api, frontend)))
+    monkeypatch.setattr(start_frontend, "static_frontend_is_ready", lambda *_args: context.state["api"])
+
+    assert start_frontend.main(action) == 0
+    assert stopped == ([(18765, 15175)] if status == "running" else [])
+    state = start_frontend.read_state()
+    assert state["api_port"] == expected_port
+    assert state["frontend_url"] == f"http://127.0.0.1:{expected_port}"
+    assert context.spawned[0][1][context.spawned[0][1].index("--port") + 1] == str(expected_port)
 
 
 def test_api_fallback_does_not_reuse_vite_with_stale_proxy(frontend_launch, monkeypatch):

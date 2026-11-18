@@ -25,6 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from classcue.app_storage import load_data_root
 from classcue.asr_storage import log_directory, library_identity
+from classcue.playback_links import PLAYBACK_PORT as API_PORT
 import classcue.application_data_migration as application_data_migration
 from scripts.launcher_process import (
     attach_cleanup_job, launcher_logger, release_cleanup_job, resume_owned_process,
@@ -39,7 +40,6 @@ RUNTIME_ROOT = PROJECT_ROOT / ".runtime"
 LOG_DIR = log_directory(PROJECT_ROOT)
 STATE_PATH = RUNTIME_ROOT / "frontend_state.json"
 API_HOST = "127.0.0.1"
-API_PORT = 8765
 FRONTEND_HOST = "127.0.0.1"
 FRONTEND_PORT = 5173
 STARTUP_TIMEOUT = 30.0
@@ -291,30 +291,40 @@ def main(action: str = "start") -> int:
         expected_migration = os.getenv("CLASSROOM_DATA_MIGRATION_ID")
         if expected_migration and (application_data_migration.read_journal(PROJECT_ROOT) or {}).get("id") != expected_migration:
             raise RuntimeError("Data relocation request changed; automatic restart was cancelled")
-        # Stop always targets the recorded pair, even if the caller sets new ports.
-        api_port = int(previous.get("api_port", API_PORT))
-        frontend_port = int(previous.get("frontend_port", FRONTEND_PORT))
-        if action == "start":
+        if (desktop and action == "restart" and not (expected_instance or expected_migration)
+                and (not previous or previous.get("status") == "stopped")):
+            action = "start"
+        recorded_api_port = int(previous.get("api_port", API_PORT))
+        recorded_frontend_port = int(previous.get("frontend_port", FRONTEND_PORT))
+        recorded_api_url = f"http://{API_HOST}:{recorded_api_port}"
+        prefer_playback_port = desktop and not expected_migration and action != "stop"
+        api_port = API_PORT if prefer_playback_port else recorded_api_port
+        frontend_port = recorded_frontend_port
+        if action == "start" or (prefer_playback_port and action == "restart"):
             api_port = int(os.getenv("CLASSROOM_API_PORT", str(api_port)))
+        if action == "start":
             frontend_port = int(os.getenv("CLASSROOM_FRONTEND_PORT", str(frontend_port)))
         if not (1 <= api_port <= 65535 and 1 <= frontend_port <= 65535):
             raise ValueError("API/frontend ports must be between 1 and 65535")
-        api_url = f"http://{API_HOST}:{api_port}"
         frontend_url = f"http://{FRONTEND_HOST}:{frontend_port}"
         if desktop:
-            frontend_url = api_url
             if action != "stop" and not (FRONTEND_ROOT / "dist" / "index.html").is_file():
                 raise RuntimeError("桌面页面尚未构建。请先运行桌面准备入口，或在 frontend 中执行 npm run build。")
         stage = "data_root"
         active_data_root = None
-        if previous and (action != "start" or api_port == previous.get("api_port")):
-            active_data_root = live_data_root(previous, api_url, require_idle=action != "start")
+        probe_recorded = action != "start" or (
+            previous.get("status") != "stopped" if desktop else api_port == previous.get("api_port")
+        )
+        if previous and probe_recorded:
+            active_data_root = live_data_root(previous, recorded_api_url, require_idle=action != "start")
             if desktop and action == "start" and active_data_root is not None:
-                current = health(api_url, previous["library_id"])
-                if current and not static_frontend_is_ready(api_url, previous["library_id"], current["instance_id"]):
-                    live_data_root(previous, api_url, require_idle=True)
-                    stop_services(previous, api_port, frontend_port)
+                current = health(recorded_api_url, previous["library_id"])
+                if current and not static_frontend_is_ready(recorded_api_url, previous["library_id"], current["instance_id"]):
+                    live_data_root(previous, recorded_api_url, require_idle=True)
+                    stop_services(previous, recorded_api_port, recorded_frontend_port)
                     active_data_root = None
+                else:
+                    api_port = recorded_api_port
         data_override = os.getenv("CLASSROOM_DATA_ROOT")
         if data_override:
             data_root = Path(data_override).expanduser().resolve()
@@ -331,8 +341,8 @@ def main(action: str = "start") -> int:
                 previous["data_root"] = str(active_data_root or data_root)
                 previous["library_id"] = library_identity(PROJECT_ROOT, (active_data_root or data_root) / "project.db")
                 write_state(previous)
-                stop_services(previous, api_port, frontend_port)
-            elif port_available(API_HOST, api_port) or port_available(FRONTEND_HOST, frontend_port):
+                stop_services(previous, recorded_api_port, recorded_frontend_port)
+            elif port_available(API_HOST, recorded_api_port) or port_available(FRONTEND_HOST, recorded_frontend_port):
                 raise RuntimeError("No runtime ownership record; refusing to stop untracked services")
             if action == "stop":
                 print("Frontend and API stopped.")
@@ -348,6 +358,9 @@ def main(action: str = "start") -> int:
                     record.update(status="failed", message=str(exc))
                     application_data_migration._write_json(application_data_migration.journal_path(PROJECT_ROOT), record)
                 print("应用数据迁移失败，继续使用原目录启动。请在设置中查看原因。")
+        api_url = f"http://{API_HOST}:{api_port}"
+        if desktop:
+            frontend_url = api_url
         previous_environment = {
             key: os.environ.get(key) for key in ("CLASSROOM_DATA_ROOT", "CLASSROOM_API_PORT")
         }
@@ -355,7 +368,9 @@ def main(action: str = "start") -> int:
         os.environ["CLASSROOM_API_PORT"] = str(api_port)
         deadline = time.monotonic() + STARTUP_TIMEOUT
         stage = "api identity"
-        api_health = health(api_url, library_id)
+        api_health = None
+        if not desktop or (active_data_root is not None and action == "start"):
+            api_health = health(api_url, library_id)
         initial_api_port = api_port
         if api_health is None:
             for attempt in range(API_BIND_ATTEMPTS):

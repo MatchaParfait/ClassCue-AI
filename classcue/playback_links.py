@@ -3,6 +3,10 @@
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 
+PLAYBACK_PORT = 8765
+PREFERRED_PLAYBACK_ORIGIN = f"http://127.0.0.1:{PLAYBACK_PORT}"
+
+
 def playback_url(origin, video_id, start_ms, library_id, *, desktop=False):
     prefix = "/open/review" if desktop else "/review"
     return f"{origin.rstrip('/')}{prefix}/{video_id}?" + urlencode({
