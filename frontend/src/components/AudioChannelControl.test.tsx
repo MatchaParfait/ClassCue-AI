@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -208,6 +209,25 @@ describe("audio channel control", () => {
     act(() => root.render(<StrictMode><video ref={videoRef} /><AudioChannelControl videoRef={videoRef} /></StrictMode>));
     expect(denoise.disabled).toBe(true);
     expect(container.querySelector<HTMLButtonElement>(".audio-channel-button")!.disabled).toBe(false);
+  });
+
+  it("dismisses the fallback notice five seconds after the latest failure", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const denoise = container.querySelector<HTMLButtonElement>('button[aria-label="实时降噪"]')!;
+    await act(async () => denoise.click());
+    const callback = vi.mocked(createAudioChannelRouter).mock.calls[0][1]!;
+    const message = "降噪处理未能跟上播放，已恢复原声，请重试";
+    const notice = () => container.querySelector(".player-denoise-error");
+
+    act(() => callback(message));
+    expect(notice()?.textContent).toBe(message);
+    act(() => vi.advanceTimersByTime(2500));
+    act(() => callback(message));
+    act(() => vi.advanceTimersByTime(4999));
+    expect(notice()?.textContent).toBe(message);
+    act(() => vi.advanceTimersByTime(1));
+    expect(notice()).toBeNull();
+    expect(denoise.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("disables the control when Web Audio is unavailable", () => {

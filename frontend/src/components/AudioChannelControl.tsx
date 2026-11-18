@@ -10,6 +10,8 @@ const CHANNEL_OPTIONS = [
 ] as const;
 
 const DENOISE_KEY = "classroom-player-denoise";
+const DENOISE_ERROR_DURATION_MS = 5000;
+
 function readDenoisePreference(fallback = false) {
   try { return localStorage.getItem(DENOISE_KEY) === "true"; }
   catch { return fallback; }
@@ -33,11 +35,17 @@ export function AudioChannelControl({ videoRef }: { videoRef: RefObject<HTMLMedi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denoising, setDenoising] = useState(false);
-  const [denoiseError, setDenoiseError] = useState<string | null>(null);
+  const [denoiseError, setDenoiseError] = useState<{ message: string } | null>(null);
   const [denoiseBusy, setDenoiseBusy] = useState(false);
   const supported = typeof AudioContext !== "undefined";
   const denoiseSupported = supported && typeof AudioWorkletNode !== "undefined";
   const label = CHANNEL_OPTIONS.find((option) => option.value === mode)!.label;
+
+  useEffect(() => {
+    if (!denoiseError) return;
+    const timer = window.setTimeout(() => setDenoiseError(null), DENOISE_ERROR_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [denoiseError]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -153,7 +161,7 @@ export function AudioChannelControl({ videoRef }: { videoRef: RefObject<HTMLMedi
     if (!aliveRef.current) return;
     setDenoising(false);
     denoiseActive.current = false;
-    setDenoiseError(message);
+    setDenoiseError({ message });
   };
 
   const setDenoise = async (enabled: boolean) => {
@@ -222,7 +230,7 @@ export function AudioChannelControl({ videoRef }: { videoRef: RefObject<HTMLMedi
         onClick={() => void toggleDenoise()}>
         {denoiseBusy ? <LoaderCircle className="spin" size={19} /> : <AudioLines size={19} />}
       </button>
-      {denoiseError && <p className="player-denoise-error" role="alert">{denoiseError}</p>}
+      {denoiseError && <p className="player-denoise-error" role="alert">{denoiseError.message}</p>}
     </div>
     </>
   );
