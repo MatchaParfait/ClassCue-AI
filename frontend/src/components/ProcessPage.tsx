@@ -267,10 +267,10 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   }, [currentJob, queryClient, registeredVideo?.id]);
 
   const importSelectedFile = () => {
-    const file = Object.assign(new File(["local"], filename.trim() || fileName(videoPath)), {
-      localPath: videoPath.trim(), importFilename: filename.trim() || undefined,
-    });
-    void importer.importFiles([file], ({ video }) => {
+    const path = videoPath.trim(), preferredName = filename.trim();
+    void importer.importSources([{
+      kind: "local", path, name: preferredName || fileName(path), filename: preferredName || undefined,
+    }], ({ video }) => {
       queryClient.setQueryData(["process", "video", video.id], { value: video, source: "api" });
       setRegisteredVideo(video);
       setEditingFilename(false);

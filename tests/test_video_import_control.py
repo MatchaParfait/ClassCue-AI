@@ -13,7 +13,7 @@ from starlette.requests import Request
 import api.main as api_main
 from classcue import video_pipeline
 from classcue.core import TranscriptSegment
-from classcue.video_import_control import ImportOperation
+from classcue.video_import.operation import ImportOperation
 from classcue.video_store import VideoStore
 
 

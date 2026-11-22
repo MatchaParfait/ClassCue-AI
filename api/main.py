@@ -16,7 +16,7 @@ import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from collections.abc import Iterator
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, RLock
@@ -106,7 +106,9 @@ from classcue.secondary_alignment_service import latest_alignment
 from api.dsh_bridge import router as dsh_bridge_router
 from api.codex_bridge import router as codex_bridge_router
 from classcue.video_library import recover_managed_rename, register_managed_video, rename_managed_video, video_filename
-from classcue.video_import_control import ImportCancelled, ImportOperation, VideoImports
+from classcue.video_import.execution import ImportStartConflict, VideoImportExecutor
+from classcue.video_import.operation import ImportOperation, VideoImports
+from classcue.video_import.upload import UploadTooLarge, stage_upload, upload_io_context
 from classcue.video_thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
 from classcue.api_failure import ApiUnavailable
 from classcue.web_batch import batch_summary, make_batch, normalize_batch, preview_directories, run_web_batch
@@ -2584,9 +2586,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     provider.get().update_video_display_name(video_id, payload.display_name)
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            video = video_payload(_video_or_404(provider.get(), video_id))
-            video["storage_warning"] = warning
-            return {"video": video, "video_id": video_id, "existed": existed}
+            return video_import_receipt(video_id, existed, warning)
 
     def import_operation(identity: str) -> ImportOperation:
         try:
@@ -2594,21 +2594,36 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="找不到该导入操作，请核对视频库中的结果") from exc
 
+    def targeted_import_operation(identity: str, secondary_for: int | None) -> ImportOperation:
+        operation = import_operation(identity)
+        if operation.secondary_for != secondary_for:
+            raise HTTPException(status_code=409, detail="导入操作与目标视频不匹配")
+        return operation
+
     @api.post("/api/videos/imports")
-    def create_video_import(filename: str | None = Query(default=None, max_length=200)) -> dict[str, object]:
+    def create_video_import(
+        filename: str | None = Query(default=None, max_length=200),
+        secondary_for: int | None = Query(default=None, gt=0, le=MAX_SQLITE_INTEGER),
+    ) -> dict[str, object]:
         with jobs._lock:
             ensure_file_changes_allowed()
+            if secondary_for is not None:
+                _video_or_404(provider.get(), secondary_for)
             _audio, library = video_import_directories()
             library.mkdir(parents=True, exist_ok=True)
             try:
-                return imports.create(provider.database_path(), library, filename).snapshot()
+                return imports.create(
+                    provider.database_path(), library, filename, secondary_for=secondary_for,
+                ).snapshot()
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @api.get("/api/videos/imports")
-    def list_video_imports() -> list[dict]:
+    def list_video_imports(
+        secondary_for: int | None = Query(default=None, gt=0, le=MAX_SQLITE_INTEGER),
+    ) -> list[dict]:
         # Do not take jobs._lock: recovery must work while an import owns it.
-        return imports.pending(provider.database_path())
+        return imports.pending(provider.database_path(), secondary_for=secondary_for)
 
     @api.get("/api/videos/imports/{operation_id}")
     def get_video_import(operation_id: str) -> dict[str, object]:
@@ -2632,31 +2647,20 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @contextmanager
-    def controlled_import_lock(operation):
-        while not jobs._lock.acquire(timeout=0.1):
-            operation.checkpoint()
-        try:
-            operation.checkpoint()
-            ensure_file_changes_allowed(operation)
-            yield
-        finally:
-            jobs._lock.release()
+    def video_import_receipt(video_id, existed, warning, display_name=None, secondary_for=None):
+        store = provider.get()
+        secondary = store.get_secondary_view(secondary_for) if secondary_for is not None else None
+        if secondary_for is not None and (secondary is None or secondary["video_id"] != video_id):
+            return None
+        if display_name is not None:
+            store.update_video_display_name(video_id, display_name)
+        video = video_payload(_video_or_404(store, video_id))
+        video["storage_warning"] = warning
+        return {"video": video, "video_id": video_id, "existed": existed,
+                **({"secondary_view": _row_to_dict(secondary)} if secondary is not None else {})}
 
-    def start_import_operation(identity, filename=None):
-        operation = import_operation(identity)
-        try:
-            operation.start(filename)
-        except (ImportCancelled, ValueError) as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return operation
-
-    def finish_import_operation(operation, result=None, error=None):
-        if result is None and operation.video_id is not None:
-            video = video_payload(_video_or_404(provider.get(), operation.video_id))
-            video["storage_warning"] = f"已入库，但收尾未完成：{error}" if error else None
-            result = {"video": video, "video_id": operation.video_id, "existed": operation.existed}
-        return operation.finish(result, error)
+    def describe_import_error(error):
+        return str(error.detail) if isinstance(error, HTTPException) else str(error)
 
     def import_operation_response(state):
         if state["status"] == "succeeded":
@@ -2667,109 +2671,43 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             detail = state["error"] or "导入已取消"
         raise HTTPException(status_code=409 if state["status"] != "failed" else 400, detail=detail)
 
-    def controlled_register(payload):
-        operation = start_import_operation(payload.operation_id, payload.filename or Path(payload.path).name)
-        result, error = None, None
+    def controlled_register(payload, *, secondary_for=None):
+        operation = targeted_import_operation(payload.operation_id, secondary_for)
         try:
-            with controlled_import_lock(operation):
-                video_id, _path, existed, warning = import_video(
-                    payload.path, payload.filename, operation=operation,
-                )
-                if payload.display_name is not None:
-                    provider.get().update_video_display_name(video_id, payload.display_name)
-                video = video_payload(_video_or_404(provider.get(), video_id))
-                video["storage_warning"] = warning
-                result = {"video": video, "video_id": video_id, "existed": existed}
-        except Exception as exc:
-            error = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
-        return import_operation_response(finish_import_operation(operation, result, error))
-
-    async def controlled_upload(request, filename, identity):
-        operation = start_import_operation(identity, filename)
-        result, error = None, None
-        try:
-            def prepare():
-                with controlled_import_lock(operation):
-                    suffix = Path(filename).suffix.lower()
-                    if suffix not in SUPPORTED_VIDEO_SUFFIXES:
-                        raise ValueError("不支持该视频文件格式")
-                    video_filename(filename, Path(f"upload{suffix}"))
-                    directory = Path(mkdtemp(prefix="classroom-upload-", dir=operation.library)).resolve()
-                    operation.own(directory, directory=True)
-                    return directory / filename
-
-            source = await run_upload_io(prepare)
-            size = 0
-            async with upload_io_context(lambda: source.open("wb")) as output:
-                stream = request.stream().__aiter__()
-                chunk_task = None
-                try:
-                    while True:
-                        operation.checkpoint()
-                        chunk_task = asyncio.create_task(anext(stream))
-                        while not chunk_task.done():
-                            await asyncio.wait({chunk_task}, timeout=0.1)
-                            operation.checkpoint()
-                        try:
-                            chunk = chunk_task.result()
-                        except StopAsyncIteration:
-                            break
-                        size += len(chunk)
-                        if size > MAX_VIDEO_BYTES:
-                            raise ValueError("视频超过 1GB，请压缩后再导入")
-                        await run_upload_io(output.write, chunk)
-                    await run_upload_io(output.flush)
-                    await run_upload_io(os.fsync, output.fileno())
-                finally:
-                    if chunk_task is not None and not chunk_task.done():
-                        chunk_task.cancel()
-                        try:
-                            await chunk_task
-                        except (asyncio.CancelledError, StopAsyncIteration):
-                            pass
-            if size == 0:
-                raise ValueError("视频文件为空")
-
-            def register():
-                with controlled_import_lock(operation):
-                    video_id, _path, existed, warning = import_video(
-                        source, filename, browser_upload=True, operation=operation,
-                    )
-                    video = video_payload(_video_or_404(provider.get(), video_id))
-                    video["storage_warning"] = warning
-                    return {"video": video, "video_id": video_id, "existed": existed}
-
-            result = await run_upload_io(register)
-        except asyncio.CancelledError:
-            operation.cancel()
-            await run_upload_io(finish_import_operation, operation, result, "上传连接已中断")
-            raise
-        except Exception as exc:
-            error = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
-        state = await run_upload_io(finish_import_operation, operation, result, error)
+            state = import_executor.import_path(
+                operation, payload.path, payload.filename,
+                display_name=payload.display_name if secondary_for is None else None,
+            )
+        except ImportStartConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return import_operation_response(state)
 
-    @asynccontextmanager
-    async def upload_io_context(factory):
-        manager = None
-        entered = False
+    def prepare_controlled_upload(operation, filename):
+        suffix = Path(filename).suffix.lower()
+        if suffix not in SUPPORTED_VIDEO_SUFFIXES:
+            raise ValueError("不支持该视频文件格式")
+        video_filename(filename, Path(f"upload{suffix}"))
+        directory = Path(mkdtemp(prefix="classroom-upload-", dir=operation.library)).resolve()
+        operation.own(directory, directory=True)
+        return directory / filename
 
-        async def exit_context(*exc_info):
-            if entered:
-                return await run_upload_io(manager.__exit__, *exc_info)
+    async def controlled_upload(request, filename, identity, secondary_for):
+        operation = targeted_import_operation(identity, secondary_for)
 
-        def enter_context():
-            nonlocal manager, entered
-            manager = factory()
-            resource = manager.__enter__()
-            entered = True
-            return resource
+        async def receive_source(operation, source):
+            await stage_upload(
+                source, request.stream(), max_bytes=MAX_VIDEO_BYTES, run_io=run_upload_io,
+                checkpoint=operation.checkpoint,
+            )
 
-        async with AsyncExitStack() as cleanup:
-            # Register cleanup before cancellation can interrupt resource acquisition.
-            cleanup.push_async_exit(exit_context)
-            resource = await run_upload_io(enter_context)
-            yield resource
+        try:
+            state = await import_executor.import_upload(
+                operation, filename, prepare_source=prepare_controlled_upload,
+                receive_source=receive_source, run_io=run_upload_io,
+            )
+        except ImportStartConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return import_operation_response(state)
 
     @api.post("/api/videos/upload")
     async def upload_video(
@@ -2778,9 +2716,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         operation_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
     ) -> dict[str, object]:
         if isinstance(operation_id, str):
-            if secondary_for is not None:
-                raise HTTPException(status_code=400, detail="该导入操作只支持普通视频")
-            return await controlled_upload(request, filename, operation_id)
+            return await controlled_upload(request, filename, operation_id, secondary_for)
         suffix = Path(filename).suffix.lower()
         if suffix not in SUPPORTED_VIDEO_SUFFIXES:
             raise HTTPException(status_code=400, detail="不支持该视频文件格式")
@@ -2811,21 +2747,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=400, detail="无法创建视频临时文件，请检查视频库所在磁盘空间") from exc
 
         # Stream browser files to disk; never buffer a classroom recording in memory.
-        async with upload_io_context(upload_directory) as temporary:
+        async with upload_io_context(upload_directory, run_upload_io) as temporary:
             # Windows TEMP may use an 8.3 alias; canonicalize this server-owned directory.
             source = (await run_in_threadpool(Path(temporary).resolve)) / filename
-            size = 0
             try:
-                async with upload_io_context(lambda: source.open("wb")) as output:
-                    async for chunk in request.stream():
-                        size += len(chunk)
-                        if size > MAX_VIDEO_BYTES:
-                            raise HTTPException(status_code=413, detail="视频超过 1GB，请压缩后再导入")
-                        await run_upload_io(output.write, chunk)
-                    await run_upload_io(output.flush)
-                    await run_upload_io(os.fsync, output.fileno())
-                if size == 0:
-                    raise HTTPException(status_code=400, detail="视频文件为空")
+                await stage_upload(source, request.stream(), max_bytes=MAX_VIDEO_BYTES, run_io=run_upload_io)
 
                 def finish_import() -> dict[str, object]:
                     with jobs._lock:
@@ -2835,12 +2761,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                         video_id, _path, existed, warning = import_video(
                             source, filename, browser_upload=True,
                         )
-                        video = video_payload(_video_or_404(provider.get(), video_id))
-                        video["storage_warning"] = warning
-                        result = {"video": video, "video_id": video_id, "existed": existed}
-                        return result
+                        return video_import_receipt(video_id, existed, warning)
 
                 return await run_upload_io(finish_import)
+            except UploadTooLarge as exc:
+                raise HTTPException(status_code=413, detail=str(exc)) from exc
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -2850,8 +2775,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if storage_migrating.is_set() or jobs.is_running() or provider.get().list_paused_jobs():
             raise HTTPException(status_code=409, detail="请先完成或停止任务，再移动视频或修改文件名")
 
-    def import_secondary_video(video_id: int, path: str | Path, filename: str | None,
-                               *, browser_upload: bool = False) -> dict[str, object]:
+    def register_secondary_video(video_id: int, path: str | Path, filename: str | None,
+                                 *, browser_upload: bool = False, operation=None):
         store = provider.get()
         primary = _video_or_404(store, video_id)
 
@@ -2859,17 +2784,25 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             if primary["content_hash"] == digest:
                 raise ValueError("副视角不能使用主视频本身，请选择另一个视频")
 
-        imported, _path, existed, warning = import_video(
+        def bind_secondary(secondary_id: int) -> None:
+            store.set_secondary_view(video_id, secondary_id)
+            if operation is not None:
+                operation.mark_secondary_bound()
+
+        return import_video(
             path, filename, browser_upload=browser_upload, secondary_only=True,
-            validate_content=validate_content, on_registered=lambda secondary: store.set_secondary_view(video_id, secondary),
+            validate_content=validate_content, on_registered=bind_secondary, operation=operation,
         )
-        video = video_payload(_video_or_404(store, imported))
-        video["storage_warning"] = warning
-        return {"video": video, "video_id": imported, "existed": existed,
-                "secondary_view": _row_to_dict(store.get_secondary_view(video_id))}
+
+    def import_secondary_video(video_id: int, path: str | Path, filename: str | None,
+                               *, browser_upload: bool = False) -> dict[str, object]:
+        imported, _path, existed, warning = register_secondary_video(video_id, path, filename, browser_upload=browser_upload)
+        return video_import_receipt(imported, existed, warning, secondary_for=video_id)
 
     @api.post("/api/videos/{video_id}/secondary-view/import")
     def import_secondary_view(video_id: int, payload: VideoRegisterPayload) -> dict[str, object]:
+        if payload.operation_id:
+            return controlled_register(payload, secondary_for=video_id)
         with jobs._lock:
             ensure_file_changes_allowed()
             try:
@@ -2957,6 +2890,17 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             rename=rename,
             **({"operation": operation} if operation else {}),
         )
+
+    def register_import_source(path, filename, *, browser_upload, operation):
+        if operation.secondary_for is not None:
+            return register_secondary_video(
+                operation.secondary_for, path, filename, browser_upload=browser_upload, operation=operation,
+            )
+        return import_video(path, filename, browser_upload=browser_upload, operation=operation)
+
+    import_executor = VideoImportExecutor(
+        jobs._lock, ensure_file_changes_allowed, register_import_source, video_import_receipt, describe_import_error,
+    )
 
     @api.patch("/api/videos/{video_id}/filename")
     def rename_video_file(video_id: int, payload: VideoFilenamePayload) -> dict[str, object]:

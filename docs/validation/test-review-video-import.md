@@ -447,7 +447,7 @@ CI 使用 Node 24，本次不宣称复现干净 CI 环境。仅使用合成媒�
 | D2 保留身份、名称、文件夹、学习结果 | `test_duplicates_keep_name_folder_display_and_source_and_validate_library_copy`；保持已有规则 |
 | D3 补齐与恢复提示 | `test_missing_file_recovery_preserves_identity_folder_and_learning_results`；真实后台重复/删除库文件/重导入链 |
 | D4 回执异常及丢失后重试 | `test_lost_upload_response_is_queryable_and_retry_preserves_one_video_and_learning`、`test_post_commit_receipt_error_then_retry_preserves_the_video_and_learning` |
-| D5 停止、提交与归属清理 | 新增 [video_import_control.py](../../classcue/video_import_control.py) 和 [test_video_import_control.py](../../tests/test_video_import_control.py)，17 个展开用例；安全边界覆盖 hash/copy/verify/media/publish/commit |
+| D5 停止、提交与归属清理 | 新增 `video_import_control.py`（现已归入[视频导入模块](../../classcue/video_import/README.md)）和 [test_video_import_control.py](../../tests/test_video_import_control.py)，17 个展开用例；安全边界覆盖 hash/copy/verify/media/publish/commit |
 | 共用界面生命周期 | [useVideoImport.ts](../../frontend/src/hooks/useVideoImport.ts)、[VideoImportFeedback.tsx](../../frontend/src/components/VideoImportFeedback.tsx)；两个普通入口共用 |
 | 刷新恢复和确认 | 当前库内 pending 列表、查询、取消、重试清理和 acknowledge；库身份稳定后恢复，结果实际展示后确认 |
 

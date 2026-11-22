@@ -4,14 +4,22 @@ import {
   acknowledgeVideoImport, cancelVideoImport, createVideoImport, getVideoImport, importVideoPath,
   listVideoImports, retryVideoImportCleanup, uploadVideo, type VideoImportResult, type VideoImportState,
 } from "../api/client";
-import { RecallSelectionScope } from "./useRecallSelection";
-
 const VIDEO_EXTENSION = /\.(mp4|mkv|mov|avi|webm|m4v|ts|flv)$/i;
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
-export type ImportFile = File & { localPath?: string; importFilename?: string };
-export type ImportIssue = { file: ImportFile; message: string; retryable: boolean };
+export type ImportSource =
+  | { kind: "local"; path: string; name: string; filename?: string }
+  | { kind: "browser"; file: File };
+type ImportItem = ImportSource | { kind: "recovered"; state: VideoImportState };
+type ImportIssue = { name: string; message: string; retrySource?: ImportSource };
 export const VideoImportReady = createContext(true);
 class RecoveryDetached extends Error {}
+
+function sourceName(item: ImportItem) {
+  if (item.kind === "local") return item.name;
+  if (item.kind === "browser") return item.file.name;
+  return item.state.filename || "上次导入的文件";
+}
+
 type Progress = { current: number; total: number; name: string; percent?: number; local?: boolean };
 type ImportView = {
   progress: Progress | null; summary: string | null; issues: ImportIssue[];
@@ -19,9 +27,9 @@ type ImportView = {
   receipt: string[] | null;
 };
 type ImportBatch = {
-  files: ImportFile[]; index: number; imported: number; existing: number; issues: ImportIssue[];
+  items: ImportItem[]; index: number; imported: number; existing: number; issues: ImportIssue[];
   controller: AbortController; cancelRequested: boolean; operationId?: string;
-  recovered?: VideoImportState[]; onImported?: (result: VideoImportResult) => void;
+  recovered?: boolean; onImported?: (result: VideoImportResult) => void;
   completedIds: string[];
 };
 
@@ -72,7 +80,7 @@ class VideoImportController {
     if (result.existed) batch.existing++;
     else batch.imported++;
     if (result.video.storage_warning) batch.issues.push({
-      file: batch.files[batch.index], message: result.video.storage_warning, retryable: false,
+      name: sourceName(batch.items[batch.index]), message: result.video.storage_warning,
     });
     batch.onImported?.(result);
   }
@@ -84,7 +92,7 @@ class VideoImportController {
       busy: false, progress: null, cancelling: false, blocked: null, issues: batch.issues,
       receipt: batch.completedIds,
       summary: `${batch.recovered ? "已恢复的导入结果：" : ""}已导入 ${batch.imported} 个文件，剩余 ${
-        batch.files.length - batch.imported - batch.existing
+        batch.items.length - batch.imported - batch.existing
       } 个文件未导入${batch.existing ? `，${batch.existing} 个文件已在库中` : ""}`,
     });
   }
@@ -119,23 +127,24 @@ class VideoImportController {
   }
 
   private applyOutcome(batch: ImportBatch, state: VideoImportState, error?: unknown) {
+    const item = batch.items[batch.index];
     if (state.status === "cleanup_failed") {
       this.update({
         blocked: "cleanup", cancelling: false, progress: null,
         summary: `清理未完成，剩余 ${state.remaining_bytes.toLocaleString()} 字节`,
-        issues: state.cleanup_errors.map(item => ({
-          file: batch.files[batch.index], message: `${item.filename}：${item.error}`, retryable: false,
+        issues: state.cleanup_errors.map(cleanup => ({
+          name: sourceName(item), message: `${cleanup.filename}：${cleanup.error}`,
         })),
       });
       return false;
     }
     if (state.result) this.addSuccess(batch, state.result);
     else batch.issues.push({
-      file: batch.files[batch.index],
+      name: sourceName(item),
       message: (state.status === "cancelled" ? !batch.cancelRequested && error instanceof Error ? error.message : "已取消，未导入"
         : state.error || (error instanceof Error ? error.message : "导入失败"))
         + (batch.recovered ? "；请重新选择文件" : ""),
-      retryable: !batch.recovered,
+      retrySource: item.kind === "recovered" ? undefined : item,
     });
     return true;
   }
@@ -148,12 +157,13 @@ class VideoImportController {
   }
 
   private async processBatch(batch: ImportBatch, generation?: number) {
-    while (batch.index < batch.files.length) {
-      const index = batch.index, file = batch.files[index];
-      if (batch.recovered) {
-        const known = batch.recovered[index];
+    while (batch.index < batch.items.length) {
+      const index = batch.index, item = batch.items[index];
+      const name = sourceName(item);
+      if (item.kind === "recovered") {
+        const known = item.state;
         batch.operationId = known.id;
-        this.update({ progress: { current: index + 1, total: batch.files.length, name: file.name, local: true } });
+        this.update({ progress: { current: index + 1, total: batch.items.length, name, local: true } });
         try {
           this.checkRecovery(generation);
           const initial = batch.cancelRequested ? await cancelVideoImport(known.id) : known;
@@ -170,24 +180,25 @@ class VideoImportController {
         continue;
       }
       if (batch.cancelRequested) {
-        batch.issues.push(...batch.files.slice(index).map(file => ({
-          file, message: "已取消，尚未开始导入", retryable: true,
+        batch.issues.push(...batch.items.slice(index).map(source => ({
+          name: sourceName(source), message: "已取消，尚未开始导入",
+          retrySource: source.kind === "recovered" ? undefined : source,
         })));
         break;
       }
       let invalid = "";
-      if (!VIDEO_EXTENSION.test(file.localPath || file.name)) invalid = "不支持的格式";
-      else if (file.size === 0) invalid = "文件为空";
-      else if (file.size > MAX_VIDEO_BYTES) invalid = "文件超过 1GB";
+      if (!VIDEO_EXTENSION.test(item.kind === "local" ? item.path : name)) invalid = "不支持的格式";
+      else if (item.kind === "browser" && item.file.size === 0) invalid = "文件为空";
+      else if (item.kind === "browser" && item.file.size > MAX_VIDEO_BYTES) invalid = "文件超过 1GB";
       if (invalid) {
-        batch.issues.push({ file, message: invalid, retryable: false });
+        batch.issues.push({ name, message: invalid });
         batch.index++;
         continue;
       }
-      this.update({ progress: { current: index + 1, total: batch.files.length, name: file.name, local: Boolean(file.localPath) } });
+      this.update({ progress: { current: index + 1, total: batch.items.length, name, local: item.kind === "local" } });
       batch.operationId = undefined;
       try {
-        const operation = await createVideoImport(file.name);
+        const operation = await createVideoImport(name);
         batch.operationId = operation.id;
         if (batch.cancelRequested) {
           const state = await this.resolveOperation(batch, await cancelVideoImport(operation.id));
@@ -196,14 +207,14 @@ class VideoImportController {
           batch.index++;
           continue;
         }
-        const result = file.localPath
-          ? await importVideoPath(file.localPath, batch.controller.signal, operation.id,
-            ...(file.importFilename ? [{ filename: file.importFilename }] : []))
-          : await uploadVideo(file, {
+        const result = item.kind === "local"
+          ? await importVideoPath(item.path, batch.controller.signal, operation.id,
+            ...(item.filename ? [{ filename: item.filename }] : []))
+          : await uploadVideo(item.file, {
             signal: batch.controller.signal, operationId: operation.id,
             onProgress: (loaded, total) => {
               if (!batch.cancelRequested) this.update({
-                progress: { current: index + 1, total: batch.files.length, name: file.name,
+                progress: { current: index + 1, total: batch.items.length, name,
                   percent: Math.min(100, Math.floor(loaded / Math.max(1, total) * 100)) },
               });
             },
@@ -220,7 +231,7 @@ class VideoImportController {
             return;
           }
         } else batch.issues.push({
-          file, message: error instanceof Error ? error.message : "无法开始导入", retryable: true,
+          name, message: error instanceof Error ? error.message : "无法开始导入", retrySource: item,
         });
       }
       batch.index++;
@@ -241,8 +252,8 @@ class VideoImportController {
           return;
         }
         const batch: ImportBatch = {
-          files: states.map(state => new File(["recovered"], state.filename || "上次导入的文件")),
-          index: 0, imported: 0, existing: 0, issues: [], recovered: states,
+          items: states.map(state => ({ kind: "recovered", state })),
+          index: 0, imported: 0, existing: 0, issues: [], recovered: true,
           controller: new AbortController(), cancelRequested: false,
           completedIds: [],
         };
@@ -262,12 +273,12 @@ class VideoImportController {
     return this.recovery;
   };
 
-  importFiles = async (files: ImportFile[], onImported?: (result: VideoImportResult) => void) => {
+  importSources = async (sources: ImportSource[], onImported?: (result: VideoImportResult) => void) => {
     if (this.view.busy) return;
     this.onRetried = onImported;
     this.update({ busy: true, summary: null, issues: [], blocked: null, cancelling: false, receipt: null });
     const batch: ImportBatch = {
-      files, index: 0, imported: 0, existing: 0, issues: [], onImported,
+      items: sources, index: 0, imported: 0, existing: 0, issues: [], onImported,
       controller: new AbortController(), cancelRequested: false,
       completedIds: [],
     };
@@ -314,37 +325,45 @@ class VideoImportController {
     }
   };
 
-  retryFailed = () => this.importFiles(this.view.issues.filter(issue => issue.retryable).map(issue => issue.file), this.onRetried);
+  retryFailed = () => this.importSources(
+    this.view.issues.flatMap(issue => issue.retrySource ? [issue.retrySource] : []), this.onRetried,
+  );
   dismiss = () => { if (!this.view.busy) this.update({ summary: null, issues: [] }); };
-  showIssue = (file: File, message: string) => {
-    if (!this.view.busy) this.update({ summary: "未导入视频", issues: [{ file, message, retryable: false }] });
+  showIssue = (name: string, message: string) => {
+    if (!this.view.busy) this.update({ summary: "未导入视频", issues: [{ name, message }] });
   };
 }
 
-const controllers = new WeakMap<QueryClient, Map<string, VideoImportController>>();
+const controllers = new WeakMap<QueryClient, VideoImportController>();
 
 export function useVideoImport(active = true) {
   const queryClient = useQueryClient();
-  const scope = useContext(RecallSelectionScope);
   const ready = useContext(VideoImportReady);
-  let scoped = controllers.get(queryClient);
-  if (!scoped) { scoped = new Map(); controllers.set(queryClient, scoped); }
-  let controller = scoped.get(scope);
-  if (!controller) { controller = new VideoImportController(queryClient); scoped.set(scope, controller); }
+  let controller = controllers.get(queryClient);
+  if (!controller) {
+    controller = new VideoImportController(queryClient);
+    controllers.set(queryClient, controller);
+  }
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
-  const live = useRef(true);
+  const live = useRef<object | null>(null);
   useEffect(() => {
-    live.current = true;
-    return () => { live.current = false; };
-  }, []);
+    live.current = {};
+    return () => { live.current = null; };
+  }, [controller]);
   useEffect(() => { if (active && ready) void controller.recover(); }, [active, ready, controller]);
   return {
     ...view, busy: !ready || view.busy, isBusy: () => !ready || controller.isBusy(),
     canAcknowledge: active && ready, acknowledgeDisplayed: controller.acknowledgeDisplayed,
-    importFiles: (files: ImportFile[], onImported?: (result: VideoImportResult) => void) =>
-      ready ? controller.importFiles(files, result => { if (live.current) onImported?.(result); }) : Promise.resolve(),
+    importSources: (sources: ImportSource[], onImported?: (result: VideoImportResult) => void) => {
+      if (!ready) return Promise.resolve();
+      const observer = live.current;
+      return controller.importSources(sources, result => {
+        if (observer && live.current === observer) onImported?.(result);
+      });
+    },
     cancelImport: controller.cancelImport, checkPending: controller.checkPending,
-    retryFailed: controller.retryFailed, dismiss: controller.dismiss, showIssue: controller.showIssue,
+    retryFailed: () => ready ? controller.retryFailed() : Promise.resolve(),
+    dismiss: controller.dismiss, showIssue: controller.showIssue,
   };
 }
 

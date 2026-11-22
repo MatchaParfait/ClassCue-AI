@@ -40,15 +40,20 @@ highlight parts, and paginated counts from the single video library. See
 [the search API contract](../docs/subtitle_search_api.md) for matching rules,
 frontend navigation integration, and index migration details.
 
-## 普通视频导入控制
+## 视频导入控制
 
 普通路径导入和浏览器上传可以先 `POST /api/videos/imports?filename=...`，
 再将返回的操作 ID 作为 `POST /api/videos/register` 的 `operation_id` 字段，
 或 `POST /api/videos/upload` 的同名查询参数。创建操作不代表文件已导入。
 
+导入副视角时，在创建操作的请求中添加 `secondary_for=<主视频 ID>`。本机路径通过
+`POST /api/videos/{主视频 ID}/secondary-view/import` 提交 `operation_id`；
+浏览器上传通过 `/api/videos/upload` 提交 `operation_id` 和 `secondary_for`。
+预留时指定的主视频必须与提交目标一致，成功回执包含 `secondary_view`。
+
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/videos/imports` | 列出当前视频库中未确认接收的操作，供同一后台运行时刷新后恢复 |
+| `GET /api/videos/imports` | 列出当前视频库未确认的普通导入。带 `secondary_for` 时列出对应主视频未确认的副视角导入 |
 | `GET /api/videos/imports/{id}` | 查询运行、取消、清理或最终结果 |
 | `POST /api/videos/imports/{id}/cancel` | 请求停止；提交段先安全收尾，最终结果通过查询核实 |
 | `POST /api/videos/imports/{id}/cleanup` | 重试该操作拥有的未登记产物清理 |
@@ -57,6 +62,7 @@ frontend navigation integration, and index migration details.
 状态包含 `ready`、`running`、`cancelling`、`succeeded`、`failed`、
 `cancelled` 和 `cleanup_failed`。返回的 `result` 可能包含已入库结果；
 清理失败同时返回失败文件与 `remaining_bytes`，不能仅凭请求报错或断开判定未入库。
+副视角只有绑定成功后才生成成功回执。绑定失败时，已登记的视频可以留待下次导入复用。
 操作仅保存在当前后台进程内；不提供后台强杀、断电或重启后的持久恢复保证。
 兼容未传操作 ID 的既有调用者，但这些调用者不具备上述控制闭环。
 

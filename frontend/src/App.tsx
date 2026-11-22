@@ -157,9 +157,7 @@ function Workbench({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (library.data?.library_id) reviewTabs?.setLibrary(library.data.library_id);
   }, [library.data?.library_id, reviewTabs?.setLibrary]);
-  const importReady = library.isSuccess && Boolean(library.data?.library_id || library.data?.library_scope
-    || library.data?.data_root || library.data?.database_path);
-  return <VideoImportReady.Provider value={importReady}>
+  return <VideoImportReady.Provider value={library.isSuccess}>
     <RecallSelectionScope.Provider value={library.data?.library_id || library.data?.library_scope || library.data?.data_root || "default"}>
     {library.data?.library_id && <RecallSelectionSync libraryId={library.data.library_id} />}
     <WorkbenchContents key={library.data?.library_scope || library.data?.data_root || "default"} visible={visible}

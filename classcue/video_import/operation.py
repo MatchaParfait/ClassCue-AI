@@ -1,4 +1,6 @@
-"""Cooperative cancellation and owned-file cleanup for ordinary video imports."""
+"""Track video imports, cancellation, and ownership of temporary files.
+记录视频导入的状态、取消请求和暂存文件归属。
+"""
 
 from __future__ import annotations
 
@@ -16,11 +18,15 @@ class ImportCancelled(Exception):
     pass
 
 
+
 class ImportOperation:
-    def __init__(self, database: Path, library: Path, filename: str | None = None):
+    def __init__(self, database: Path, library: Path, filename: str | None = None, *,
+                 secondary_for: int | None = None):
         self.id = uuid4().hex
         self.database = database.absolute()
         self.library = library.absolute()
+        self.secondary_for = secondary_for
+        self.secondary_bound = False
         self.lock = RLock()
         self.status = "ready"
         self.cancel_requested = False
@@ -86,6 +92,10 @@ class ImportOperation:
             self.keep(path)
             self.keep(path.parent)
 
+    def mark_secondary_bound(self) -> None:
+        with self.lock:
+            self.secondary_bound = True
+
     def file_hash(self, path: Path) -> str:
         digest = hashlib.sha256()
         with path.open("rb") as source:
@@ -133,7 +143,10 @@ class ImportOperation:
     def finish(self, result: dict | None = None, error: str | None = None) -> dict:
         with self.lock:
             self.result, self.error = result, error
-            self._terminal = "succeeded" if result else "cancelled" if self.cancel_requested else "failed"
+            cancelled_before_completion = self.cancel_requested and not (
+                self.secondary_for is not None and self.committing
+            )
+            self._terminal = "succeeded" if result else "cancelled" if cancelled_before_completion else "failed"
         try:
             self.cleanup()
         except (OSError, ValueError, TimeoutError) as exc:
@@ -162,6 +175,7 @@ class ImportOperation:
         with self.lock:
             return {
                 "id": self.id, "status": self.status, "filename": self.filename,
+                **({"secondary_for": self.secondary_for} if self.secondary_for is not None else {}),
                 "cancel_requested": self.cancel_requested,
                 "result": self.result, "error": self.error,
                 "cleanup_errors": list(self._cleanup_errors),
@@ -174,7 +188,8 @@ class VideoImports:
         self.lock = RLock()
         self.operations: dict[str, ImportOperation] = {}
 
-    def create(self, database: Path, library: Path, filename: str | None = None) -> ImportOperation:
+    def create(self, database: Path, library: Path, filename: str | None = None, *,
+               secondary_for: int | None = None) -> ImportOperation:
         with self.lock:
             cutoff = time.monotonic() - 3600
             for key, operation in list(self.operations.items()):
@@ -184,15 +199,16 @@ class VideoImports:
                     del self.operations[key]
             if len(self.operations) >= 1000:
                 raise ValueError("导入记录过多，请稍后重试")
-            operation = ImportOperation(database, library, filename)
+            operation = ImportOperation(database, library, filename, secondary_for=secondary_for)
             self.operations[operation.id] = operation
             return operation
 
-    def pending(self, database: Path) -> list[dict]:
+    def pending(self, database: Path, *, secondary_for: int | None = None) -> list[dict]:
         with self.lock:
             return [
                 operation.snapshot() for operation in self.operations.values()
-                if operation.database == database.absolute() and not operation.acknowledged
+                if operation.database == database.absolute() and operation.secondary_for == secondary_for
+                and not operation.acknowledged
             ]
 
     def get(self, identity: str, database: Path) -> ImportOperation:

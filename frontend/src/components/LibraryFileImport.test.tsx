@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LibraryFileImport } from "./LibraryFileImport";
 import { VideoImportReady } from "../hooks/useVideoImport";
-import { RecallSelectionScope } from "../hooks/useRecallSelection";
 import {
   acknowledgeVideoImport, cancelVideoImport, createVideoImport, getVideoImport, importVideoPath, listVideoImports,
   retryVideoImportCleanup, uploadVideo, type VideoImportState,
@@ -427,11 +426,11 @@ it("renders a recovered summary before a delayed acknowledgement and keeps it re
   await act(async () => receipt(operation("succeeded")));
 });
 
-function renderIdentity(scope: string, ready: boolean) {
+function renderImport(ready: boolean, mounted = true) {
   act(() => root.render(<QueryClientProvider client={client}>
-    <VideoImportReady.Provider value={ready}><RecallSelectionScope.Provider value={scope}>
-      <LibraryFileImport enabled={true}><div className="empty-library">library</div></LibraryFileImport>
-    </RecallSelectionScope.Provider></VideoImportReady.Provider>
+    <VideoImportReady.Provider value={ready}>
+      {mounted && <LibraryFileImport enabled={true}><div className="empty-library">library</div></LibraryFileImport>}
+    </VideoImportReady.Provider>
   </QueryClientProvider>));
 }
 
@@ -443,28 +442,30 @@ function resetPage() {
   vi.mocked(listVideoImports).mockClear();
 }
 
-it("waits for the library identity before querying recovery or accepting a dropped file", async () => {
+it("waits for the video library to be ready before querying recovery or accepting a dropped file", async () => {
   resetPage();
-  renderIdentity("default", false);
+  renderImport(false);
   drag("drop", [video()]);
   expect(listVideoImports).not.toHaveBeenCalled();
   expect(createVideoImport).not.toHaveBeenCalled();
   vi.mocked(listVideoImports).mockResolvedValueOnce([operation("succeeded", { result: { video: saved, existed: false } })]);
-  renderIdentity("settled-library", true);
+  renderImport(true);
   await settle(() => expect(container.textContent).toContain("已恢复的导入结果：已导入 1 个文件，剩余 0 个文件未导入"));
   expect(listVideoImports).toHaveBeenCalledOnce();
   expect(acknowledgeVideoImport).toHaveBeenCalledOnce();
   expect(cancelVideoImport).not.toHaveBeenCalled();
 });
 
-it("does not acknowledge a late successful recovery response after its library observer has changed", async () => {
+it("does not acknowledge a late recovery response after the last observer leaves", async () => {
   resetPage();
   let previous!: (states: VideoImportState[]) => void;
   vi.mocked(listVideoImports).mockImplementationOnce(() => new Promise(resolve => { previous = resolve; }))
     .mockResolvedValueOnce([]);
-  renderIdentity("previous-library", true);
+  renderImport(true);
   await settle(() => expect(listVideoImports).toHaveBeenCalledOnce());
-  renderIdentity("settled-library", true);
+  renderImport(true, false);
+  await act(async () => {});
+  renderImport(true);
   await settle(() => expect(listVideoImports).toHaveBeenCalledTimes(2));
   await act(async () => previous([operation("succeeded", { result: { video: saved, existed: false } })]));
   expect(acknowledgeVideoImport).not.toHaveBeenCalled();
@@ -472,14 +473,16 @@ it("does not acknowledge a late successful recovery response after its library o
   expect(container.textContent).not.toContain("已导入 1 个文件");
 });
 
-it("does not cancel a recovered active operation or consume its late result when its scope observer is replaced", async () => {
+it("does not cancel a recovered active operation when the last observer leaves", async () => {
   resetPage();
   let previous!: (state: VideoImportState) => void;
   vi.mocked(listVideoImports).mockResolvedValueOnce([operation("running")]).mockResolvedValueOnce([]);
   vi.mocked(getVideoImport).mockImplementationOnce(() => new Promise(resolve => { previous = resolve; }));
-  renderIdentity("previous-library", true);
+  renderImport(true);
   await settle(() => expect(getVideoImport).toHaveBeenCalledOnce());
-  renderIdentity("settled-library", true);
+  renderImport(true, false);
+  await act(async () => {});
+  renderImport(true);
   await settle(() => expect(listVideoImports).toHaveBeenCalledTimes(2));
   expect(cancelVideoImport).not.toHaveBeenCalled();
   await act(async () => previous(operation("succeeded", { result: { video: saved, existed: false } })));

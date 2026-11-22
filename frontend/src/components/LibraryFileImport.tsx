@@ -1,7 +1,7 @@
 import { LoaderCircle, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useDesktopAPI } from "../hooks/useDesktopAPI";
-import { useVideoImport, type ImportFile } from "../hooks/useVideoImport";
+import { useVideoImport } from "../hooks/useVideoImport";
 import { VideoImportFeedback } from "./VideoImportFeedback";
 
 function hasFiles(event: DragEvent) {
@@ -39,13 +39,12 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
       const detail = (event as CustomEvent<{ token: string; files: { name: string; path?: string }[] }>).detail;
       if (!enabledRef.current || disposed || detail.token !== nativeDrop.current || current.current.isBusy()) return;
       setHovered(false);
-      if (!detail.files.length || detail.files.some(file => !file.path)) {
-        current.current.showIssue(new File([], "拖入的项目"), "未取得本机文件路径，请使用本机视频导入入口");
+      const files = detail.files.filter((file): file is { name: string; path: string } => Boolean(file.path));
+      if (!files.length || files.length !== detail.files.length) {
+        current.current.showIssue("拖入的项目", "未取得本机文件路径，请使用本机视频导入入口");
         return;
       }
-      void current.current.importFiles(detail.files.map(file => Object.assign(
-        new File(["local"], file.name), { localPath: file.path },
-      )) as ImportFile[]);
+      void current.current.importSources(files.map(file => ({ kind: "local", path: file.path, name: file.name })));
     };
     window.addEventListener("classcue-video-drop", receive);
     void desktop.bind_video_drop().then(token => {
@@ -81,7 +80,7 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
       if (window.pywebview?.api) {
         setHovered(false);
         if (enabled && !importer.isBusy() && !nativeDrop.current) {
-          importer.showIssue(new File([], "拖入的项目"), "本机拖入尚未就绪，请稍后重试");
+          importer.showIssue("拖入的项目", "本机拖入尚未就绪，请稍后重试");
         }
         return;
       }
@@ -89,8 +88,8 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
       setHovered(false);
       if (!enabled || importer.isBusy()) return;
       const files = Array.from(event.dataTransfer.files);
-      if (files.length) void importer.importFiles(files);
-      else importer.showIssue(new File([], "拖入的项目"), "请拖入视频文件，不支持文件夹");
+      if (files.length) void importer.importSources(files.map(file => ({ kind: "browser", file })));
+      else importer.showIssue("拖入的项目", "请拖入视频文件，不支持文件夹");
     }}>
     {enabled && <VideoImportFeedback importer={importer} />}
     {children}

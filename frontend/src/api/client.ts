@@ -96,6 +96,10 @@ export async function downloadSlidePdf(
   }
 }
 
+class HttpRequestError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -114,7 +118,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // Keep the HTTP status when the server did not return JSON.
     }
-    throw new Error(detail || `API ${response.status}: ${response.statusText}`);
+    throw new HttpRequestError(response.status, detail || `API ${response.status}: ${response.statusText}`);
   }
 
   return response.json() as Promise<T>;
@@ -795,10 +799,11 @@ export async function deleteAiConnection(id: string): Promise<AiSettings> {
   return normalizeAiSettings(await request(`/api/settings/ai/connections/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
-export type VideoImportResult = { video: Video; video_id?: number; existed: boolean };
+export type VideoImportResult = { video: Video; video_id?: number; existed: boolean; secondary_view?: SecondaryView };
 export interface VideoImportState {
   id: string;
   filename?: string | null;
+  secondary_for?: number;
   status: "ready" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "cleanup_failed";
   cancel_requested: boolean;
   result: VideoImportResult | null;
@@ -811,13 +816,17 @@ function normalizeVideoImport(state: VideoImportState): VideoImportState {
   return { ...state, result: state.result ? { ...state.result, video: normalizeVideo(state.result.video) } : null };
 }
 
-export async function createVideoImport(filename?: string): Promise<VideoImportState> {
-  const query = filename ? `?filename=${encodeURIComponent(filename)}` : "";
+export async function createVideoImport(filename?: string, secondaryFor?: number): Promise<VideoImportState> {
+  const params = new URLSearchParams();
+  if (filename) params.set("filename", filename);
+  if (secondaryFor !== undefined) params.set("secondary_for", String(secondaryFor));
+  const query = params.size ? `?${params}` : "";
   return normalizeVideoImport(await request(`/api/videos/imports${query}`, { method: "POST", signal: AbortSignal.timeout(15_000) }));
 }
 
-export async function listVideoImports(): Promise<VideoImportState[]> {
-  const states = await request<VideoImportState[]>("/api/videos/imports", { signal: AbortSignal.timeout(15_000) });
+export async function listVideoImports(secondaryFor?: number): Promise<VideoImportState[]> {
+  const query = secondaryFor === undefined ? "" : `?secondary_for=${secondaryFor}`;
+  const states = await request<VideoImportState[]>(`/api/videos/imports${query}`, { signal: AbortSignal.timeout(15_000) });
   return states.map(normalizeVideoImport);
 }
 
@@ -928,24 +937,95 @@ export async function uploadVideo(file: File, options?: VideoUploadOptions): Pro
   return { ...raw, video: normalizeVideo(raw.video) };
 }
 
-export async function uploadSecondaryView(videoId: number, file: File): Promise<{
-  secondary_view: SecondaryView; video: Video;
-}> {
-  const raw = await request<{ secondary_view: SecondaryView; video: Video }>(
-    `/api/videos/upload?filename=${encodeURIComponent(file.name)}&secondary_for=${videoId}`,
-    { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file },
-  );
-  return { ...raw, video: normalizeVideo(raw.video) };
+type SecondaryImportReceipt = { secondary_view: SecondaryView; video: Video };
+export type SecondaryImportResult = SecondaryImportReceipt & { operationId?: string; recovered?: boolean };
+
+export class SecondaryImportPending extends Error {
+  constructor(public operationId: string, public cleanup: boolean) {
+    super(cleanup ? "副视角导入的暂存文件清理未完成，请重试清理" : "副视角导入结果待确认，请重新查询");
+  }
 }
 
-export async function importSecondaryView(videoId: number, path: string): Promise<{
-  secondary_view: SecondaryView; video: Video;
-}> {
-  const raw = await request<{ secondary_view: SecondaryView; video: Video }>(
+export class SecondaryImportFailed extends Error {
+  constructor(public operationId: string, message: string) { super(message); }
+}
+
+export class SecondaryImportExpired extends Error {
+  constructor(public operationId: string) { super("找不到原副视角导入操作，请核对当前副视角"); }
+}
+
+function secondaryImportResult(raw: VideoImportResult | SecondaryImportReceipt | null, operationId: string): SecondaryImportResult {
+  if (!raw?.secondary_view || raw.secondary_view.video_id !== raw.video.id) {
+    throw new SecondaryImportPending(operationId, false);
+  }
+  return { video: normalizeVideo(raw.video), secondary_view: raw.secondary_view, operationId };
+}
+
+export async function resolveSecondaryViewImport(operationId: string, options: {
+  cleanup?: boolean; cancel?: boolean; cancelReady?: boolean; initial?: VideoImportState; error?: unknown; wait?: boolean;
+} = {}): Promise<SecondaryImportResult> {
+  let state;
+  try {
+    state = options.initial ?? await (options.cancel ? cancelVideoImport(operationId)
+      : options.cleanup ? retryVideoImportCleanup(operationId) : getVideoImport(operationId));
+    if (state.status === "ready" && options.cancelReady) state = await cancelVideoImport(operationId);
+    const deadline = Date.now() + 120_000;
+    while (state.status === "ready" || state.status === "running" || state.status === "cancelling") {
+      if (options.wait === false) throw new SecondaryImportPending(operationId, false);
+      if (Date.now() >= deadline) throw new Error("副视角导入结果待确认");
+      await new Promise(resolve => setTimeout(resolve, 150));
+      state = await getVideoImport(operationId);
+    }
+  } catch (error) {
+    if (error instanceof HttpRequestError && error.status === 404) throw new SecondaryImportExpired(operationId);
+    if (error instanceof SecondaryImportPending) throw error;
+    throw new SecondaryImportPending(operationId, Boolean(options.cleanup));
+  }
+  if (state.status === "cleanup_failed") throw new SecondaryImportPending(operationId, true);
+  if (state.status === "succeeded") return secondaryImportResult(state.result, operationId);
+  throw new SecondaryImportFailed(operationId, state.error || (options.error instanceof Error && options.error.name !== "AbortError"
+    ? options.error.message : state.status === "cancelled" ? "已取消副视角导入" : "副视角导入失败"));
+}
+
+async function submitSecondaryImport(videoId: number, filename: string, signal: AbortSignal | undefined,
+  submit: (operationId: string, signal: AbortSignal) => Promise<SecondaryImportReceipt>): Promise<SecondaryImportResult> {
+  const { id } = await createVideoImport(Array.from(filename).slice(0, 200).join(""), videoId);
+  const transport = new AbortController();
+  let cancellation: Promise<VideoImportState | undefined> | undefined;
+  const cancel = () => {
+    cancellation ??= cancelVideoImport(id).catch(() => undefined).finally(() => transport.abort());
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    if (signal?.aborted) {
+      cancel();
+      throw new DOMException("已取消副视角导入", "AbortError");
+    }
+    const result = secondaryImportResult(await submit(id, transport.signal), id);
+    if (cancellation) await cancellation;
+    return result;
+  } catch (error) {
+    const result = await resolveSecondaryViewImport(id, { initial: await cancellation, cancelReady: true, error });
+    return { ...result, recovered: true };
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+export async function uploadSecondaryView(videoId: number, file: File, signal?: AbortSignal): Promise<SecondaryImportResult> {
+  return submitSecondaryImport(videoId, file.name, signal, (operationId, transportSignal) => request(
+    `/api/videos/upload?filename=${encodeURIComponent(file.name)}&secondary_for=${videoId}&operation_id=${encodeURIComponent(operationId)}`,
+    { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file, signal: transportSignal },
+  ));
+}
+
+export async function importSecondaryView(videoId: number, path: string, signal?: AbortSignal): Promise<SecondaryImportResult> {
+  const filename = path.split(/[\\/]/).at(-1) || "副视角视频";
+  return submitSecondaryImport(videoId, filename, signal, (operationId, transportSignal) => request(
     `/api/videos/${videoId}/secondary-view/import`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) },
-  );
-  return { ...raw, video: normalizeVideo(raw.video) };
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, operation_id: operationId }), signal: transportSignal },
+  ));
 }
 
 export function getSecondaryView(videoId: number): Promise<SecondaryView | null> {

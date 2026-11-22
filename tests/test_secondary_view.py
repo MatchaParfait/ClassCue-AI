@@ -118,6 +118,122 @@ def upload_secondary(client, primary, content=b"synthetic secondary upload"):
                        content=content)
 
 
+@pytest.mark.parametrize("local", [False, True])
+def test_controlled_secondary_import_has_scoped_queryable_binding(secondary_upload_library, tmp_path, local):
+    client, store, ids = secondary_upload_library
+    primary = ids[0]
+    query = {"secondary_for": primary}
+    reservation = client.post("/api/videos/imports", params=query)
+    assert reservation.status_code == 200, reservation.text
+    operation = reservation.json()["id"]
+    assert client.get("/api/videos/imports").json() == []
+    assert client.get("/api/videos/imports", params={"secondary_for": ids[1]}).json() == []
+    assert client.get("/api/videos/imports", params=query).json()[0]["id"] == operation
+    wrong_target = client.post("/api/videos/upload", params={
+        "filename": "camera.mp4", "secondary_for": ids[1], "operation_id": operation,
+    }, content=b"wrong target")
+    assert wrong_target.status_code == 409
+    assert client.get(f"/api/videos/imports/{operation}").json()["status"] == "ready"
+
+    content = b"synthetic controlled secondary"
+    if local:
+        source = tmp_path / "local-camera.mp4"
+        source.write_bytes(content)
+        response = client.post(f"/api/videos/{primary}/secondary-view/import",
+                               json={"path": str(source), "operation_id": operation})
+    else:
+        response = client.post("/api/videos/upload", params={
+            **query, "filename": "camera.mp4", "operation_id": operation,
+        }, content=content)
+    assert response.status_code == 200, response.text
+    receipt = client.get(f"/api/videos/imports/{operation}").json()
+    assert receipt["status"] == "succeeded" and receipt["result"] == response.json()
+    imported = receipt["result"]["video_id"]
+    assert receipt["result"]["secondary_view"]["video_id"] == imported
+    assert store.get_secondary_view(primary)["video_id"] == imported
+    assert store.get_video(imported)["is_secondary"]
+    assert Path(store.get_video(imported)["video_path"]).read_bytes() == content
+    assert client.post(f"/api/videos/imports/{operation}/acknowledge").status_code == 200
+    assert client.get("/api/videos/imports", params=query).json() == []
+
+
+def test_controlled_secondary_binding_failure_keeps_registered_file_and_reports_failure(
+    secondary_upload_library, monkeypatch,
+):
+    client, store, ids = secondary_upload_library
+    primary = ids[0]
+    query = {"secondary_for": primary}
+    assert client.put(f"/api/videos/{primary}/secondary-view", json={
+        "secondary_video_id": ids[1], "offset_ms": 0,
+    }).is_success
+    original = store.set_secondary_view
+    operation = client.post("/api/videos/imports", params=query).json()["id"]
+
+    def fail_binding(*_args):
+        client.post(f"/api/videos/imports/{operation}/cancel").raise_for_status()
+        raise OSError("synthetic binding failure")
+
+    monkeypatch.setattr(store, "set_secondary_view", fail_binding)
+    params = {**query, "filename": "camera.mp4", "operation_id": operation}
+    content = b"synthetic retained secondary"
+    response = client.post("/api/videos/upload", params=params, content=content)
+    assert response.status_code == 400, response.text
+    receipt = client.get(f"/api/videos/imports/{operation}").json()
+    assert receipt["status"] == "failed" and receipt["result"] is None
+    assert "synthetic binding failure" in receipt["error"]
+    assert store.get_secondary_view(primary)["video_id"] == ids[1]
+    imported = next(row for row in store.list_videos(include_secondary=True) if row["id"] not in ids)
+    assert imported["is_secondary"] and Path(imported["video_path"]).read_bytes() == content
+    monkeypatch.setattr(store, "set_secondary_view", original)
+    second = client.post("/api/videos/imports", params=query).json()["id"]
+    retry = client.post("/api/videos/upload", params={**params, "operation_id": second}, content=content)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["video_id"] == imported["id"] and retry.json()["existed"]
+
+
+def test_controlled_secondary_finalizes_when_both_receipt_attempts_fail(secondary_upload_library, monkeypatch):
+    client, store, ids = secondary_upload_library
+    primary = ids[0]
+    query = {"secondary_for": primary}
+    operation = client.post("/api/videos/imports", params=query).json()["id"]
+    calls = []
+
+    # The executor receives the API's receipt builder at construction, so fail
+    # the read that the builder performs only after the binding has been made.
+    original_get = store.get_secondary_view
+    binding_written = False
+    original_bind = store.set_secondary_view
+
+    def bind(*args, **kwargs):
+        nonlocal binding_written
+        result = original_bind(*args, **kwargs)
+        binding_written = True
+        return result
+
+    def read_binding(video_id):
+        if binding_written:
+            calls.append(video_id)
+            raise OSError("synthetic receipt failure")
+        return original_get(video_id)
+
+    monkeypatch.setattr(store, "set_secondary_view", bind)
+    monkeypatch.setattr(store, "get_secondary_view", read_binding)
+    content = b"synthetic secondary after receipt failure"
+    response = client.post("/api/videos/upload", params={
+        **query, "filename": "camera.mp4", "operation_id": operation,
+    }, content=content)
+    assert response.status_code == 400, response.text
+    receipt = client.get(f"/api/videos/imports/{operation}").json()
+    assert calls == [primary, primary]
+    assert receipt["status"] == "failed" and receipt["result"] is None
+    assert "synthetic receipt failure" in receipt["error"]
+    bound = original_get(primary)
+    video_path = Path(store.get_video(bound["video_id"])["video_path"])
+    assert video_path.read_bytes() == content
+    assert not list(video_path.parent.parent.glob("classroom-upload-*"))
+    assert client.post("/api/videos/imports", params=query).is_success
+
+
 def test_local_secondary_import_skips_upload_temp_preserves_source_and_stays_hidden(
     secondary_upload_library, tmp_path, monkeypatch,
 ):

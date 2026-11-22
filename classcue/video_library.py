@@ -16,7 +16,7 @@ from filelock import FileLock
 import classcue.asr_storage as asr_storage
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
-from classcue.video_import_control import ImportOperation
+from classcue.video_import.operation import ImportOperation
 
 
 DUPLICATE_NOTICE = "重复视频已复用，保留原视频库归属和来源文件"

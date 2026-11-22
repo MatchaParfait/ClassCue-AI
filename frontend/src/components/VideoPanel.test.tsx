@@ -860,7 +860,7 @@ describe("secondary camera and primary timeline", () => {
     vi.spyOn(api, "setSecondaryView");
     Object.defineProperty(picker, "files", { configurable: true, value: [file] });
     await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
-    expect(api.uploadSecondaryView).toHaveBeenCalledWith(1, file);
+    expect(api.uploadSecondaryView).toHaveBeenCalledWith(1, file, expect.any(AbortSignal));
     expect(api.uploadVideo).not.toHaveBeenCalled();
     expect(api.setSecondaryView).not.toHaveBeenCalled();
     expect(button("切换到副视角")).not.toBeNull();

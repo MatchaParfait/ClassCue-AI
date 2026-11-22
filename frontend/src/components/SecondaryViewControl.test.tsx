@@ -36,6 +36,8 @@ beforeEach(() => {
   onChange.mockClear();
   onSwitch.mockClear();
   vi.spyOn(api, "getSecondaryView").mockResolvedValue(null);
+  vi.spyOn(api, "listVideoImports").mockResolvedValue([]);
+  vi.spyOn(api, "acknowledgeVideoImport").mockImplementation(async () => { throw new Error("synthetic acknowledgement"); });
   vi.spyOn(api, "createPicker").mockResolvedValue("camera-picker");
   vi.spyOn(api, "pollPicker").mockResolvedValue("D:/synthetic/camera.mp4");
   vi.spyOn(api, "importSecondaryView").mockResolvedValue({ secondary_view: secondary, video });
@@ -64,6 +66,67 @@ function importButton() {
   return container.querySelector<HTMLButtonElement>('[aria-label="导入副视角"]')!;
 }
 
+function recoveryButton(label: string) {
+  return Array.from(container.querySelectorAll("button")).find(button => button.textContent === label)!;
+}
+
+function importState(id: string, status: api.VideoImportState["status"]): api.VideoImportState {
+  return { id, status, cancel_requested: false, result: null, error: null, cleanup_errors: [], remaining_bytes: 0 };
+}
+
+it("offers cleanup before older reservations and checks the current binding after recovery", async () => {
+  const ready = importState("ready", "ready");
+  const cleanup = importState("cleanup", "cleanup_failed");
+  const failed = { ...importState("failed", "failed"), error: "上一次导入未完成绑定" };
+  const current = { ...secondary, offset_ms: 450 };
+  vi.mocked(api.listVideoImports).mockResolvedValueOnce([ready, cleanup, failed]).mockResolvedValueOnce([ready]);
+  vi.mocked(api.getSecondaryView).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(current);
+  const resolve = vi.spyOn(api, "resolveSecondaryViewImport").mockResolvedValue({
+    operationId: "cleanup", video, secondary_view: secondary,
+  });
+  await mount();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(failed.error);
+  expect(api.acknowledgeVideoImport).toHaveBeenCalledWith("failed");
+  await act(async () => recoveryButton("重试清理").click());
+  expect(resolve).toHaveBeenCalledWith("cleanup", { cleanup: true, cancel: false, wait: false });
+  expect(onChange).toHaveBeenCalledWith(current);
+  expect(api.acknowledgeVideoImport).toHaveBeenCalledWith("cleanup");
+  expect(recoveryButton("重新查询")).toBeDefined();
+  expect(api.startSecondaryAlignment).not.toHaveBeenCalled();
+});
+
+it("keeps recovery available if refreshing the binding fails, and releases an expired operation", async () => {
+  vi.mocked(api.listVideoImports).mockResolvedValueOnce([importState("old", "ready")]);
+  const resolve = vi.spyOn(api, "resolveSecondaryViewImport").mockResolvedValueOnce({
+    operationId: "old", video, secondary_view: secondary,
+  }).mockRejectedValueOnce(new api.SecondaryImportExpired("old"));
+  await mount();
+  vi.mocked(api.getSecondaryView).mockRejectedValueOnce(new Error("binding temporarily unavailable"));
+  await act(async () => recoveryButton("重新查询").click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("binding temporarily unavailable");
+  expect(api.acknowledgeVideoImport).not.toHaveBeenCalled();
+  await act(async () => recoveryButton("取消副视角导入").click());
+  expect(resolve).toHaveBeenLastCalledWith("old", { cleanup: false, cancel: true, wait: false });
+  expect(importButton().disabled).toBe(false);
+  expect(api.acknowledgeVideoImport).not.toHaveBeenCalled();
+});
+
+it("does not reuse an outdated binding when the submission response was lost", async () => {
+  vi.stubGlobal("pywebview", { api: bridge() });
+  saveAutoAlignSecondary(true);
+  vi.mocked(api.importSecondaryView).mockResolvedValueOnce({
+    operationId: "old", recovered: true, video, secondary_view: secondary,
+  });
+  await mount();
+  const current = { ...secondary, video_id: 7, filename: "replacement.mp4" };
+  vi.mocked(api.getSecondaryView).mockResolvedValueOnce(current);
+  await act(async () => importButton().click());
+  expect(onChange).toHaveBeenCalledWith(current);
+  expect(onChange).not.toHaveBeenCalledWith(secondary);
+  expect(api.startSecondaryAlignment).not.toHaveBeenCalled();
+  expect(api.acknowledgeVideoImport).toHaveBeenCalledWith("old");
+});
+
 it("uses the desktop picker and sends only the local path", async () => {
   vi.stubGlobal("pywebview", { api: bridge() });
   await mount();
@@ -71,7 +134,7 @@ it("uses the desktop picker and sends only the local path", async () => {
   await act(async () => importButton().click());
   expect(api.createPicker).toHaveBeenCalledWith("file");
   expect(api.pollPicker).toHaveBeenCalledWith("camera-picker", 15 * 60_000);
-  expect(api.importSecondaryView).toHaveBeenCalledWith(1, "D:/synthetic/camera.mp4");
+  expect(api.importSecondaryView).toHaveBeenCalledWith(1, "D:/synthetic/camera.mp4", expect.any(AbortSignal));
   expect(onChange).toHaveBeenCalledWith(secondary);
   expect(pickerClick).not.toHaveBeenCalled();
   expect(api.uploadSecondaryView).not.toHaveBeenCalled();

@@ -111,19 +111,21 @@ it("uploads actual browser file bytes with an encoded filename and normalizes th
   });
 });
 
-it("uploads a secondary recording with its parent in one request", async () => {
+it("uploads a secondary recording with its parent and reserved operation", async () => {
   const file = new File(["secondary"], "camera #2.mp4", { type: "video/mp4" });
   const secondary = { video_id: 3, offset_ms: 0, filename: file.name, duration_ms: 1000 };
-  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+  const fetch = vi.fn().mockResolvedValueOnce({
+    ok: true, json: async () => ({ id: "secondary-operation", status: "ready", result: null }),
+  }).mockResolvedValueOnce({ ok: true, json: async () => ({
     video: { id: 3, filename: file.name, duration_ms: "1000" }, secondary_view: secondary,
   }) });
   vi.stubGlobal("fetch", fetch);
   expect(await uploadSecondaryView(7, file)).toMatchObject({
     secondary_view: secondary, video: { id: 3, duration_ms: 1000 },
   });
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith(
-    `/api/videos/upload?filename=${encodeURIComponent(file.name)}&secondary_for=7`,
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenNthCalledWith(2,
+    `/api/videos/upload?filename=${encodeURIComponent(file.name)}&secondary_for=7&operation_id=secondary-operation`,
     expect.objectContaining({ method: "POST", body: file }),
   );
 });

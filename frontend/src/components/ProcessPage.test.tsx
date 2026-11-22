@@ -673,6 +673,34 @@ describe("desktop processing workflow", () => {
     expect(api.importVideoPath).toHaveBeenCalledOnce();
   });
 
+  it("keeps a late import result from selecting a video in a newly mounted processing page", async () => {
+    const onRegistered = vi.fn();
+    let finishImport!: (result: api.VideoImportResult) => void;
+    vi.mocked(api.openPicker).mockResolvedValue({ path: video.video_path, status: "completed" });
+    vi.mocked(api.importVideoPath).mockImplementationOnce(() => new Promise(resolve => { finishImport = resolve; }));
+    const renderPage = (mounted: boolean) => {
+      act(() => root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/process"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            {mounted && <ProcessPage onRegistered={onRegistered} />}
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ));
+    };
+    renderPage(true);
+    await settle(() => expect(selectionButton().disabled).toBe(false));
+    act(() => selectionButton().click());
+    await settle(() => expect(container.querySelector(".video-info strong")?.textContent).toBe("lesson.mp4"));
+    act(() => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "导入视频库")!.click());
+    await settle(() => expect(api.importVideoPath).toHaveBeenCalledOnce());
+    renderPage(false);
+    await act(async () => {});
+    renderPage(true);
+    await act(async () => finishImport({ video, existed: false }));
+    expect(onRegistered).not.toHaveBeenCalled();
+    expect(container.querySelector(".video-info-selected")).toBeNull();
+  });
+
   it("recovers a cleanup failure created by another import entry and shows cancelling until retry finishes", async () => {
     vi.mocked(api.listVideoImports).mockResolvedValueOnce([importOperation("cleanup_failed", {
       cancel_requested: true, cleanup_errors: [{ filename: "partial.part", bytes: 4096, error: "文件被占用" }],
