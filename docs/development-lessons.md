@@ -189,8 +189,8 @@ Shell 命令使用独立进程，等待超时保留恢复材料；清理暂存�
 
 ### 长视频优化要同时限制主机特征和 GPU 缓存
 
-2026-11-10 · 关联源码：[PPT 特征暂存](../classcue/slide_features.py)、
-[CUDA 比较](../classcue/slide_cuda.py)、[工作进程](../classcue/slide_runtime.py)
+2026-11-10 · 关联源码：[PPT 特征暂存](../classcue/slides/features.py)、
+[CUDA 比较](../classcue/slides/cuda.py)、[工作进程](../classcue/slides/runtime.py)
 
 短片段的算子提速不能代表长视频端到端收益；首次 CUDA 启动、解码和页面精选
 都可能占据主要耗时。同页持续更新时，保留每个状态的完整特征还会使主内存随时长增长，

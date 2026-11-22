@@ -10,6 +10,7 @@ import api.main as api_main
 import classcue.course_tools as tools
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ResourcePaused
+from classcue.slides import extraction
 from classcue.video_store import VideoStore
 from tests.test_course_batch import invoke
 from tests.test_web_batch import batch, register_library_videos, wait
@@ -129,7 +130,7 @@ def sequence(batch, monkeypatch):
         slides.append(video_id)
         kwargs["progress"](0.5, "synthetic slides", "detecting")
         return {"status": "completed", "count": 3}
-    monkeypatch.setattr(api_main, "extract_and_store_slides", extract)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
     batch.slides = slides
     return batch
 
@@ -153,7 +154,7 @@ def test_sequence_runs_after_transcription_without_ai_and_replays(sequence):
 
 
 def test_sequence_releases_idle_ppt_before_each_asr_and_keeps_it_for_saved_subtitles(sequence, monkeypatch):
-    import classcue.slide_runtime as slides
+    from classcue.slides import runtime as slides
     import classcue.video_pipeline as pipeline
 
     b = sequence
@@ -193,7 +194,7 @@ def test_sequence_releases_idle_ppt_before_each_asr_and_keeps_it_for_saved_subti
 
 
 def test_sequence_worker_release_failure_stops_before_asr_and_later_videos(sequence, monkeypatch):
-    import classcue.slide_runtime as slides
+    from classcue.slides import runtime as slides
 
     b = sequence
     ids = register_library_videos(b, count=2)

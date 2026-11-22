@@ -1,4 +1,6 @@
-"""Export existing slide screenshots as chronological image-only PDF pages."""
+"""Export existing slide screenshots as chronological image-only PDF pages.
+将已有的 PPT 截图按时间顺序导出为以图片为主的 PDF。
+"""
 
 from pathlib import Path
 from typing import BinaryIO, Mapping, Sequence

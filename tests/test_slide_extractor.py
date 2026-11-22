@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 import api.main as api_main
-import classcue.slide_extractor as extractor
-from classcue.slide_extractor import SlideRoi, extract_and_store_slides, extract_slides
+from classcue.slides import extraction, extractor, models, rules
+from classcue.slides.extraction import extract_and_store_slides
+from classcue.slides.extractor import extract_slides
+from classcue.slides.models import SlideRoi
 from classcue.processing_control import ProcessingCancelled
 from classcue.video_store import VideoStore
 
@@ -324,9 +326,9 @@ def test_cache_identity_invalidates_roi_parameters_and_ignore_regions(tmp_path, 
     assert ignored["status"] == "completed"
     assert json.loads(ignored["slides"][0]["roi_json"])["width"] == 320
     extract_and_store_slides(store, video_id, root)
-    monkeypatch.setattr(extractor, "PIXEL_THRESHOLD", extractor.PIXEL_THRESHOLD + 1)
+    monkeypatch.setattr(rules, "PIXEL_THRESHOLD", rules.PIXEL_THRESHOLD + 1)
     assert extract_and_store_slides(store, video_id, root)["status"] == "completed"
-    monkeypatch.setattr(extractor, "SLIDE_EXTRACTION_VERSION", "synthetic-next-version")
+    monkeypatch.setattr(models, "SLIDE_EXTRACTION_VERSION", "synthetic-next-version")
     assert extract_and_store_slides(store, video_id, root)["status"] == "completed"
 
 
@@ -469,7 +471,7 @@ def test_api_cancel_after_slide_commit_completes_published_job(tmp_path, monkeyp
         app.state.jobs.cancel(job_id)
         return rows
 
-    monkeypatch.setattr(api_main, "extract_and_store_slides", gated_extract)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", gated_extract)
     monkeypatch.setattr(store, "replace_video_slides", commit_then_cancel)
     with TestClient(app) as client:
         try:

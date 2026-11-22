@@ -881,7 +881,7 @@ class CourseTools:
         return operation
 
     def _transcribe_video(self, video_id, selection, should_cancel, progress):
-        from classcue.slide_runtime import release_idle_worker
+        from classcue.slides.runtime import release_idle_worker
         from classcue.video_pipeline import _transcribe_video_with_fallback, _audio_path
         row = self._video(video_id)
         if not Path(row["video_path"]).is_file():

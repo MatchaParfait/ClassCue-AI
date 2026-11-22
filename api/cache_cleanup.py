@@ -41,7 +41,7 @@ def router(project, provider, jobs, update_center=None, *, on_slide_cleanup=None
             return jobs.submit("cache_cleanup", None, operation, request={"categories": categories, "mode": mode})
 
     def schedule(*, installers_only=False):
-        from classcue import slide_runtime
+        from classcue.slides import runtime as slide_runtime
 
         with jobs._lock:
             if jobs.is_running() or provider.get().list_paused_jobs():

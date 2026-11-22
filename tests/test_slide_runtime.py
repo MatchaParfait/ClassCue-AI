@@ -7,8 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from classcue import slide_runtime as runtime
-from classcue import slide_extractor as extractor
+from classcue.slides import extraction, extractor, runtime
 from classcue.processing_control import ProcessingCancelled
 from tests.test_slide_extractor import make_slide_video, registered_video
 
@@ -454,7 +453,7 @@ def test_auto_fallback_removes_crashed_worker_files_and_preserves_previous_gener
     make_slide_video(source, [
         ((30, 40, 220), 45), ((40, 210, 50), 45), ((30, 40, 220), 45),
     ], rate=1)
-    extractor.extract_and_store_slides(store, video_id, root, backend="cpu")
+    extraction.extract_and_store_slides(store, video_id, root, backend="cpu")
     previous = [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)]
     original_files = {row["image_path"]: (root / row["image_path"]).read_bytes() for row in previous}
     failed_staging = []
@@ -476,11 +475,11 @@ def test_auto_fallback_removes_crashed_worker_files_and_preserves_previous_gener
             raise ValueError("synthetic CPU failure")
         monkeypatch.setattr(extractor, "extract_slides", fail_cpu)
         with pytest.raises(ValueError, match="synthetic CPU failure"):
-            extractor.extract_and_store_slides(store, video_id, root, force=True)
+            extraction.extract_and_store_slides(store, video_id, root, force=True)
         assert [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)] == previous
         assert {path: (root / path).read_bytes() for path in original_files} == original_files
     else:
-        result = extractor.extract_and_store_slides(store, video_id, root, force=True)
+        result = extraction.extract_and_store_slides(store, video_id, root, force=True)
         assert result["backend"] == "cpu"
         assert result["count"] == len(previous)
         assert all((root / row["image_path"]).is_file() for row in result["slides"])
@@ -574,7 +573,7 @@ def test_extract_defaults_to_persisted_cpu(tmp_path, monkeypatch):
         calls.append(kwargs["backend"])
         return original(*args, **kwargs)
     monkeypatch.setattr(runtime, "extract_with_backend", extract)
-    extractor.extract_and_store_slides(store, video_id, root)
+    extraction.extract_and_store_slides(store, video_id, root)
     assert calls == ["cpu"]
 
 
@@ -593,7 +592,7 @@ def test_prefetched_decode_preserves_all_time_and_image_results(tmp_path):
 
 def test_prefetched_decode_can_stop_without_publishing(tmp_path):
     source, store, video_id, root = registered_video(tmp_path)
-    extractor.extract_and_store_slides(store, video_id, root, backend="cpu")
+    extraction.extract_and_store_slides(store, video_id, root, backend="cpu")
     old = [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)]
     stopped = Event()
     with pytest.raises(ProcessingCancelled):
@@ -604,13 +603,13 @@ def test_prefetched_decode_can_stop_without_publishing(tmp_path):
 
 def test_gpu_failure_during_replacement_preserves_old_generation(tmp_path, monkeypatch):
     _, store, video_id, root = registered_video(tmp_path)
-    extractor.extract_and_store_slides(store, video_id, root, backend="cpu")
+    extraction.extract_and_store_slides(store, video_id, root, backend="cpu")
     previous = [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)]
     def fail(*a, **kw):
         raise runtime.SlideCudaError("synthetic GPU failure")
     monkeypatch.setattr(runtime, "extract_with_backend", fail)
     with pytest.raises(runtime.SlideCudaError):
-        extractor.extract_and_store_slides(store, video_id, root, force=True, backend="cuda")
+        extraction.extract_and_store_slides(store, video_id, root, force=True, backend="cuda")
     assert [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)] == previous
     assert all((root / row["image_path"]).is_file() for row in previous)
 
@@ -682,7 +681,7 @@ def test_exited_worker_is_reaped_before_starting_a_replacement(monkeypatch):
 def test_long_page_offloads_features_and_preserves_every_timed_state(tmp_path):
     import cv2
     import numpy as np
-    from classcue.slide_features import FeatureReference
+    from classcue.slides.features import FeatureReference
 
     collector = extractor._PageCollector(tmp_path, extractor.SlideRoi(0, 0, 320, 180), ())
     try:
@@ -703,7 +702,7 @@ def test_long_page_offloads_features_and_preserves_every_timed_state(tmp_path):
 
 def test_scratch_feature_eviction_is_lossless(tmp_path):
     import numpy as np
-    from classcue.slide_features import FeatureStore
+    from classcue.slides.features import FeatureStore
 
     store = FeatureStore(tmp_path)
     values = []
@@ -883,14 +882,14 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
 
 def test_selection_stage_can_be_cancelled_without_publishing(tmp_path):
     source, store, video_id, root = registered_video(tmp_path)
-    extractor.extract_and_store_slides(store, video_id, root, backend="cpu")
+    extraction.extract_and_store_slides(store, video_id, root, backend="cpu")
     before = [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)]
     stopped = Event()
     def progress(_fraction, _message, stage=None):
         if stage == "selecting":
             stopped.set()
     with pytest.raises(ProcessingCancelled):
-        extractor.extract_and_store_slides(
+        extraction.extract_and_store_slides(
             store, video_id, root, force=True, backend="cpu",
             progress=progress, should_stop=stopped.is_set,
         )
@@ -914,7 +913,7 @@ def test_acceleration_api_and_explicit_backend_are_separate_jobs(tmp_path, monke
     def extract(*args, **kwargs):
         selected.append(kwargs["backend"])
         return {"committed": True, "backend": kwargs["backend"]}
-    monkeypatch.setattr(api_main, "extract_and_store_slides", extract)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
 
     def wait(client, job_id):
         for _ in range(100):
@@ -951,7 +950,7 @@ def test_selection_api_survives_app_recreation_and_blocks_unavailable_gpu(tmp_pa
     def extract(*args, **kwargs):
         selected.append(kwargs["backend"])
         return {"committed": True}
-    monkeypatch.setattr(api_main, "extract_and_store_slides", extract)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
     with TestClient(api_main.create_app(store)) as client:
         assert client.get("/api/slides/selection").json() == {"backend": "auto"}
         assert client.put("/api/slides/selection", json={"backend": "cpu"}).json() == {"backend": "cpu"}

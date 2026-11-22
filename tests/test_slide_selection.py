@@ -5,9 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from classcue.slide_extractor import (
-    SlideRoi, _Candidate, _feature, _information_score, _preferred_candidates,
-)
+from classcue.slides.models import SlideCandidate, SlideRoi
+from classcue.slides.rules import frame_feature, information_score, preferred_candidates
 
 
 def page(*lines):
@@ -21,13 +20,13 @@ def page(*lines):
 def select(images):
     candidates = []
     for index, image in enumerate(images):
-        feature = _feature(image, SlideRoi(0, 0, 640, 360), (), 640)
-        candidates.append(_Candidate(
+        feature = frame_feature(image, SlideRoi(0, 0, 640, 360), (), 640)
+        candidates.append(SlideCandidate(
             index * 5000, index * 5000, (index + 1) * 5000,
             index * 5000 + 4000, feature, Path(f"{index}.jpg"), str(index),
-            _information_score(feature),
+            information_score(feature),
         ))
-    return _preferred_candidates(candidates)
+    return preferred_candidates(candidates)
 
 
 def test_identical_states_keep_one_representative():

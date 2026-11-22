@@ -85,8 +85,10 @@ from classcue.video_pipeline import (
 )
 from classcue.app_storage import load_data_root
 from classcue.video_store import VideoStore
-from classcue.slide_extractor import SlideRoi, extract_and_store_slides
-from classcue.slide_export import write_slide_pdf
+from classcue.slides.extraction import prepare_extraction
+from classcue.slides.export import write_slide_pdf
+from classcue.slides.models import SlideRoi
+from classcue.slides.runtime import SlideCudaError
 from classcue.recall_schemes import ModeId, RecallPromptInput, RecallSchemeInput, freeze_schemes, preview_recall_prompt
 from classcue.subtitle_search import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, MAX_SQLITE_INTEGER, validate_query
 from api.denoise import router as denoise_router
@@ -796,7 +798,7 @@ class JobManager:
                                  stage="recovering" if resource.get("status") == "recovering" else None)
 
             from classcue.preparation_progress import preparation_events
-            from classcue.slide_runtime import release_idle_worker
+            from classcue.slides.runtime import release_idle_worker
             release_idle_worker(job_type)
             from classcue.semantic_embeddings import release_idle_worker as release_semantic_worker
             release_semantic_worker(job_type)
@@ -1280,7 +1282,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 try:
                     await asyncio.to_thread(jobs.shutdown, wait=True)
                 finally:
-                    from classcue.slide_runtime import close_workers
+                    from classcue.slides.runtime import close_workers
                     try:
                         await asyncio.to_thread(close_workers)
                     finally:
@@ -3753,16 +3755,16 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.get("/api/slides/acceleration")
     def get_slide_acceleration(refresh: bool = False):
-        from classcue.slide_runtime import acceleration_status
+        from classcue.slides.runtime import acceleration_status
         return acceleration_status(refresh=refresh)
 
     def slide_resource_key():
-        from classcue.slide_runtime import runtime_directory
+        from classcue.slides.runtime import runtime_directory
         return f"slides|{runtime_directory()}|"
 
     @api.get("/api/slides/resources")
     def get_slide_resources(refresh: bool = False):
-        from classcue.slide_runtime import acceleration_status, cached_wheel, download_resources, resource_size, runtime_directory
+        from classcue.slides.runtime import acceleration_status, cached_wheel, download_resources, resource_size, runtime_directory
         prefix = slide_resource_key()
         if refresh:
             status_cache.clear_sizes(prefix)
@@ -3783,12 +3785,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.get("/api/slides/selection")
     def get_slide_selection():
-        from classcue.slide_runtime import selected_backend
+        from classcue.slides.runtime import selected_backend
         return {"backend": selected_backend(DIRECTORY_PROJECT_ROOT)}
 
     @api.put("/api/slides/selection")
     def put_slide_selection(payload: SlideSelectionPayload):
-        from classcue.slide_runtime import select_backend
+        from classcue.slides.runtime import select_backend
         with jobs._lock:
             if payload.backend == "cuda" and any(
                 row["job_type"] == "slide_cache_cleanup"
@@ -3803,7 +3805,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.post("/api/slides/acceleration/prepare", status_code=202)
     def prepare_slide_acceleration():
-        from classcue.slide_runtime import install_runtime, require_gpu_hardware
+        from classcue.slides.runtime import install_runtime, require_gpu_hardware
         try:
             require_gpu_hardware()
         except ValueError as error:
@@ -3824,7 +3826,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.post("/api/slides/cache/cleanup", status_code=202)
     def cleanup_slide_resources(payload: SlideCleanupPayload):
-        from classcue.slide_runtime import clear_resources, selected_backend
+        from classcue.slides.runtime import clear_resources, selected_backend
 
         def operation(_update, _stop):
             try:
@@ -3852,12 +3854,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             video = _video_or_404(store, video_id)
             if video["status"] == "processing":
                 raise HTTPException(status_code=409, detail="该视频正在处理中")
-            options = resolved_slide_options(payload)
+            options, operation = prepare_slide_task(video_id, payload, store=store)
             try:
                 job_id = jobs.submit(
                     "slide_extract",
                     video_id,
-                    slide_operation(video_id, options),
+                    operation,
                     request={
                         "kind": "slide_extract",
                         "video_id": video_id,
@@ -3868,38 +3870,24 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {"job_id": job_id, "video_id": video_id, "status": "queued", "job_type": "slide_extract"}
 
-    def resolved_slide_options(options=None):
-        from classcue.slide_runtime import require_cuda, selected_backend
+    def prepare_slide_task(video_id, options=None, *, store=None):
         options = options or SlideExtractionPayload()
-        if options.backend is None:
-            options = options.model_copy(update={"backend": selected_backend(DIRECTORY_PROJECT_ROOT)})
-        if options.backend == "cuda":
-            try:
-                require_cuda()
-            except RuntimeError as error:
-                raise HTTPException(status_code=400, detail=str(error)) from error
-        return options
+        try:
+            backend, operation = prepare_extraction(
+                store if store is not None else provider.get(),
+                video_id, DIRECTORY_PROJECT_ROOT, provider.data_root(),
+                roi=options.roi.to_roi() if options.roi is not None else None,
+                ignore_regions=tuple(region.to_roi() for region in options.ignore_regions),
+                force=options.force, backend=options.backend,
+                invalidate_size_cache=lambda: status_cache.clear_sizes(slide_resource_key()),
+            )
+        except SlideCudaError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return options.model_copy(update={"backend": backend}), operation
 
-    def slide_operation(video_id, options=None):
-        options = resolved_slide_options(options)
-        store = provider.get()
-        slide_root = asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root())
-
-        def operation(update, should_cancel):
-            try:
-                result = extract_and_store_slides(
-                    store, video_id, slide_root,
-                    roi=options.roi.to_roi() if options.roi is not None else None,
-                    ignore_regions=tuple(region.to_roi() for region in options.ignore_regions),
-                    force=options.force, progress=update, should_stop=should_cancel,
-                    backend=options.backend,
-                )
-            finally:
-                status_cache.clear_sizes(slide_resource_key())
-            from classcue.question_visuals import assign_after_extraction
-            assign_after_extraction(store, video_id, slide_root=slide_root, should_cancel=should_cancel)
-            return result
-        return operation
+    def run_course_slide_step(video_id, update, should_cancel):
+        _, operation = prepare_slide_task(video_id)
+        return operation(update, should_cancel)
 
     @api.get("/api/videos/{video_id}/slides")
     def get_video_slides(
@@ -4395,7 +4383,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         "slide_image": lambda video_id, slide_id: get_slide_image(video_id, slide_id).path,
         "frame_reader": course_frame_reader,
         "processing_status": course_processing_status,
-        "slides": lambda video_id, update, should_cancel: slide_operation(video_id)(update, should_cancel),
+        "slides": run_course_slide_step,
         "moves_sources": lambda: asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, provider.data_root()),
         "options": mcp_batch_options,
         "modes": lambda: [

@@ -1,4 +1,6 @@
-"""Lossless scratch features and bounded views for long-held slide pages."""
+"""Lossless scratch features and bounded views for long-held slide pages.
+为长时间停留的 PPT 页面无损暂存画面特征，并限制加载和缓存的特征数量。
+"""
 
 from collections import OrderedDict
 from collections.abc import Mapping

@@ -273,7 +273,7 @@ def test_transcribe_skips_saved_and_never_calls_analysis(fixture, monkeypatch):
 
 @pytest.mark.parametrize("cancel_during_release", [False, True])
 def test_cancelled_resource_handoff_never_initializes_asr(fixture, monkeypatch, cancel_during_release):
-    import classcue.slide_runtime as slides
+    from classcue.slides import runtime as slides
 
     f = fixture
     identity = video(f, "cancelled-handoff")

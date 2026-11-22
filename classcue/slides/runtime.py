@@ -1,4 +1,6 @@
-"""Optional PPT CUDA environment and one owned, reusable extraction worker."""
+"""Optional PPT CUDA environment and one owned, reusable extraction worker.
+管理可选的 PPT CUDA 环境及其独立、可复用的提取子进程。
+"""
 
 import atexit
 from contextlib import nullcontext
@@ -252,7 +254,7 @@ def _environment():
 
 
 def _command(*arguments):
-    return [str(runtime_python()), "-m", "classcue.slide_worker",
+    return [str(runtime_python()), "-m", "classcue.slides.worker",
             "--site-packages", sysconfig.get_path("purelib"), *arguments]
 
 
@@ -394,7 +396,7 @@ class SlideWorker:
         self.process.stdin.flush()
 
     def extract(self, source, staging, source_hash, *, roi, ignore_regions, progress, should_stop):
-        from classcue.slide_extractor import SlideDraft, SlideExtractionResult, SlideRoi
+        from .models import SlideDraft, SlideExtractionResult, SlideRoi
 
         with self.lock:
             self.epoch += 1
@@ -526,7 +528,7 @@ atexit.register(close_workers)
 
 def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
                          roi, ignore_regions, progress, should_stop):
-    from classcue.slide_extractor import extract_slides
+    from .extractor import extract_slides
 
     if should_stop and should_stop():
         raise ProcessingCancelled("已停止 PPT 提取")

@@ -1,4 +1,6 @@
-"""Offline PPT worker. Only the parent publishes database rows."""
+"""Offline PPT worker. Only the parent publishes database rows.
+离线执行 PPT 提取，由主进程统一写入数据库记录。
+"""
 
 import argparse
 from dataclasses import asdict
@@ -18,10 +20,11 @@ def main():
     sys.path.insert(0, options.site_packages)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    from classcue.slide_runtime import PREFIX
-    from classcue.slide_cuda import CudaDifference
-    from classcue.slide_extractor import SlideRoi, extract_slides
     from classcue.processing_control import ProcessingCancelled
+    from .cuda import CudaDifference
+    from .extractor import extract_slides
+    from .models import SlideRoi
+    from .runtime import PREFIX
     import cv2
     import torch
 
@@ -41,9 +44,9 @@ def main():
         return
     if options.probe:
         import numpy as np
-        from classcue.slide_extractor import _feature
+        from .rules import frame_feature
         pixels = np.full((180, 320, 3), 245, np.uint8)
-        feature = _feature(pixels, SlideRoi(0, 0, 320, 180), (), 320)
+        feature = frame_feature(pixels, SlideRoi(0, 0, 320, 180), (), 320)
         compare(feature, feature)
         emit({"event": "ready", "gpu_name": torch.cuda.get_device_name(0)})
         return

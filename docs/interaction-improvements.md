@@ -63,7 +63,7 @@ AI 缓存、依赖下载缓存和回退备份默认不自动处理，选择时�
 ### PPT 长视频可选择 CUDA，准备与提取分开
 
 2026-11-10 · 关联源码：[PPT 设置](../frontend/src/components/SlideSettings.tsx)、
-[提取运行环境](../classcue/slide_runtime.py)
+[提取运行环境](../classcue/slides/runtime.py)
 
 **原来的不便：** PPT 提取只走 CPU，长录屏缺少设备选择；
 首次依赖准备、提取进度和故障恢复也没有独立反馈。

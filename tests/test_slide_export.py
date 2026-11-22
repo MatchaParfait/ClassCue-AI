@@ -7,7 +7,7 @@ import pytest
 
 from api.main import create_app
 import api.main as api_main
-from classcue.slide_export import write_slide_pdf
+from classcue.slides.export import write_slide_pdf
 from classcue.video_store import VideoStore
 
 

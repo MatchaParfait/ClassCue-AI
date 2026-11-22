@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from classcue import slide_extractor as extractor
+from classcue.slides import extractor, rules
 from tests.test_slide_extractor import make_slide_video
 
 
@@ -47,7 +47,7 @@ def test_rgb_threshold_keeps_strict_channel_maximum_semantics(threshold):
     delta = random.integers(0, 256, (31, 47, 3), dtype=np.uint8)
     delta[0] = threshold
     np.testing.assert_array_equal(
-        extractor._changed_pixels(delta, threshold), delta.max(axis=2) > threshold,
+        rules._changed_pixels(delta, threshold), delta.max(axis=2) > threshold,
     )
 
 
@@ -55,13 +55,13 @@ def test_detection_features_skip_unused_edges_and_preserve_pixels(monkeypatch):
     image = np.random.default_rng(12).integers(0, 256, (90, 160, 3), dtype=np.uint8)
     roi = extractor.SlideRoi(0, 0, 160, 90)
     ignored = (extractor.SlideRoi(100, 50, 40, 30),)
-    complete = extractor._feature(image, roi, ignored, 80)
+    complete = rules.frame_feature(image, roi, ignored, 80)
 
     def unexpected(*_args):
         pytest.fail("Detection should not compute Canny edges")
 
     monkeypatch.setattr(cv2, "Canny", unexpected)
-    detection = extractor._feature(image, roi, ignored, 80, include_edges=False)
+    detection = rules.frame_feature(image, roi, ignored, 80, include_edges=False)
     assert detection["edges"] is None
     for key in ("rgb", "gray", "valid"):
         np.testing.assert_array_equal(detection[key], complete[key])
@@ -73,19 +73,19 @@ def test_pixel_precheck_skips_only_impossible_changes_and_preserves_refine_count
     first = np.full((40, 80, 3), 245, np.uint8)
     second = first.copy()
     second[20, 10:10 + pixels] = 20
-    previous = extractor._feature(first, roi, (), 80, include_edges=False)
-    current = extractor._feature(second, roi, (), 80, include_edges=False)
+    previous = rules.frame_feature(first, roi, (), 80, include_edges=False)
+    current = rules.frame_feature(second, roi, (), 80, include_edges=False)
     calls = []
 
     def compare(before, after):
         calls.append(True)
-        return extractor._difference(before, after)
+        return rules._difference(before, after)
 
-    actual = extractor._detect_difference(previous, current, compare)
-    expected = extractor._difference(previous, current)
+    actual = rules.detect_difference(previous, current, compare)
+    expected = rules._difference(previous, current)
     assert actual["raw_pixels"] == pixels
     assert actual["changed"] == expected["changed"]
-    assert bool(calls) == (pixels >= extractor.MIN_CHANGE_PIXELS)
+    assert bool(calls) == (pixels >= rules.MIN_CHANGE_PIXELS)
 
 
 @pytest.mark.parametrize("width,height", [(8, 8), (320, 180), (640, 360), (80, 160)])
@@ -93,7 +93,7 @@ def test_integer_ssim_matches_reference_including_borders_and_exclusions(width, 
     random = np.random.default_rng(53)
     roi = extractor.SlideRoi(0, 0, width, height)
     ignored = (extractor.SlideRoi(width // 2, height // 2, width // 4, height // 4),)
-    compare = extractor._CpuDifference()
+    compare = rules.CpuDifference()
     for level in (0, 32, 128, 245, 255):
         first = np.full((height, width, 3), level, np.uint8)
         second = np.clip(
@@ -102,9 +102,9 @@ def test_integer_ssim_matches_reference_including_borders_and_exclusions(width, 
         ).astype(np.uint8)
         first[0, :, :] = 0
         second[-1, :, :] = 255
-        previous = extractor._feature(first, roi, ignored, width)
-        current = extractor._feature(second, roi, ignored, width)
-        reference = extractor._difference(previous, current)
+        previous = rules.frame_feature(first, roi, ignored, width)
+        current = rules.frame_feature(second, roi, ignored, width)
+        reference = rules._difference(previous, current)
         actual = compare(previous, current)
         np.testing.assert_array_equal(actual["mask"], reference["mask"])
         for key in ("changed", "area", "raw_pixels"):
@@ -123,17 +123,17 @@ def test_component_bounds_match_cleaned_pixel_bounds(width):
         if index % 2:
             mask[10:12, 15:40] = 1
             mask[30:33, 55:61] = 1
-        actual = extractor._summarize_difference(current, mask, 100, 0.9)
+        actual = rules.summarize_difference(current, mask, 100, 0.9)
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
         keep = np.zeros(count, np.uint8)
-        keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= extractor.MIN_COMPONENT_PIXELS
+        keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= rules.MIN_COMPONENT_PIXELS
         cleaned = keep[labels] > 0
         ys, xs = np.nonzero(cleaned)
         pixels = int(cleaned.sum())
         span = max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) if pixels else 0
         area = pixels / current["valid"].size
-        threshold = extractor.MIN_CHANGED_AREA * min(1, (extractor.FEATURE_WIDTH / width) ** 2)
-        expected = pixels >= extractor.MIN_CHANGE_PIXELS and span >= extractor.MIN_CHANGE_SPAN and area >= threshold
+        threshold = rules.MIN_CHANGED_AREA * min(1, (rules.FEATURE_WIDTH / width) ** 2)
+        expected = pixels >= rules.MIN_CHANGE_PIXELS and span >= rules.MIN_CHANGE_SPAN and area >= threshold
         np.testing.assert_array_equal(actual["mask"], cleaned)
         assert actual["area"] == area
         assert actual["changed"] == expected
@@ -150,7 +150,7 @@ def test_parallel_decode_and_cached_cpu_keep_full_extraction_signature(tmp_path)
         scenes.append((image, 4))
     make_slide_video(source, scenes)
     original = extractor.extract_slides(
-        source, tmp_path / "reference", "a" * 64, compare=extractor._difference,
+        source, tmp_path / "reference", "a" * 64, compare=rules._difference,
     )
     actual = extractor.extract_slides(source, tmp_path / "cached", "a" * 64, prefetch=True)
     names = ("start_ms", "end_ms", "representative_ms", "visible_from_ms", "visible_until_ms",
@@ -165,16 +165,16 @@ def test_cuda_reuses_unchanged_graph_inputs_and_releases_cached_frames(monkeypat
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("Optional PPT CUDA environment is unavailable")
-    from classcue.slide_cuda import CudaDifference
+    from classcue.slides.cuda import CudaDifference
 
     roi = extractor.SlideRoi(0, 0, 32, 24)
     image = np.full((24, 32, 3), 245, np.uint8)
-    previous = extractor._feature(image, roi, (), 32)
+    previous = rules.frame_feature(image, roi, (), 32)
     image[8:12, 10:25] = 20
-    current = extractor._feature(image, roi, (), 32)
+    current = rules.frame_feature(image, roi, (), 32)
     compare = CudaDifference()
     try:
-        expected = extractor._difference(previous, current)
+        expected = rules._difference(previous, current)
         first = compare(previous, current)
         np.testing.assert_array_equal(first["mask"], expected["mask"])
         assert first["similarity"] == pytest.approx(expected["similarity"], abs=3e-10)

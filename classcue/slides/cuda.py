@@ -1,4 +1,6 @@
-"""Bounded float64 CUDA difference detection with the CPU extractor's rules."""
+"""Bounded float64 CUDA difference detection with the CPU extractor's rules.
+沿用 CPU 提取器的判定规则，用 CUDA 做双精度画面差异计算，并限制资源占用。
+"""
 
 from collections import OrderedDict
 
@@ -6,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn.functional as functional
 
-from classcue import slide_extractor as rules
+from . import rules
 
 
 class CudaDifference:
@@ -113,4 +115,4 @@ class CudaDifference:
             graph.replay()
             values = stats.cpu().numpy()
             cpu_mask = mask.cpu().numpy()
-        return rules._summarize_difference(current, cpu_mask, int(values[0]), float(values[1]))
+        return rules.summarize_difference(current, cpu_mask, int(values[0]), float(values[1]))
