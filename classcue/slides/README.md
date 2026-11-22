@@ -12,6 +12,7 @@
 | [cuda.py](cuda.py) | 用 GPU 加速两帧画面之间的差异计算，把结果交给共用规则判断。 |
 | [features.py](features.py) | 暂存精选过程使用的画面特征，限制内存占用，并支持在比较时忽略反复变动的字幕区域。 |
 | [models.py](models.py) | 定义裁剪区域、候选截图和提取结果等共享数据。 |
+| [read.py](read.py) | 网页和课程 MCP 共用的 PPT 读取逻辑。按时间范围查找已保存的截图，核对截图属于哪个视频，再定位视频库内的图片文件。 |
 | [export.py](export.py) | 把已保存的截图逐张写入 PDF，在页脚标注页码、时间范围和代表帧时间。 |
 | [\_\_init\_\_.py](__init__.py) | 标识 `classcue.slides` 是一个 Python 包。 |
 

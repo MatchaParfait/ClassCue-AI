@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from classcue.course_connection import authenticated, connection_token
 from classcue.course_tools import CourseTools
 from classcue.diagnostics import redact_text
+from classcue.slides.read import InvalidSlideRange, SlideImageNotFound
 
 
 class Call(BaseModel):
@@ -31,6 +32,10 @@ def router(provider, jobs, ensure_changes, *, batch=None):
                 return service.call(tool, payload.arguments, expected_library_id=payload.library_id)
             with jobs._lock:
                 return service.call(tool, payload.arguments)
+        except InvalidSlideRange as error:
+            raise HTTPException(400, str(error)) from None
+        except SlideImageNotFound as error:
+            raise HTTPException(404, str(error)) from None
         except KeyError as error:
             raise HTTPException(404, str(error).strip("'")) from None
         except ValidationError as error:

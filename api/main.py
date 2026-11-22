@@ -88,6 +88,9 @@ from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
 from classcue.slides.export import write_slide_pdf
 from classcue.slides.models import SlideRoi
+from classcue.slides.read import (
+    InvalidSlideRange, SlideImageNotFound, list_saved_slides, locate_slide_image, slide_metadata,
+)
 from classcue.slides.runtime import SlideCudaError
 from classcue.recall_schemes import ModeId, RecallPromptInput, RecallSchemeInput, freeze_schemes, preview_recall_prompt
 from classcue.subtitle_search import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, MAX_SQLITE_INTEGER, validate_query
@@ -3722,27 +3725,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         video = _video_or_404(provider.get(), video_id)
         return video_payload(video)
 
-    def slide_payload(row: sqlite3.Row, video_id: int) -> dict[str, object]:
+    def slide_payload(slide: dict) -> dict[str, object]:
         return {
-            "id": int(row["id"]),
-            "video_id": int(video_id),
-            "start_ms": int(row["start_ms"]),
-            "end_ms": int(row["end_ms"]),
-            "representative_ms": int(row["representative_ms"]),
-            "visible_from_ms": int(row["visible_from_ms"] if row["visible_from_ms"] is not None else row["representative_ms"]),
-            "visible_until_ms": int(row["visible_until_ms"] if row["visible_until_ms"] is not None else row["representative_ms"] + 1),
-            "page_start_ms": int(row["page_start_ms"] if row["page_start_ms"] is not None else row["start_ms"]),
-            "page_end_ms": int(row["page_end_ms"] if row["page_end_ms"] is not None else row["end_ms"]),
-            "duration_ms": int(row["duration_ms"]),
-            "image_hash": str(row["image_hash"]),
-            "retention_class": str(row["retention_class"]),
-            "confidence": float(row["confidence"]),
-            "is_llm_preferred": bool(row["is_llm_preferred"] if row["is_llm_preferred"] is not None else 1),
-            "information_score": float(row["information_score"] if row["information_score"] is not None else 0),
-            "roi": json.loads(row["roi_json"] or "{}"),
-            "ignore_regions": json.loads(row["ignore_regions_json"] or "[]"),
-            "extraction_version": str(row["extraction_version"]),
-            "image_url": f"/api/videos/{video_id}/slides/{int(row['id'])}/image",
+            **slide,
+            "image_url": f"/api/videos/{slide['video_id']}/slides/{slide['id']}/image",
         }
 
     def subtitle_payload(segment) -> dict[str, object]:
@@ -3899,20 +3885,14 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     ) -> list[dict[str, object]]:
         store = provider.get()
         _video_or_404(store, video_id)
-        if (start_ms is None) != (end_ms is None):
-            raise HTTPException(status_code=400, detail="start_ms 和 end_ms 必须同时提供")
-        if start_ms is not None and end_ms is not None and end_ms <= start_ms:
-            raise HTTPException(status_code=400, detail="end_ms 必须大于 start_ms")
-        if start_ms is not None and end_ms is not None:
-            start_ms = max(0, start_ms - context_ms)
-            end_ms += context_ms
-        rows = store.list_slides(
-            video_id,
-            start_ms=start_ms,
-            end_ms=end_ms,
-            include_auxiliary=include_auxiliary,
-        )
-        return [slide_payload(row, video_id) for row in rows]
+        try:
+            slides = list_saved_slides(
+                store, video_id, start_ms=start_ms, end_ms=end_ms,
+                include_auxiliary=include_auxiliary, context_ms=context_ms,
+            )
+        except InvalidSlideRange as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        return [slide_payload(slide) for slide in slides]
 
     @api.get("/api/videos/{video_id}/slides/export")
     def export_video_slides(
@@ -3975,7 +3955,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             if segment.end_ms > query_start and segment.start_ms < query_end
         ]
         slides = [
-            slide_payload(row, video_id)
+            slide_payload(slide_metadata(row))
             for row in store.list_slides(
                 video_id,
                 start_ms=query_start,
@@ -3988,7 +3968,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             for slide in slides
         }
         preferred_slides = [
-            slide_payload(row, video_id)
+            slide_payload(slide_metadata(row))
             for row in store.list_slides(video_id, include_auxiliary=True)
             if bool(row["is_llm_preferred"] if row["is_llm_preferred"] is not None else 1)
             and (int(row["page_start_ms"]), int(row["page_end_ms"])) in matched_page_groups
@@ -4019,17 +3999,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def get_slide_image(video_id: int, slide_id: int):
         store = provider.get()
         _video_or_404(store, video_id)
-        row = store.get_slide(slide_id)
-        if row is None or int(row["video_id"]) != int(video_id):
-            raise HTTPException(status_code=404, detail="PPT 图片不存在")
-        slide_root = asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()).resolve()
-        image = (slide_root / str(row["image_path"])).resolve()
         try:
-            image.relative_to(slide_root)
-        except ValueError as exc:
-            raise HTTPException(status_code=404, detail="PPT 图片路径无效") from exc
-        if not image.is_file():
-            raise HTTPException(status_code=404, detail="PPT 图片文件不存在")
+            image, _ = locate_slide_image(
+                store, asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()), video_id, slide_id,
+            )
+        except SlideImageNotFound as error:
+            raise HTTPException(status_code=404, detail=str(error)) from None
         return FileResponse(image, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
     @api.get("/api/videos/{video_id}/subtitles")
@@ -4378,9 +4353,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         return lambda: video_preview_frame(source, cache, time_ms)
 
     batch_tools = {
-        "slides_read": lambda video_id, start, end: get_video_slides(
-            video_id, start_ms=start, end_ms=end, include_auxiliary=True, context_ms=0),
-        "slide_image": lambda video_id, slide_id: get_slide_image(video_id, slide_id).path,
+        "slide_root": lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
         "frame_reader": course_frame_reader,
         "processing_status": course_processing_status,
         "slides": run_course_slide_step,

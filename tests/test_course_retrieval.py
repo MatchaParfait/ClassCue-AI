@@ -141,6 +141,36 @@ def test_video_slide_count_includes_auxiliary_states_in_every_scope(retrieval):
     assert global_row["slide_count"] == folder_row["slide_count"] == 2
 
 
+def test_web_and_mcp_slide_lists_preserve_interval_and_filter_defaults(retrieval):
+    f = retrieval
+    video_id = video(f, "时间范围")
+    provider = f.app.state.jobs.provider
+    root = slide_directory(api_main.DIRECTORY_PROJECT_ROOT, provider.data_root())
+    first, second = seed_slides(f.store, root, video_id)
+    with f.store.connect() as db:
+        db.execute("UPDATE video_slides SET retention_class='auxiliary' WHERE id=?", (second["id"],))
+
+    url = f"/api/videos/{video_id}/slides"
+    interval = {"start_ms": 10_000, "end_ms": 10_500}
+    assert f.client.get(url, params=interval).json() == []
+    with_auxiliary = f.client.get(url, params={**interval, "include_auxiliary": True}).json()
+    assert [item["id"] for item in with_auxiliary] == [second["id"]]
+    with_context = f.client.get(url, params={**interval, "context_ms": 1}).json()
+    assert [item["id"] for item in with_context] == [first["id"]]
+    assert with_context[0]["image_url"] == f"{url}/{first['id']}/image"
+
+    headers = {"Authorization": f"Bearer {connection_token()}"}
+    payload = {"library_id": provider.library_id(),
+               "arguments": {"video_id": video_id, "start_seconds": 10, "end_seconds": 10.5}}
+    tool_url = "/api/course-tools/list_slides"
+    result = f.client.post(tool_url, json=payload, headers=headers).json()
+    assert [item["slide_id"] for item in result["items"]] == [second["id"]]
+    assert result["items"][0]["start_seconds"] == 10
+    assert result["extracted_slide_count"] == 2
+    payload["arguments"]["end_seconds"] = 10.0001
+    assert f.client.post(tool_url, json=payload, headers=headers).status_code == 400
+
+
 def test_frame_is_an_image_and_checks_time(retrieval, monkeypatch):
     f = retrieval
     identity = video(f, "画面")

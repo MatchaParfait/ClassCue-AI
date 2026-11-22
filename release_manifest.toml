@@ -11,6 +11,7 @@ files = [
     "classcue/slides/export.py",
     "classcue/slides/features.py",
     "classcue/slides/models.py",
+    "classcue/slides/read.py",
     "classcue/slides/rules.py",
     "classcue/slides/runtime.py",
     "classcue/slides/worker.py",

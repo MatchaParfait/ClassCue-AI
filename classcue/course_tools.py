@@ -19,6 +19,7 @@ from classcue.library_search import LibrarySearch, search_library
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
+from classcue.slides.read import list_saved_slides, locate_slide_image
 from classcue.transcriber import require_prepared_asr_model
 
 
@@ -616,8 +617,11 @@ class CourseTools:
         video = self._video(args.video_id)
         if args.start_seconds * 1000 >= video["duration_ms"]:
             raise ValueError("开始时间超出视频时长")
-        slides = self._capability("slides_read")(args.video_id, round(args.start_seconds * 1000),
-                                                round(args.end_seconds * 1000))
+        store = self.store
+        slides = list_saved_slides(
+            store, args.video_id, start_ms=round(args.start_seconds * 1000),
+            end_ms=round(args.end_seconds * 1000), include_auxiliary=True,
+        )
         items = []
         for slide in slides:
             items.append({"slide_id": slide["id"], "start_seconds": slide["start_ms"] / 1000,
@@ -627,7 +631,7 @@ class CourseTools:
                           "representative_seconds": slide["representative_ms"] / 1000,
                           "is_preferred": slide["is_llm_preferred"], "image_hash": slide["image_hash"]})
         return {"video_id": args.video_id, **self._page(items, args),
-                "extracted_slide_count": len(self.store.list_slides(args.video_id, include_auxiliary=True))}
+                "extracted_slide_count": len(store.list_slides(args.video_id, include_auxiliary=True))}
 
     @staticmethod
     def _image(path):
@@ -679,10 +683,9 @@ class CourseTools:
                 result = {"video_id": args.video_id, "time_seconds": args.start_seconds,
                           "evidence_type": "video_frame", "play_url": self._url(args.video_id, args.start_seconds)}
             else:
-                source = Path(self._capability("slide_image")(args.video_id, args.slide_id))
-                row = store.get_slide(args.slide_id)
-                if row is None or row["video_id"] != args.video_id:
-                    raise ValueError("PPT 提取结果已变化，请重新读取列表")
+                source, row = locate_slide_image(
+                    store, self._capability("slide_root")(), args.video_id, args.slide_id,
+                )
                 slide = dict(row)
                 reader = lambda: source
                 result = {"video_id": args.video_id, "slide_id": args.slide_id,
