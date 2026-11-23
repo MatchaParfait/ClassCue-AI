@@ -16,7 +16,7 @@ from classcue.processing_control import ResourcePaused
 from classcue.video_store import VideoStore
 import classcue.video_pipeline as video_pipeline
 import classcue.qwen_resilience as qwen_resilience
-import classcue.web_batch as web_batch
+from classcue.video_processing import batch as web_batch
 
 
 def wait_for(client, job_id, status):

@@ -2037,6 +2037,21 @@ class VideoStore:
         with self.connect() as connection:
             connection.execute("UPDATE videos SET status = ? WHERE id = ?", (status, video_id))
 
+    def release_resource_paused_video(self, video_id: int, previous_status: str | None = None) -> None:
+        """Restore the video's usable status when its resource pause ends."""
+        with self.connect() as connection:
+            connection.execute(
+                """UPDATE videos SET status = CASE
+                       WHEN ? IS NOT NULL THEN ?
+                       WHEN EXISTS (SELECT 1 FROM video_analysis_runs WHERE video_id = videos.id AND status = 'completed')
+                           OR EXISTS (SELECT 1 FROM video_markers WHERE video_id = videos.id) THEN 'review_ready'
+                       WHEN EXISTS (SELECT 1 FROM video_transcript_segments WHERE video_id = videos.id) THEN 'transcribed'
+                       ELSE 'uploaded'
+                   END
+                   WHERE id = ? AND status = 'resource_paused'""",
+                (previous_status, previous_status, video_id),
+            )
+
     def mark_transcribed(
         self, video_id: int, segments: list[TranscriptSegment], model_id: str = ""
     ) -> None:

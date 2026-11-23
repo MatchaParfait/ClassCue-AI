@@ -18,6 +18,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient
 
 import api.main as api_main
+from classcue.video_processing import transcription
 import api.questions as api_questions
 from classcue.ai_provider import ProviderProfile, ProviderSettings
 from classcue.bilibili_store import BilibiliStore
@@ -69,7 +70,7 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: ProviderSettings(
         profile=ProviderProfile(base_url="https://example.test/v1", model="test-model")))
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda _profile, _settings: "test-only-secret")
-    monkeypatch.setattr(api_main, "ensure_video_transcript",
+    monkeypatch.setattr(transcription, "ensure_video_transcript",
                         lambda *args, **kwargs: TranscriptResult([], newly_saved=False))
     monkeypatch.setattr(api_main, "process_video_once", lambda *args, **kwargs: ("completed", 0))
     monkeypatch.setattr(api_main, "create_judge", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
@@ -211,7 +212,7 @@ def test_a_delete_arriving_in_the_submit_window_is_rejected(library, monkeypatch
         return TranscriptResult([TranscriptSegment(1, 0, 1000, "合成字幕")], newly_saved=True)
 
     monkeypatch.setattr(api_main, "require_selectable_model", parked_model_check)
-    monkeypatch.setattr(api_main, "ensure_video_transcript", parked_pipeline)
+    monkeypatch.setattr(transcription, "ensure_video_transcript", parked_pipeline)
 
     submit_box, submit_worker = request_in_thread(
         lab.client.post, f"/api/videos/{lab.video_id}/transcribe", json={})

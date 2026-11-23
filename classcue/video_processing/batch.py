@@ -1,4 +1,6 @@
-"""Durable WebUI batches; source directories are used only during import."""
+"""Advance persistent video batches through import, transcription, and analysis.
+推进持久保存的视频批次，依次处理导入、转写与分析。
+"""
 
 from __future__ import annotations
 
@@ -89,6 +91,8 @@ def make_batch(preview: dict, options: dict, registered: list[dict] | None = Non
         for folder in preview["folders"] for path in folder["videos"]
     ]
     entries.extend(registered or [])
+    if options.get("force_retranscribe"):
+        entries = [{**entry, "status": "pending_asr"} if entry["video_id"] else entry for entry in entries]
     return {
         "kind": "batch", "version": 2, "options": options, "entries": entries,
         "source_directories": [
@@ -97,6 +101,19 @@ def make_batch(preview: dict, options: dict, registered: list[dict] | None = Non
         ],
         "folders": [], "items": [], "api_error": "", "current_index": None,
     }
+
+
+def batch_entry_needs_retranscription(entry: dict, force_retranscribe: bool) -> bool:
+    return force_retranscribe and not entry.get("retranscribed", False)
+
+
+def batch_entry_needs_transcription(store: VideoStore, entry: dict, force_retranscribe: bool) -> bool:
+    video_id = entry.get("video_id")
+    return (
+        batch_entry_needs_retranscription(entry, force_retranscribe)
+        or not video_id
+        or not store.has_transcript(video_id)
+    )
 
 
 def _reconcile_entry_status(entry: dict, store: VideoStore | None, modes: list[str], schemes: dict | None = None) -> None:
@@ -122,6 +139,10 @@ def batch_summary(state: dict, store: VideoStore | None = None) -> dict:
     options = state.get("options", {})
     modes = options.get("analysis_modes") or ([options["analysis_mode"]] if options.get("analysis_mode") else [])
     for entry in state.get("entries", []):
+        if batch_entry_needs_retranscription(entry, options.get("force_retranscribe", False)):
+            if entry["status"] == "pending_ai":
+                entry["status"] = "pending_asr"
+            continue
         _reconcile_entry_status(entry, store, modes, options.get("analysis_schemes"))
     counts = Counter(entry["status"] for entry in state.get("entries", []))
     retryable = sum(
@@ -149,13 +170,15 @@ def normalize_batch(request: dict, store: VideoStore, *, restore_completed: bool
         options = request.get("options", {})
         modes = options.get("analysis_modes") or [options.get("analysis_mode", "medium_recall")]
         previous = [store.get_analysis_run(int(video_id), mode) for mode in modes]
+        force_retranscribe = options.get("force_retranscribe", False)
         completed = (
-            restore_completed and video is not None and video["status"] == "review_ready"
+            restore_completed and not force_retranscribe and video is not None and video["status"] == "review_ready"
             and all(run is not None and run["status"] == "completed" for run in previous)
         )
         entries.append({
             "video_id": int(video_id), "source_path": "", "source_root": "",
-            "status": "completed" if completed else "pending_ai" if store.get_segments(int(video_id)) else "pending_asr",
+            "status": "completed" if completed else
+            "pending_ai" if not force_retranscribe and store.has_transcript(int(video_id)) else "pending_asr",
             "error": "", "label": video["filename"] if video else str(video_id),
             "video_path": video["video_path"] if video else "",
         })
@@ -305,6 +328,7 @@ def run_web_batch(
                     raise ValueError("视频记录已删除")
                 if not Path(video["video_path"]).is_file():
                     raise ValueError("视频文件已被移动或删除")
+                needs_retranscription = batch_entry_needs_retranscription(entry, options.force_retranscribe)
                 groups = {"custom": {"用户关键词": options.keywords}} if options.keywords else None
                 early_error = None
                 if (
@@ -317,7 +341,7 @@ def run_web_batch(
                         early_scope.enter_context(early_analysis(
                             judges[modes[0]], store, video_id,
                             asr_model_id=options.asr_model_id,
-                            force_retranscribe=options.force_retranscribe,
+                            force_retranscribe=needs_retranscription,
                             should_stop=should_cancel,
                             use_keyword_prefilter=options.use_keyword_prefilter,
                             trigger_groups=groups, filter_formula_noise=options.filter_formula_noise,
@@ -326,7 +350,7 @@ def run_web_batch(
                     except Exception as exc:
                         # Invalid/unavailable API settings must not prevent ASR.
                         early_error = exc
-                if options.force_retranscribe and not entry.get("retranscribed"):
+                if needs_retranscription:
                     retranscribe_video(
                         store, video_id, options.asr_model_id, progress=report,
                         should_stop=should_cancel, qwen_options=options.qwen_options.model_dump(),
@@ -368,6 +392,8 @@ def run_web_batch(
                 entry["status"] = "skipped" if outcomes and all(value == "skipped" for value in outcomes) else "completed"
                 checkpoint()
             except ResourcePaused as exc:
+                if video and video["status"] != "resource_paused":
+                    entry["video_status_before_pause"] = video["status"]
                 exc.resume_request = state
                 checkpoint()
                 raise

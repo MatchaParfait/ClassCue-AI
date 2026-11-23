@@ -29,7 +29,7 @@ from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
-from classcue.web_batch import make_batch, run_web_batch
+from classcue.video_processing.batch import make_batch, run_web_batch
 from tests.test_legacy_cancellation import ScriptedJudge, marker_titles, selection_for
 
 
@@ -172,7 +172,7 @@ def test_cancel_between_modes_of_one_video_interrupts_and_keeps_first_mode(batch
 
 
 def test_tail_failure_is_not_masked_by_completed_entries(batch, monkeypatch):
-    import classcue.web_batch as web_batch
+    from classcue.video_processing import batch as web_batch
 
     def broken_summary(state, store=None):
         raise RuntimeError("fixture tail failure")

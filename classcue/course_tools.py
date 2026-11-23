@@ -1043,7 +1043,7 @@ class CourseTools:
             return self.get_job(args)
 
     def _batch_job(self, row, *, offset=0, limit=50):
-        from classcue.web_batch import batch_summary, normalize_batch
+        from classcue.video_processing.batch import batch_summary, normalize_batch
         state = normalize_batch(json.loads(row["request_json"] or "{}"), self.store)
         entries = state.get("entries", [])
         index = state.get("current_index")
@@ -1089,7 +1089,7 @@ class CourseTools:
         return rows, payload
 
     def preview_batch(self, args):
-        from classcue.web_batch import preview_directories
+        from classcue.video_processing.batch import preview_directories
         rows, payload = self._batch_payload(args)
         inspection = preview_directories(payload["folders"]) if args.folders else {"valid": True, "folders": []}
         missing = [row["id"] for row in rows if not Path(row["video_path"]).is_file()]
@@ -1171,7 +1171,7 @@ class CourseTools:
             if self.batch is None:
                 raise RuntimeError("批处理连接不可用，请更新 ClassCue")
             if name == "resume":
-                from classcue.web_batch import normalize_batch
+                from classcue.video_processing.batch import normalize_batch
                 state = normalize_batch(json.loads(row["request_json"] or "{}"), self.store)
                 if not any(entry["status"] not in {"completed", "skipped", "failed"}
                            for entry in state["entries"]):

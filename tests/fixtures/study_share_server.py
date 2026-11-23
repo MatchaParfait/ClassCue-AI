@@ -82,6 +82,6 @@ def no_processing(*args, **kwargs):
 
 api_main.process_video_once = no_processing
 api_main.process_saved_analysis_once = no_processing
-api_main.ensure_video_transcript = no_processing
+api_main.run_transcription_task = no_processing
 application = api_main.create_app(receiver)
 uvicorn.run(application, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")

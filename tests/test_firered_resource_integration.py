@@ -135,7 +135,7 @@ def test_shared_batch_retains_firered_limits_and_resets_next_queue(tmp_path, sto
 
 
 def test_api_batch_resume_resets_firered_limits_and_supports_skip(store, monkeypatch, tmp_path):
-    import classcue.web_batch as web_batch
+    from classcue.video_processing import batch as web_batch
     from classcue.ai_provider import ProviderProfile
     configure_judge(monkeypatch)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: SimpleNamespace(

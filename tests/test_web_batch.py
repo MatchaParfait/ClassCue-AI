@@ -16,7 +16,7 @@ from classcue.processing_control import ProcessingCancelled, ResourcePaused
 import classcue.video_pipeline as video_pipeline
 from classcue.video_library import register_managed_video
 from classcue.video_store import VideoStore
-from classcue.web_batch import make_batch, preview_directories
+from classcue.video_processing.batch import make_batch, preview_directories
 
 
 @pytest.fixture
@@ -658,6 +658,70 @@ def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypat
     assert resumed["batch_summary"]["completed"] == 2
     assert resumed["batch_summary"]["skipped"] == 1
     assert len(batch.asr) == 2
+
+
+def test_forced_batch_resume_retranscribes_only_entries_still_using_old_subtitles(batch, monkeypatch):
+    from classcue import asr_models
+
+    settings = batch.root / "asr-selection.json"
+    monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)
+    settings.write_text('{"dolphin_device":"cpu"}', encoding="utf-8")
+    root = folder(batch, count=3)
+    ids = []
+    for path in sorted(root.glob("*.mp4")):
+        video_id = batch.store.create_video(path.stem, path.name, str(path), str(path.with_suffix(".wav")), 1000)
+        batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+        batch.store.set_analysis_run(video_id, "medium_recall", "completed", 0)
+        batch.store.set_status(video_id, "review_ready")
+        ids.append(video_id)
+    attempts = []
+
+    def transcribe(path, *_args, **kwargs):
+        attempts.append((Path(path).stem, kwargs["asr_model_id"], asr_models.selected_dolphin_device()))
+        if len(attempts) == 2:
+            raise ResourcePaused("fixture out of memory")
+        return [TranscriptSegment(1, 0, 1000, f"{Path(path).stem} 的新字幕")], 1000
+
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    response = batch.client.post("/api/batch/process", json={
+        "video_ids": ids, "asr_model_id": "dolphin-small-cn", "force_retranscribe": True,
+    })
+    assert response.status_code == 202, response.text
+    paused = wait(batch, response.json()["job_id"])
+    assert paused["status"] == "resource_paused"
+    assert [entry["status"] for entry in paused["batch_entries"]] == ["completed", "pending_asr", "pending_asr"]
+    assert batch.store.get_segments(ids[1])[0].text == "旧字幕"
+    assert batch.store.get_analysis_run(ids[1], "medium_recall")["status"] == "completed"
+    settings.write_text('{"dolphin_device":"gpu"}', encoding="utf-8")
+
+    resumed = batch.client.post(f'/api/jobs/{paused["id"]}/resume')
+    assert resumed.status_code == 202, resumed.text
+    assert wait(batch, resumed.json()["job_id"])["batch_summary"]["completed"] == 3
+    assert attempts == [(name, "dolphin-small-cn", "cpu") for name in ("lesson-0", "lesson-1", "lesson-1", "lesson-2")]
+    assert [batch.store.get_segments(video_id)[0].text for video_id in ids] == [
+        f"lesson-{index} 的新字幕" for index in range(3)
+    ]
+
+
+def test_forced_batch_retry_only_runs_ai_after_saving_new_subtitles(batch, monkeypatch):
+    path = next(folder(batch, count=1).glob("*.mp4"))
+    video_id = batch.store.create_video(path.stem, path.name, str(path), str(path.with_suffix(".wav")), 1000)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    batch.outcomes.append(ConnectionError("fixture AI unavailable"))
+    response = batch.client.post("/api/batch/process", json={"video_ids": [video_id], "force_retranscribe": True})
+    assert response.status_code == 202, response.text
+    waiting = wait(batch, response.json()["job_id"])
+    assert waiting["status"] == "awaiting_api"
+    saved = batch.store.get_segments(video_id)
+    assert saved[0].text != "旧字幕"
+
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda *_: pytest.fail("AI-only retry checked ASR"))
+    response = batch.client.post(f'/api/jobs/{waiting["id"]}/retry')
+    assert response.status_code == 202, response.text
+    assert wait(batch, response.json()["id"])["batch_summary"]["completed"] == 1
+    assert batch.store.get_segments(video_id) == saved
+    assert batch.asr == [path.name]
+    assert batch.ai == [video_id, video_id]
 
 
 @pytest.mark.parametrize("nested", [False, True])

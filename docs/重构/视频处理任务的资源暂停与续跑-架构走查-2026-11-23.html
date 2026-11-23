@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>视频处理任务的资源暂停与续跑 · ClassCue 架构走查</title>
+  <script defer src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { color-scheme: light; --ink: #1b2926; --muted: #52635c; --paper: #f5f4ed; --line: #d3dcd3; --green: #1b5947; --red: #922f2b; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.7 "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif; }
+    main { width: min(100% - 2rem, 960px); margin: 0 auto; padding: 3rem 0 4rem; }
+    header { padding-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+    h1, h2, h3, p, ul { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3.3rem); letter-spacing: -.04em; line-height: 1.18; margin: .4rem 0 .8rem; }
+    h2 { font-size: clamp(1.3rem, 3vw, 1.75rem); line-height: 1.35; margin: .15rem 0 .6rem; }
+    h3 { font-size: .96rem; }
+    a { color: var(--green); text-underline-offset: .22em; overflow-wrap: anywhere; }
+    a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+    .meta, .files, footer { color: var(--muted); font-size: .88rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .45rem 1.25rem; margin-top: .95rem; }
+    article, .recommendation { margin-top: 1.45rem; padding: clamp(1rem, 4vw, 2rem); background: #fffefa; border: 1px solid var(--line); border-radius: 14px; scroll-margin-top: 1rem; }
+    .badge { display: inline-block; padding: .08rem .55rem; border-radius: 5px; font-size: .82rem; font-weight: 700; background: #d9eee2; color: #174d3b; margin-right: .35rem; }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; margin: 1rem 0; }
+    .diagram { background: #f3f5ef; border: 1px solid var(--line); border-radius: 10px; padding: .8rem; text-align: center; }
+    .diagram h3 { margin-bottom: .55rem; }
+    .node { background: #fff; border: 1px solid #bfcfc3; border-radius: 6px; padding: .42rem .55rem; font-size: .91rem; }
+    .node.deep { background: #1b4337; border: 2px solid #123629; color: white; }
+    .node.leak { border-color: #c68079; color: var(--red); }
+    .arrow { display: block; color: var(--green); font-weight: 700; line-height: 1.4; }
+    .note { margin-top: .68rem; }
+    .usecase { border-left: 3px solid #80a895; padding: .55rem .8rem; margin: .9rem 0; background: #f1f6ef; }
+    .usecase p { margin-top: .2rem; }
+    .files { margin-top: .86rem; }
+    .recommendation { border: 2px solid var(--green); }
+    footer { margin-top: 1.2rem; }
+    @media (max-width: 590px) { main { padding-top: 1.65rem; } .pair { grid-template-columns: 1fr; } }
+    @media print { body { background: white; } article { break-inside: avoid; } }
+  </style>
+</head>
+<body class="antialiased">
+<main>
+  <header>
+    <p class="meta tabular-nums">ClassCue AI · 2026-11-23 · 源码基线 54b1eb6</p>
+    <h1>视频处理任务的资源暂停与续跑</h1>
+    <p>视频处理中的「资源暂停」由程序自动触发。例如 GPU 显存不足，缩小转写批次后仍无法继续，任务便会等待用户释放资源并点击「继续任务」。模型准备里的「暂停下载」由用户手动触发，用于保留权重下载进度。</p>
+    <p><a href="../../classcue/video_processing/README.md">视频处理任务模块导览</a></p>
+    <nav aria-label="走查目录">
+      <a href="#resume">仅转写续跑</a>
+      <a href="#batch">批次重转进度</a>
+      <a href="#recommendation">本轮范围</a>
+    </nav>
+  </header>
+
+  <article id="resume">
+    <p class="meta"><span class="badge">Strong · 已实施</span> 本地任务与 SQLite</p>
+    <h2>把暂停后的可用动作交给任务模块</h2>
+    <p>原来仅转写因资源不足自动暂停后，任务中心虽然显示「继续任务」，恢复入口却会报错。现在可以用提交时保存的模型和设备继续仅转写。</p>
+    <div class="pair">
+      <div class="diagram"><h3>改前</h3>
+        <div class="node">仅转写任务进入资源暂停</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node">任务中心按状态显示继续</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node leak">恢复入口拒绝这个任务</div>
+      </div>
+      <div class="diagram"><h3>改后方向</h3>
+        <div class="node">任务中心请求处理暂停</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node deep">任务模块统一判定可用动作，并按原任务配置恢复</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node">继续仅转写，或显示当下可执行的操作</div>
+      </div>
+    </div>
+    <p class="note">把任务类型、保存的执行配置和恢复条件放在同一处判断，提高局部性。网页和 MCP 在各自支持的任务范围内复用同一套判断，测试可以从实际操作验证显示与执行相符。批次完成但仍有失败项时，批处理页已有重试入口，任务中心与 MCP 的提示也值得一起核对。</p>
+    <div class="usecase">
+      <h3>验收用例</h3>
+      <p>提交仅转写，用合成错误模拟资源不足。恢复后沿用提交时的模型和设备，写入字幕，任务完成。再测取消暂停任务，确认视频和队列恢复到可操作状态。</p>
+    </div>
+    <p class="files"><a href="../../frontend/src/components/TaskDetails.tsx">任务中心</a> · <a href="../../classcue/video_processing/transcription.py">仅转写任务</a> · <a href="../../classcue/video_processing/recovery.py">恢复规则</a></p>
+  </article>
+
+  <article id="batch">
+    <p class="meta"><span class="badge">Strong · 已实施</span> 本地队列、字幕与 SQLite</p>
+    <h2>让重转意图和每条视频的进度一起恢复</h2>
+    <p>原来给两条已有字幕的视频重转，第一条保存、第二条暂停后，续跑会清掉整批的重转要求，导致第二条沿用旧字幕。现在续跑按每条视频的进度决定是否需要重转。</p>
+    <div class="pair">
+      <div class="diagram"><h3>改前</h3>
+        <div class="node">甲已保存新字幕，乙暂停</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node leak">恢复时清掉全批的重转选项</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node">甲用新字幕，乙用旧字幕</div>
+      </div>
+      <div class="diagram"><h3>改后方向</h3>
+        <div class="node">恢复读取原批次要求和每条视频的进度</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node deep">批处理模块按实际保存结果决定下一阶段</div><span class="arrow" aria-hidden="true">↓</span>
+        <div class="node">甲续做待完成阶段，乙完成重转</div>
+      </div>
+    </div>
+    <p class="note">现有批次已经记下哪些视频完成了重转。把恢复、重试和状态展示的决策收敛到这一份记录。测试也要确认旧考点不会把尚未执行的视频误报成本次完成。字幕写入和批次记录是两次保存，进程恰在两次保存间退出的场景需要单独验证。</p>
+    <div class="usecase">
+      <h3>验收用例</h3>
+      <p>三条视频都有旧字幕。第一条已重转并保存，第二条暂停，第三条尚未开始。续跑后，第一条沿用新字幕，另外两条按原配置重转。若新字幕已保存而 AI 分析失败，重试只补分析。</p>
+    </div>
+    <p class="files"><a href="../../classcue/video_processing/batch.py">批次执行</a> · <a href="../../classcue/video_processing/recovery.py">批次恢复规则</a></p>
+  </article>
+
+  <section class="recommendation" id="recommendation" aria-labelledby="recommendation-title">
+    <h2 id="recommendation-title">本轮范围</h2>
+    <p>仅转写和批次重转已覆盖正常资源暂停后的续跑。没保存新字幕的当前视频可以按原设置重新转写，已经保存的新字幕直接复用。进程在字幕和批次进度两次写入之间意外退出的场景另行验证。</p>
+  </section>
+  <footer>走查依据包括源码、既有测试和隔离的合成请求。</footer>
+</main>
+</body>
+</html>

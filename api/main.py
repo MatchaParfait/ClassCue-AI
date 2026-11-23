@@ -86,7 +86,8 @@ from classcue.video_pipeline import (
     MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_MS, SUPPORTED_VIDEO_SUFFIXES,
     process_video_once, process_saved_analysis_once,
 )
-from classcue.video_transcription.execution import ensure_video_transcript, retranscribe_video
+from classcue.video_processing.recovery import prepare_batch_resume, prepare_batch_retry, release_paused_video
+from classcue.video_processing.transcription import run_transcription_task
 from classcue.app_storage import load_data_root
 from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
@@ -115,7 +116,9 @@ from classcue.video_import.operation import ImportOperation, VideoImports
 from classcue.video_import.upload import UploadTooLarge, stage_upload, upload_io_context
 from classcue.video_thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
 from classcue.api_failure import ApiUnavailable
-from classcue.web_batch import batch_summary, make_batch, normalize_batch, preview_directories, run_web_batch
+from classcue.video_processing.batch import (
+    batch_entry_needs_transcription, batch_summary, make_batch, normalize_batch, preview_directories, run_web_batch,
+)
 from classcue.llm_experiments import (
     LabConfig, execute_run, prepare_snapshot, register_run, require_approval,
 )
@@ -852,9 +855,10 @@ class JobManager:
             )
         except (ResourcePaused, ProcessingCancelled) as exc:
             with self._lock:
-                if isinstance(exc, ResourcePaused) and should_cancel():
-                    exc = ProcessingCancelled("用户已请求停止处理")
                 try:
+                    if isinstance(exc, ResourcePaused) and should_cancel():
+                        release_paused_video(store, job_type, video_id, exc.resume_request or {})
+                        exc = ProcessingCancelled("用户已请求停止处理")
                     if isinstance(exc, ResourcePaused):
                         store.update_job(
                             job_id, status="resource_paused", stage="resource_paused",
@@ -962,9 +966,13 @@ class JobManager:
             if row["status"] in {"completed", "failed", "interrupted"}:
                 return self._row_payload(row, self.provider.get())
             if row["status"] in {"resource_paused", "awaiting_api"}:
-                self.provider.get().update_job(job_id, status="interrupted", stage="interrupted",
-                                               message="已停止暂停的队列，缓存仍保留",
-                                               finished_at=self._timestamp())
+                store = self.provider.get()
+                if row["status"] == "resource_paused":
+                    request_data = json.loads(row["request_json"] or "{}")
+                    release_paused_video(store, row["job_type"], row["video_id"], request_data)
+                store.update_job(job_id, status="interrupted", stage="interrupted",
+                                 message="已停止暂停的队列，缓存仍保留",
+                                 finished_at=self._timestamp())
                 self._dispatch_deferred()
                 return self._row_payload(self.provider.get().get_job(job_id), self.provider.get())
 
@@ -3159,9 +3167,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         )
         if not state["entries"]:
             raise HTTPException(status_code=400, detail="所选文件夹中没有可处理的视频")
+        store = provider.get()
         if not state.get("import_only") and any(
-            options.force_retranscribe or not entry.get("video_id") or not provider.get().get_segments(entry["video_id"])
-            for entry in state["entries"] if entry["status"] not in {"completed", "skipped"}
+            batch_entry_needs_transcription(store, entry, options.force_retranscribe)
+            for entry in state["entries"] if entry["status"] not in {"completed", "skipped", "failed"}
         ):
             try:
                 with frozen_selection(selection, allow_preparation=allow_preparation):
@@ -3397,84 +3406,51 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {"job_id": job_id, "video_id": video_id, "status": "queued", "analysis_modes": [mode]}
 
-    @api.post("/api/videos/{video_id}/transcribe", status_code=202)
-    def transcribe_video(
-        video_id: int,
-        payload: TranscribePayload | None = None,
-    ) -> dict[str, object]:
+    def start_video_transcription(video_id: int, options: TranscribePayload, *,
+                                  resume_from: str | None = None, asr_selection=None,
+                                  video_status_before_pause: str | None = None) -> dict[str, object]:
         with jobs._lock:
             video_store = provider.get()
             video = _video_or_404(video_store, video_id)
-            options = payload or TranscribePayload()
-            if video["status"] == "processing":
+            locked, global_reason = video_file_change_locks(exclude_job_id=resume_from)
+            if video["status"] == "processing" or video_id in locked or global_reason:
                 raise HTTPException(status_code=409, detail="该视频正在处理中")
-            options = options.model_copy(
-                update={"asr_model_id": options.asr_model_id or selected_model_id()}
-            )
-            selection = selection_snapshot(options.asr_model_id)
+            selection = asr_selection or selection_snapshot(options.asr_model_id or selected_model_id())
+            options = options.model_copy(update={"asr_model_id": selection["model_id"]})
             try:
                 with frozen_selection(selection, allow_preparation=False):
                     require_selectable_model(options.asr_model_id)
-                    if options.force_retranscribe or not video_store.get_segments(video_id):
+                    if options.force_retranscribe or not video_store.has_transcript(video_id):
                         require_web_asr_ready(options.asr_model_id)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-            def transcribe(
-                update: Callable[[float, str, str | None], None],
-                should_cancel: Callable[[], bool],
-            ) -> object:
-                def progress(value, message):
-                    update(value, message, "transcribing")
-
-                if options.force_retranscribe:
-                    transcript = retranscribe_video(
-                        video_store,
-                        video_id,
-                        options.asr_model_id,
-                        progress=progress,
-                        should_stop=should_cancel,
-                        qwen_options=options.qwen_options.model_dump(),
-                    )
-                    return {"status": "transcribed", "segment_count": transcript.segment_count,
-                            "committed": transcript.newly_saved}
-                if not Path(video["video_path"]).is_file():
-                    raise ValueError("原视频已被移动或删除")
-                try:
-                    transcript = ensure_video_transcript(
-                        video_store, video, progress=progress, asr_model_id=options.asr_model_id,
-                        should_stop=should_cancel, qwen_options=options.qwen_options.model_dump(),
-                    )
-                except ResourcePaused:
-                    video_store.set_status(video_id, "resource_paused")
-                    raise
-                except Exception:
-                    current = video_store.get_video(video_id)
-                    if current is not None and current["status"] == "processing":
-                        video_store.set_status(video_id, "failed")
-                    raise
-                return {"status": "transcribed", "segment_count": transcript.segment_count,
-                        "committed": transcript.newly_saved}
+            request = {
+                "kind": "transcribe",
+                "video_id": video_id,
+                "options": options.model_dump(),
+                "asr_selection": selection,
+                "video_status_before_pause": video_status_before_pause,
+            }
 
             def operation(update, should_cancel):
-                with frozen_selection(selection, allow_preparation=False):
-                    return transcribe(update, should_cancel)
+                return run_transcription_task(video_store, request, update, should_cancel)
 
             try:
                 job_id = jobs.submit(
                     "video_transcribe",
                     video_id,
                     operation,
-                    request={
-                        "kind": "transcribe",
-                        "video_id": video_id,
-                        "options": options.model_dump(),
-                        "asr_selection": selection,
-                    },
+                    request=request,
+                    resume_from=resume_from,
                 )
             except RuntimeError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {"job_id": job_id, "video_id": video_id, "status": "queued"}
+
+    @api.post("/api/videos/{video_id}/transcribe", status_code=202)
+    def transcribe_video(video_id: int, payload: TranscribePayload | None = None) -> dict[str, object]:
+        return start_video_transcription(video_id, payload or TranscribePayload())
 
     @api.post("/api/videos/{video_id}/retry", status_code=202)
     def retry_video(video_id: int, payload: VideoProcessPayload | None = None) -> dict[str, object]:
@@ -3528,23 +3504,9 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             state = normalize_batch(json.loads(row["request_json"] or "{}"), provider.get())
             if state.get("import_only"):
                 raise HTTPException(status_code=409, detail="这是仅导入批次，请在视频库选择视频后开始处理")
-            batch_summary(state, provider.get())
-            pending = [entry for entry in state["entries"] if entry["status"] not in {"completed", "skipped"}]
-            if not pending:
+            options = VideoProcessPayload.model_validate(state.get("options", {}))
+            if not prepare_batch_retry(provider.get(), state, force_retranscribe=options.force_retranscribe):
                 raise HTTPException(status_code=409, detail="没有需要重试的视频")
-            for entry in pending:
-                entry["status"] = (
-                    "pending_import" if not entry.get("video_id") else
-                    "pending_ai" if provider.get().get_segments(entry["video_id"]) else "pending_asr"
-                )
-                entry["error"] = ""
-            options = VideoProcessPayload.model_validate(state.get("options", {})).model_copy(
-                update={"force_retranscribe": False},
-            )
-            state["api_error"] = ""
-            # A UI retry must not inherit the original MCP operation identity.
-            if state.pop("mcp_request", None):
-                state.setdefault("asr_preparation_requires_consent", True)
             new_id = submit_batch_state(state, options, restore=True, mcp_request=mcp_request,
                                         asr_confirmation=asr_confirmation)
             return JobManager._row_payload(provider.get().get_job(new_id), provider.get())
@@ -3566,21 +3528,13 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             if row["status"] != "resource_paused":
                 raise HTTPException(status_code=409, detail="任务不是资源暂停状态")
             request_data = json.loads(row["request_json"] or "{}")
-            options = VideoProcessPayload.model_validate(request_data.get("options", {}))
+            stored_options = request_data.get("options", {})
             skip = bool(payload and payload.skip_current)
             if request_data.get("kind") == "batch":
                 state = normalize_batch(request_data, provider.get())
-                if state.pop("mcp_request", None):
-                    state.setdefault("asr_preparation_requires_consent", True)
-                if skip:
-                    index = state.get("current_index")
-                    if index is None:
-                        index = next((i for i, entry in enumerate(state["entries"])
-                                      if entry["status"] not in {"completed", "skipped", "failed"}), None)
-                    if index is not None:
-                        state["entries"][index]["status"] = "skipped"
-                if any(entry["status"] not in {"completed", "skipped", "failed"} for entry in state["entries"]):
-                    new_id = submit_batch_state(state, options.model_copy(update={"force_retranscribe": False}),
+                if prepare_batch_resume(state, skip_current=skip):
+                    options = VideoProcessPayload.model_validate(stored_options)
+                    new_id = submit_batch_state(state, options,
                                                 restore=True, resume_from=job_id, mcp_request=mcp_request,
                                                 asr_confirmation=asr_confirmation)
                     result = {"job_id": new_id, "status": "queued"}
@@ -3588,11 +3542,20 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     jobs.cancel(job_id)
                     return job_payload_or_404(job_id)
             elif request_data.get("kind") == "single" and not skip:
+                options = VideoProcessPayload.model_validate(stored_options)
                 result = start_video_process(int(request_data["video_id"]), options, restore=True,
                                              resume_from=job_id, asr_selection=request_data.get("asr_selection"))
+            elif request_data.get("kind") == "transcribe" and not skip:
+                result = start_video_transcription(
+                    int(request_data["video_id"]), TranscribePayload.model_validate(stored_options),
+                    resume_from=job_id, asr_selection=request_data.get("asr_selection"),
+                    video_status_before_pause=request_data.get("video_status_before_pause"),
+                )
             else:
                 raise HTTPException(status_code=400, detail="该任务没有可恢复的队列")
-            provider.get().update_job(job_id, status="interrupted", stage="resumed", message="已创建续跑任务")
+            store = provider.get()
+            release_paused_video(store, row["job_type"], row["video_id"], request_data)
+            store.update_job(job_id, status="interrupted", stage="resumed", message="已创建续跑任务")
             return result
 
     @api.get("/api/jobs/{job_id}")

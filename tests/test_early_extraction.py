@@ -518,7 +518,7 @@ def test_short_sentence_merging_and_formula_filter_match_full_transcript(lesson,
 @pytest.mark.parametrize("offline", [False, True])
 def test_web_batch_preserves_modes_and_saves_asr_when_early_api_fails(lesson, monkeypatch, offline):
     from api.main import VideoProcessPayload
-    from classcue.web_batch import make_batch, run_web_batch
+    from classcue.video_processing.batch import make_batch, run_web_batch
 
     options = VideoProcessPayload(
         asr_model_id="fireredasr2-aed", analysis_modes=["medium_recall", "low_recall"],

@@ -208,6 +208,65 @@ def test_queued_web_job_keeps_submitted_device_without_auto_preparation(api_fixt
     assert seen == [("dolphin-small-cn", "cpu", False)]
 
 
+@pytest.mark.parametrize(("action", "force"), [("resume", False), ("resume", True), ("cancel", True)])
+def test_transcribe_only_resource_pause_preserves_review_and_supports_task_actions(
+    api_fixture, tmp_path, monkeypatch, action, force,
+):
+    from classcue import asr_models
+    from classcue.processing_control import ResourcePaused
+    from classcue.video_transcription import media
+
+    client, store, video_id, *_ = api_fixture
+    settings = tmp_path / "asr-selection.json"
+    monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)
+    settings.write_text('{"dolphin_device":"cpu"}', encoding="utf-8")
+    if force:
+        store.set_status(video_id, "review_ready")
+        store.set_analysis_run(video_id, "medium_recall", "completed", 0)
+    else:
+        original = store.get_video(video_id)
+        video_id = store.create_video(
+            "untranscribed", "untranscribed.mp4", original["video_path"], original["audio_path"], 1000,
+        )
+    old_subtitles = store.get_segments(video_id)
+    calls = []
+
+    def transcribe(*_args, **kwargs):
+        calls.append((kwargs["asr_model_id"], asr_models.selected_dolphin_device()))
+        if len(calls) == 1:
+            raise ResourcePaused("fixture out of memory")
+        return [TranscriptSegment(1, 0, 1000, "新的字幕")], 1000
+
+    monkeypatch.setattr(media, "transcribe_video_audio", transcribe)
+    response = client.post(f"/api/videos/{video_id}/transcribe", json={
+        "asr_model_id": "dolphin-small-cn", "force_retranscribe": force,
+    })
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    client.app.state.jobs.executor.submit(lambda: None).result(timeout=10)
+    assert store.get_job(job_id)["status"] == "resource_paused"
+    assert store.get_segments(video_id) == old_subtitles
+    if force:
+        assert store.get_analysis_run(video_id, "medium_recall")["status"] == "completed"
+    settings.write_text('{"dolphin_device":"gpu"}', encoding="utf-8")
+
+    response = client.post(f"/api/jobs/{job_id}/{action}")
+    if action == "resume":
+        assert response.status_code == 202, response.text
+        client.app.state.jobs.executor.submit(lambda: None).result(timeout=10)
+        assert store.get_job(job_id)["stage"] == "resumed"
+        assert store.get_job(response.json()["job_id"])["status"] == "completed"
+        assert store.get_segments(video_id)[0].text == "新的字幕"
+        assert store.get_analysis_run(video_id, "medium_recall") is None
+        assert calls == [("dolphin-small-cn", "cpu")] * 2
+    else:
+        assert response.status_code == 200, response.text
+        assert store.get_job(job_id)["status"] == "interrupted"
+        assert store.get_video(video_id)["status"] == "review_ready"
+        assert store.get_segments(video_id) == old_subtitles
+        assert store.get_analysis_run(video_id, "medium_recall")["status"] == "completed"
+
+
 def test_interrupted_jobs_are_recovered_only_when_server_starts(tmp_path):
     store = VideoStore(tmp_path / "video.db")
     video_id = store.create_video("hash", "lesson.mp4", "lesson.mp4", "lesson.wav", 1000)
