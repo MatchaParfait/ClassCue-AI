@@ -12,11 +12,12 @@ from classcue.diagnostics import redact_text
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.video_pipeline import (
     SUPPORTED_VIDEO_SUFFIXES, analyze_prepared_video_once,
-    prepare_video_for_analysis, retranscribe_video,
+    prepare_video_for_analysis,
 )
 from classcue.video_store import VideoStore, source_directory_key
 from classcue.video_library import hash_video_source
 from classcue.video_pipeline import _file_identity
+from classcue.video_transcription.execution import retranscribe_video
 from classcue.asr_models import get_model, selected_model_id
 from classcue.early_extraction import early_analysis
 

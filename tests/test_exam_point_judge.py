@@ -305,7 +305,7 @@ def test_processing_reuses_asr_and_does_not_skip_legacy_completed_mode(saved, mo
     store, video_id, profile = saved
     store.set_status(video_id, "review_ready")
     store.set_analysis_run(video_id, "high_recall", "completed", 0)
-    monkeypatch.setattr("classcue.video_pipeline._transcribe_video_with_fallback", lambda *a, **k: pytest.fail("ASR rerun"))
+    monkeypatch.setattr("classcue.video_transcription.media.transcribe_video_audio", lambda *a, **k: pytest.fail("ASR rerun"))
     adapter, client = judge(profile, [{"candidates": []}], "high_recall")
     assert process_video_once(
         store, video_id, adapter, analysis_mode="high_recall", filter_formula_noise=False,
@@ -367,7 +367,7 @@ def test_api_jobs_publish_selected_mode_and_reuse_saved_asr(saved, monkeypatch):
     monkeypatch.setattr(api_main, "create_judge", lambda p, key, provider, mode: create_judge(
         p, key, mode=mode, client=client,
     ))
-    monkeypatch.setattr("classcue.video_pipeline._transcribe_video_with_fallback", lambda *a, **k: pytest.fail("ASR rerun"))
+    monkeypatch.setattr("classcue.video_transcription.media.transcribe_video_audio", lambda *a, **k: pytest.fail("ASR rerun"))
     with TestClient(api_main.create_app(store)) as api:
         for mode in ("high_recall", "medium_recall", "low_recall", "question_extraction", "medium_recall"):
             submitted = api.post(f"/api/videos/{video_id}/process", json={

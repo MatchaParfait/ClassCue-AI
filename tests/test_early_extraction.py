@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from classcue.video_transcription import media as transcription_media
 from classcue.ai_provider import ProviderProfile
 from classcue.api_failure import ApiUnavailable
 from classcue.core import TranscriptSegment
@@ -154,8 +155,6 @@ def markers(lesson):
 def test_request_begins_before_asr_finishes_and_final_requests_and_dedup_match_serial(
     lesson, monkeypatch, concurrency,
 ):
-    import classcue.video_pipeline as video_pipeline
-
     client = Client()
     lesson.profile.request_concurrency = concurrency
     asr_finished = Event()
@@ -175,7 +174,7 @@ def test_request_begins_before_asr_finishes_and_final_requests_and_dedup_match_s
         emit_transcript(lesson.segments[140:260], 1300000)
         asr_finished.set()
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client)) == ("completed", 2)
     early_requests, early_markers = list(client.requests), markers(lesson)
     assert len(early_requests) == 3
@@ -210,25 +209,23 @@ def test_request_begins_before_asr_finishes_and_final_requests_and_dedup_match_s
     "whisper-turbo", "whisper-large-v3", "qwen3-asr-1.7b", "paraformer-large-cpu", "dolphin-small-cn",
 ])
 def test_other_asr_engines_do_not_enable_early_requests(lesson, monkeypatch, model):
-    import classcue.video_pipeline as video_pipeline
     client = Client()
     def transcribe(*_args, **_kwargs):
         assert not transcript_requested()
         assert not client.requests
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client), asr_model_id=model)[0] == "completed"
 
 
 def test_short_video_stays_on_normal_path(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     client = Client()
     short = lesson.segments[:50]
     def transcribe(*_args, **_kwargs):
         emit_transcript(short, 250000)
         assert not client.requests
         return short, 250000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client))[0] == "completed"
     assert len(client.requests) == 1
     run = lesson.store.get_analysis_run(lesson.video_id, "medium_recall")
@@ -299,13 +296,12 @@ def test_keyword_filter_does_not_mistake_last_selected_chunk_for_unfinished_tail
 
 
 def test_failed_early_request_preserves_transcript_and_is_not_automatically_sent_again(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     client = Client(lambda _request: (_ for _ in ()).throw(ConnectionError("fixture-secret offline")))
     def transcribe(*_args, **_kwargs):
         emit_transcript(lesson.segments[:140], 700000)
         assert client.started.wait(3)
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     with pytest.raises(ApiUnavailable):
         process(lesson, adapter(lesson, client))
     assert len(client.requests) == 1
@@ -316,7 +312,6 @@ def test_failed_early_request_preserves_transcript_and_is_not_automatically_sent
 
 
 def test_early_malformed_response_uses_existing_format_repair(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     client = Client()
     def respond(request):
         return "not JSON" if len(client.requests) == 1 else Client.candidates(request)
@@ -325,7 +320,7 @@ def test_early_malformed_response_uses_existing_format_repair(lesson, monkeypatc
         emit_transcript(lesson.segments[:140], 700000)
         assert client.started.wait(3)
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client))[0] == "completed"
     row = lesson.store.get_analysis_run(lesson.video_id, "medium_recall")
     report = lesson.store.get_experiment_results(row["experiment_id"])
@@ -339,7 +334,6 @@ def test_early_malformed_response_uses_existing_format_repair(lesson, monkeypatc
 def test_asr_interruption_does_not_publish_early_results_and_resume_reuses_calls(
     lesson, monkeypatch, failure,
 ):
-    import classcue.video_pipeline as video_pipeline
     client = Client()
     def interrupted(*_args, **_kwargs):
         emit_transcript(lesson.segments[:140], 700000)
@@ -348,7 +342,7 @@ def test_asr_interruption_does_not_publish_early_results_and_resume_reuses_calls
         judge._early_extraction.finish()
         raise failure
     judge = adapter(lesson, client)
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", interrupted)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", interrupted)
     with pytest.raises(type(failure)):
         process(lesson, judge)
     assert not lesson.store.get_segments(lesson.video_id)
@@ -360,14 +354,13 @@ def test_asr_interruption_does_not_publish_early_results_and_resume_reuses_calls
     def resumed(*_args, **_kwargs):
         # A verified full FireRed cache can return without incremental events.
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", resumed)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", resumed)
     assert process(lesson, adapter(lesson, client))[0] == "completed"
     assert len(client.requests) == 3
     assert len(lesson.store.list_experiments(lesson.video_id)) == 1
 
 
 def test_abandoned_prefetch_log_is_reused_after_unexpected_exit(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     client = Client()
     judge = adapter(lesson, client)
     with early_analysis(
@@ -380,7 +373,7 @@ def test_abandoned_prefetch_log_is_reused_after_unexpected_exit(lesson, monkeypa
     # An abrupt process exit leaves this status instead of running close().
     lesson.store.update_experiment(row["id"], status="prefetching")
     monkeypatch.setattr(
-        video_pipeline, "_transcribe_video_with_fallback",
+        transcription_media, "transcribe_video_audio",
         lambda *_a, **_k: (lesson.segments, 1500000),
     )
     assert process(lesson, adapter(lesson, client))[0] == "completed"
@@ -389,7 +382,6 @@ def test_abandoned_prefetch_log_is_reused_after_unexpected_exit(lesson, monkeypa
 
 
 def test_early_transport_retry_uses_existing_limit_and_preserves_logged_usage(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     lesson.profile = lesson.profile.model_copy(update={"max_retries": 1})
     client = Client()
     def respond(request):
@@ -401,7 +393,7 @@ def test_early_transport_retry_uses_existing_limit_and_preserves_logged_usage(le
         emit_transcript(lesson.segments[:140], 700000)
         assert client.started.wait(3)
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client))[0] == "completed"
     row = lesson.store.get_analysis_run(lesson.video_id, "medium_recall")
     report = lesson.store.get_experiment_results(row["experiment_id"])
@@ -414,7 +406,6 @@ def test_early_transport_retry_uses_existing_limit_and_preserves_logged_usage(le
 
 
 def test_cancel_during_early_request_never_publishes_or_sends_another_request(lesson, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
     stopped = Event()
     client = Client()
     def respond(request):
@@ -425,7 +416,7 @@ def test_cancel_during_early_request_never_publishes_or_sends_another_request(le
         emit_transcript(lesson.segments[:140], 700000)
         assert client.started.wait(3)
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     with pytest.raises(ProcessingCancelled):
         process(lesson, adapter(lesson, client), should_stop=stopped.is_set)
     assert len(client.requests) == 1
@@ -433,7 +424,7 @@ def test_cancel_during_early_request_never_publishes_or_sends_another_request(le
     assert lesson.store.get_segments(lesson.video_id)
     stopped.clear()
     monkeypatch.setattr(
-        video_pipeline, "_transcribe_video_with_fallback",
+        transcription_media, "transcribe_video_audio",
         lambda *_a, **_k: pytest.fail("Saved ASR must not run again"),
     )
     assert process(lesson, adapter(lesson, client))[0] == "completed"
@@ -479,8 +470,6 @@ def test_final_transcript_change_does_not_reuse_a_different_request(lesson):
 def test_forced_retranscription_starts_early_but_preserves_old_results_until_asr_succeeds(
     lesson, monkeypatch,
 ):
-    import classcue.video_pipeline as video_pipeline
-
     lesson.store.mark_transcribed(lesson.video_id, lesson.segments, "fireredasr2-aed")
     before = Client()
     assert adapter(lesson, before).analyze_video(
@@ -493,7 +482,7 @@ def test_forced_retranscription_starts_early_but_preserves_old_results_until_asr
         assert client.started.wait(3)
         assert markers(lesson) == previous
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     assert process(lesson, adapter(lesson, client), force_retranscribe=True)[0] == "completed"
     assert len(client.requests) == 3
     assert markers(lesson) == previous
@@ -528,7 +517,6 @@ def test_short_sentence_merging_and_formula_filter_match_full_transcript(lesson,
 
 @pytest.mark.parametrize("offline", [False, True])
 def test_web_batch_preserves_modes_and_saves_asr_when_early_api_fails(lesson, monkeypatch, offline):
-    import classcue.video_pipeline as video_pipeline
     from api.main import VideoProcessPayload
     from classcue.web_batch import make_batch, run_web_batch
 
@@ -548,7 +536,7 @@ def test_web_batch_preserves_modes_and_saves_asr_when_early_api_fails(lesson, mo
         assert clients["medium_recall"].started.wait(3)
         assert "low_recall" not in clients
         return lesson.segments, 1500000
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     state = make_batch({"folders": []}, options.model_dump(), registered=[
         {"video_id": lesson.video_id, "source_path": "", "source_root": "",
          "status": "pending_asr", "error": ""},

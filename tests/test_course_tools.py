@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
+from classcue.video_transcription import media as transcription_media
 import classcue.course_tools as tools
-import classcue.video_pipeline as pipeline
 from classcue.core import TranscriptSegment
 from classcue.course_connection import connection_token
 from classcue.course_tools import CourseTools, SCHEMAS
@@ -57,7 +57,7 @@ def fake_asr(monkeypatch, callback=None):
         if callback:
             callback(kwargs)
         return [TranscriptSegment(1, 1000, 2000, "第三范式消除传递依赖")], 2000
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", run)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", run)
     return calls
 
 
@@ -322,7 +322,7 @@ def test_empty_transcription_is_failed_and_later_video_still_completes(fixture, 
         if path.stem == "无语音":
             return [], 0
         return [TranscriptSegment(1, 1000, 2000, "有效语音")], 2000
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", run)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", run)
     job_id = call(f, "start_transcription", video_ids=[silent, spoken])["job_id"]
     job = settle(f, job_id)
     assert job["status"] == "failed"
@@ -332,6 +332,34 @@ def test_empty_transcription_is_failed_and_later_video_still_completes(fixture, 
     assert not f.store.has_transcript(silent)
     assert f.store.get_video(silent)["status"] == "failed"
     assert f.store.get_segments(spoken)[0].text == "有效语音"
+
+
+@pytest.mark.parametrize("has_next_video", [False, True])
+def test_stop_after_subtitles_are_saved_only_interrupts_remaining_videos(fixture, monkeypatch, has_next_video):
+    f = fixture
+    first = video(f, "先转写")
+    other = video(f, "后转写") if has_next_video else None
+    ids = [first, other] if other is not None else [first, video(f, "已有字幕", text="可复用")]
+    entered, release = Event(), Event()
+    calls = fake_asr(monkeypatch)
+
+    def record_metrics(identity, _elapsed):
+        assert f.store.has_transcript(identity)
+        entered.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(f.store, "record_transcription_metrics", record_metrics)
+    submitted = call(f, "start_transcription", video_ids=ids)
+    try:
+        assert entered.wait(5)
+        call(f, "cancel_job", job_id=submitted["job_id"])
+    finally:
+        release.set()
+    result = settle(f, submitted["job_id"])
+    assert result["status"] == ("interrupted" if has_next_video else "completed")
+    assert len(calls) == 1 and f.store.has_transcript(first)
+    if other is not None:
+        assert not f.store.has_transcript(other)
 
 
 def test_duplicate_start_cancel_and_file_lock(fixture, monkeypatch):
@@ -390,6 +418,38 @@ def test_rejects_missing_media_unready_model_unknown_scope_and_other_jobs(fixtur
     f.store.create_job("other", "video_process", identity)
     with pytest.raises(KeyError):
         call(f, "cancel_job", job_id="other")
+
+
+def test_mcp_requires_confirmation_for_the_reported_model_and_device(fixture, monkeypatch):
+    from classcue import asr_models, transcriber
+
+    f = fixture
+    identity = video(f, "缺少运行环境")
+    settings = f.root / "selection.json"
+    monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)
+    settings.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"gpu"}')
+    monkeypatch.setattr(transcriber, "model_is_downloaded", lambda _: False)
+    monkeypatch.setattr(transcriber, "dolphin_runtime_is_ready", lambda **_: False)
+    preparations = []
+
+    def transcribe(*_args, **_kwargs):
+        if asr_models.asr_preparation_allowed():
+            preparations.append(asr_models.selected_dolphin_device())
+        return [TranscriptSegment(1, 0, 1000, "合成字幕")], 1000
+
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    with pytest.raises(transcriber.ASRPreparationRequired, match="运行环境.*GPU.*dolphin-small-cn:gpu"):
+        call(f, "start_transcription", video_ids=[identity])
+    assert not f.store.list_active_jobs() and not preparations
+
+    settings.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"cpu"}')
+    with pytest.raises(transcriber.ASRPreparationRequired, match="设备已改变"):
+        call(f, "start_transcription", video_ids=[identity], asr_preparation_confirmation="dolphin-small-cn:gpu")
+    assert not preparations
+
+    job = call(f, "start_transcription", video_ids=[identity], asr_preparation_confirmation="dolphin-small-cn:cpu")
+    assert settle(f, job["job_id"])["status"] == "completed"
+    assert preparations == ["cpu"]
 
 
 def test_http_authorization_library_and_validation(fixture):

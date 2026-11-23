@@ -24,25 +24,28 @@ SETTINGS_PATH = application_config_directory(ROOT) / "asr_settings.json"
 DEFAULT_MODEL_ID = "whisper-turbo"
 OPERATION_LOCK = RLock()
 _FROZEN_SELECTION = ContextVar("asr_frozen_selection", default=None)
+_ALLOW_ASR_PREPARATION = ContextVar("allow_asr_preparation", default=True)
 
 
 @contextmanager
-def frozen_selection(selection):
-    """Keep a background task's selection without rewriting global preferences."""
-    token = _FROZEN_SELECTION.set(dict(selection))
+def frozen_selection(selection, *, allow_preparation: bool):
+    """Use a task's saved settings and its own model preparation permission."""
+    selection_token = _FROZEN_SELECTION.set(dict(selection))
+    permission_token = _ALLOW_ASR_PREPARATION.set(allow_preparation)
     try:
         yield
     finally:
-        _FROZEN_SELECTION.reset(token)
+        _ALLOW_ASR_PREPARATION.reset(permission_token)
+        _FROZEN_SELECTION.reset(selection_token)
 
 
-def selection_is_frozen():
-    return _FROZEN_SELECTION.get() is not None
+def asr_preparation_allowed() -> bool:
+    return _ALLOW_ASR_PREPARATION.get()
 
 
-def selection_snapshot():
+def selection_snapshot(model_id: str | None = None):
     with SETTINGS_LOCK:
-        return {"model_id": selected_model_id(), "firered_device": selected_firered_device(),
+        return {"model_id": model_id or selected_model_id(), "firered_device": selected_firered_device(),
                 "paraformer_device": selected_paraformer_device(), "nano_device": selected_nano_device(),
                 "dolphin_device": selected_dolphin_device()}
 SETTINGS_LOCK = RLock()

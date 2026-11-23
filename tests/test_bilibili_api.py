@@ -375,7 +375,9 @@ def test_real_slide_and_bilibili_jobs_share_the_same_execution_lock(client_data,
             raise RuntimeError("Synthetic extraction timeout")
         return {"message": "Synthetic slide extraction"}
 
-    monkeypatch.setattr(importlib.import_module("api.main"), "extract_and_store_slides", blocked_extract)
+    from classcue.slides import extraction
+
+    monkeypatch.setattr(extraction, "extract_and_store_slides", blocked_extract)
     started = client.post("/api/videos/1/slides/extract")
     assert started.status_code == 202
     try:

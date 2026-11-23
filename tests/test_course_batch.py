@@ -11,7 +11,7 @@ from threading import Thread
 
 import pytest
 
-import classcue.video_pipeline as pipeline
+from classcue.video_transcription import media as transcription_media
 from classcue.api_failure import ApiUnavailable
 from classcue.course_connection import connection_token
 from classcue.course_tools import CourseTools
@@ -49,6 +49,47 @@ def test_preview_is_read_only_recursive_and_discloses_existing_effects(batch):
     assert imported["import_count"] == 1 and imported["effects"]["moves_imported_sources"]
     assert not imported["effects"]["calls_ai_service"]
     assert (source / "lesson-0.mp4").is_file()
+
+
+def test_mcp_full_batch_waits_for_preparation_confirmation(batch, monkeypatch):
+    from contextlib import nullcontext
+    from classcue import asr_models, transcriber
+    from classcue.core import TranscriptSegment
+
+    ids = register_library_videos(batch, count=1)
+
+    def missing_weights(_model_id):
+        raise transcriber.ASRPreparationRequired("模型权重未下载")
+
+    monkeypatch.setattr(transcriber, "require_prepared_asr_model", missing_weights)
+    request = {"video_ids": ids, "request_id": "confirm-asr-batch"}
+    response = batch.client.post(
+        "/api/course-tools/start_batch_processing",
+        headers={"Authorization": f"Bearer {connection_token()}"},
+        json={"library_id": batch.application.state.jobs.provider.library_id(), "arguments": request},
+    )
+    assert response.status_code == 409
+    assert "whisper-turbo:default" in response.json()["detail"]
+    assert batch.store.latest_batch_job() is None
+
+    permissions = []
+    def prepare(*_args):
+        permissions.append(asr_models.asr_preparation_allowed())
+
+    def transcribe(path, _wav, *, asr_model_id, progress, should_stop, qwen_options=None):
+        return transcriber.transcribe_audio(
+            path, model_id=asr_model_id, progress=progress, should_stop=should_stop, qwen_options=qwen_options,
+        )
+
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    monkeypatch.setattr(transcriber, "model_operation", lambda _: nullcontext())
+    monkeypatch.setattr(transcriber, "prepare_asr_model", prepare)
+    monkeypatch.setattr(transcriber, "_transcribe_whisper",
+                        lambda *_: ([TranscriptSegment(1, 0, 1000, "合成字幕")], 1000))
+    started = invoke(batch, "start_batch_processing", **request, asr_preparation_confirmation="whisper-turbo:default")
+    job = wait(batch, started["job_id"])
+    assert job["status"] == "completed" and job["batch_summary"]["completed"] == 1, job
+    assert permissions == [True]
 
 
 def test_mcp_full_batch_runs_existing_engine_and_replays_after_reopen(batch):
@@ -105,13 +146,13 @@ def test_mcp_can_query_and_retry_existing_ui_batch(batch):
 
 def test_resume_resource_paused_batch_uses_existing_resume_and_replays(batch, monkeypatch):
     ids = register_library_videos(batch, count=1)
-    original = pipeline._transcribe_video_with_fallback
+    original = transcription_media.transcribe_video_audio
     def paused(*_args, **_kwargs):
         raise ResourcePaused("synthetic memory pressure")
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", paused)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", paused)
     first = invoke(batch, "start_batch_processing", video_ids=ids, request_id="paused-batch-001")
     assert wait(batch, first["job_id"])["status"] == "resource_paused"
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", original)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", original)
     resumed = invoke(batch, "resume_batch", job_id=first["job_id"], request_id="resume-batch-001")
     assert wait(batch, resumed["job_id"])["status"] == "completed"
     assert batch.store.get_job(first["job_id"])["stage"] == "resumed"
@@ -121,7 +162,7 @@ def test_resume_resource_paused_batch_uses_existing_resume_and_replays(batch, mo
 
 def test_cancel_full_batch_preserves_completed_item_and_duplicate_start(batch, monkeypatch):
     ids = register_library_videos(batch, count=2)
-    original = pipeline._transcribe_video_with_fallback
+    original = transcription_media.transcribe_video_audio
     entered, release = Event(), Event()
     count = 0
     def transcribe(*args, **kwargs):
@@ -133,7 +174,7 @@ def test_cancel_full_batch_preserves_completed_item_and_duplicate_start(batch, m
             if kwargs["should_stop"]():
                 raise ProcessingCancelled("synthetic cancel")
         return original(*args, **kwargs)
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     arguments = {"video_ids": ids, "request_id": "cancel-batch-001"}
     try:
         first = invoke(batch, "start_batch_processing", **arguments)
@@ -240,13 +281,14 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     import api.main as api_main
     import numpy as np
     from classcue import semantic_embeddings as embeddings
+    from classcue.slides import extraction
     from tests.test_course_retrieval import seed_slides
 
     def synthetic_slides(store, video_id, root, **kwargs):
         seed_slides(store, root, video_id, length_ms=400)
         return {"status": "completed", "count": 2}
 
-    monkeypatch.setattr(api_main, "extract_and_store_slides", synthetic_slides)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", synthetic_slides)
     monkeypatch.setattr(api_main, "video_preview_frame", lambda *_a, **_k:
                         api_main.asr_storage.slide_directory(
                             api_main.DIRECTORY_PROJECT_ROOT, batch.application.state.jobs.provider.data_root()) / "synthetic.jpg")

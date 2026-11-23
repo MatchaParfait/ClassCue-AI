@@ -262,7 +262,7 @@ def render_qwen_options():
 
 
 def render_retranscription(store, video, model_id: str) -> bool:
-    from classcue.video_pipeline import retranscribe_video
+    from classcue.video_transcription.execution import retranscribe_video
 
     with st.expander("重新转写"):
         st.warning("成功后将替换旧字幕，并清除该视频的 AI 重点、已掌握和已移除状态。失败时保留原结果。")
@@ -277,14 +277,14 @@ def render_retranscription(store, video, model_id: str) -> bool:
             progress = st.progress(0.0)
             status = st.empty()
             try:
-                count = retranscribe_video(
+                result = retranscribe_video(
                     store, int(video["id"]), model_id,
                     progress=lambda value, message: (progress.progress(value), status.info(message)),
                     qwen_options=st.session_state.get("qwen_options"),
                 )
                 st.session_state.pop("last_deleted_marker", None)
                 st.session_state.pop("study_marker_id", None)
-                st.success(f"已更新 {count} 段字幕。")
+                st.success(f"已更新 {result.segment_count} 段字幕。")
                 return True
             except Exception as exc:
                 st.error(str(exc))

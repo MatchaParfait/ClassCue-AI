@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event
+import time
 
 import pytest
 
@@ -26,12 +28,184 @@ def test_application_creation_does_not_open_or_mutate_user_workspace(monkeypatch
     api_main.create_app()
 
 
+def test_transcribe_only_keeps_review_results_and_rejects_empty_asr(api_fixture, monkeypatch):
+    from classcue.video_transcription import media
+
+    client, store, reviewed_id, *_ = api_fixture
+    reviewed = store.get_video(reviewed_id)
+    empty_id = store.create_video(
+        "silent", "silent.mp4", reviewed["video_path"], reviewed["audio_path"], 1000,
+    )
+    store.set_status(reviewed_id, "review_ready")
+    calls = []
+
+    def empty_asr(*_args, **_kwargs):
+        calls.append("asr")
+        return [], 1000
+
+    def unexpected_keyword_write(*_args, **_kwargs):
+        pytest.fail("仅转写不应修改关键词结果")
+
+    monkeypatch.setattr(media, "transcribe_video_audio", empty_asr)
+    monkeypatch.setattr(store, "replace_keyword_hits", unexpected_keyword_write)
+
+    def transcribe_and_wait(video_id):
+        response = client.post(f"/api/videos/{video_id}/transcribe", json={"asr_model_id": "whisper-turbo"})
+        assert response.status_code == 202, response.text
+        job_url = f"/api/jobs/{response.json()['job_id']}"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            job = client.get(job_url).json()
+            if job["status"] in {"completed", "failed"}:
+                return job
+            time.sleep(.01)
+        pytest.fail("仅转写任务未结束")
+
+    assert transcribe_and_wait(reviewed_id)["status"] == "completed"
+    assert calls == []
+    assert store.get_video(reviewed_id)["status"] == "review_ready"
+    result = transcribe_and_wait(empty_id)
+    assert result["status"] == "failed"
+    assert "未识别到可保存的字幕" in result["error_message"]
+    assert calls == ["asr"]
+    assert store.get_video(empty_id)["status"] == "failed"
+    assert store.get_segments(empty_id) == []
+    assert store.get_analysis_run(empty_id, "high_recall") is None
+
+
+@pytest.mark.parametrize("stop_after_save", [False, True])
+def test_retranscribe_job_reflects_saved_subtitles_when_stopped(api_fixture, monkeypatch, caplog, stop_after_save):
+    import sqlite3
+    from classcue.video_transcription import media
+
+    client, store, video_id, *_ = api_fixture
+    store.set_status(video_id, "review_ready")
+    entered, release = Event(), Event()
+    new_segments = [TranscriptSegment(1, 0, 1000, "合成新字幕", [])]
+
+    def wait_for_stop():
+        entered.set()
+        assert release.wait(5)
+
+    def transcribe(*_args, **_kwargs):
+        if not stop_after_save:
+            wait_for_stop()
+        return new_segments, 1000
+
+    def record_metrics(identity, _elapsed):
+        assert store.get_segments(identity) == new_segments
+        wait_for_stop()
+        raise sqlite3.OperationalError("synthetic metrics failure")
+
+    monkeypatch.setattr(media, "transcribe_video_audio", transcribe)
+    monkeypatch.setattr(store, "record_transcription_metrics", record_metrics)
+    response = client.post(f"/api/videos/{video_id}/transcribe", json={
+        "asr_model_id": "whisper-turbo", "force_retranscribe": True,
+    })
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    try:
+        assert entered.wait(5)
+        assert client.post(f"/api/jobs/{job_id}/cancel").is_success
+    finally:
+        release.set()
+    client.app.state.jobs.executor.submit(lambda: None).result(timeout=10)
+    job = client.get(f"/api/jobs/{job_id}").json()
+
+    if stop_after_save:
+        assert job["status"] == "completed"
+        assert store.get_video(video_id)["status"] == "transcribed"
+        assert store.get_segments(video_id) == new_segments
+        assert not store.list_markers(video_id)
+        assert "Could not record metrics for saved transcript" in caplog.text
+    else:
+        assert job["status"] == "interrupted"
+        assert store.get_video(video_id)["status"] == "review_ready"
+        assert store.get_segments(video_id)[0].text == "第一句"
+        assert store.list_markers(video_id)
+
+
 def test_ai_screening_stage_is_not_misclassified_as_transcription():
     from api.main import _infer_job_stage
 
     assert _infer_job_stage("AI 正在筛选完整字幕") == "analyzing"
     assert _infer_job_stage("FireRedASR2-AED 转写 1/60") == "transcribing"
     assert _infer_job_stage("FireRedVAD 检测完成，共 12 个语音片段") == "transcribing"
+
+
+def test_missing_asr_blocks_only_new_transcription(api_fixture, monkeypatch):
+    import api.main as api_main
+    from classcue.transcriber import ASRPreparationRequired
+
+    client, store, reviewed_id, *_ = api_fixture
+    reviewed = store.get_video(reviewed_id)
+    missing_id = store.create_video(
+        "needs-asr", "untranscribed.mp4", reviewed["video_path"], reviewed["audio_path"], 1000,
+    )
+
+    def unavailable(_model_id):
+        raise ASRPreparationRequired("missing model files")
+
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", unavailable)
+    expected = "当前转写模型尚未准备好，请前往 ASR 设置准备模型。"
+    for endpoint, payload in (
+        (f"/api/videos/{missing_id}/transcribe", {}),
+        (f"/api/videos/{missing_id}/process", {}),
+        (f"/api/videos/{reviewed_id}/process", {"force_retranscribe": True}),
+        ("/api/batch/process", {"video_ids": [reviewed_id, missing_id]}),
+    ):
+        response = client.post(endpoint, json=payload)
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == expected
+    assert store.list_active_jobs() == []
+    submitted = []
+
+    def record_submission(job_type, *_args, **_kwargs):
+        submitted.append(job_type)
+        return "synthetic-job"
+
+    monkeypatch.setattr(client.app.state.jobs, "submit", record_submission)
+    assert client.post(f"/api/videos/{reviewed_id}/transcribe").status_code == 202
+    assert client.post(f"/api/videos/{reviewed_id}/process").status_code == 202
+    assert client.post("/api/batch/process", json={"video_ids": [reviewed_id]}).status_code == 202
+    assert client.post("/api/batch/process", json={"video_ids": [missing_id], "import_only": True}).status_code == 202
+    assert len(submitted) == 4
+
+
+def test_queued_web_job_keeps_submitted_device_without_auto_preparation(api_fixture, tmp_path, monkeypatch):
+    from classcue import asr_models
+    import api.main as api_main
+
+    client, store, video_id, *_ = api_fixture
+    settings = tmp_path / "asr-selection.json"
+    monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)
+    settings.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"cpu"}', encoding="utf-8")
+    monkeypatch.setattr(api_main, "require_selectable_model", lambda _: None)
+    monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "synthetic")
+    seen = []
+
+    def process(*_args, **_kwargs):
+        seen.append((asr_models.selected_model_id(), asr_models.selected_dolphin_device(),
+                     asr_models.asr_preparation_allowed()))
+        return "completed", 0
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(api_main, "create_judge", lambda *_a, **_k: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(api_main, "process_video_once", process)
+    jobs = client.app.state.jobs
+    release = Event()
+    blocker = jobs.executor.submit(release.wait, 10)
+    try:
+        response = client.post(f"/api/videos/{video_id}/process")
+        assert response.status_code == 202, response.text
+        settings.write_text('{"model_id":"whisper-turbo","dolphin_device":"gpu"}', encoding="utf-8")
+    finally:
+        release.set()
+    blocker.result(timeout=10)
+    jobs.executor.submit(lambda: None).result(timeout=10)
+    job_id = response.json()["job_id"]
+    assert store.get_job(job_id)["status"] == "completed"
+    assert seen == [("dolphin-small-cn", "cpu", False)]
 
 
 def test_interrupted_jobs_are_recovered_only_when_server_starts(tmp_path):
@@ -48,7 +222,9 @@ def test_interrupted_jobs_are_recovered_only_when_server_starts(tmp_path):
         assert store.get_video(video_id)["status"] == "failed"
 
 @pytest.fixture
-def api_fixture(tmp_path: Path):
+def api_fixture(tmp_path: Path, monkeypatch):
+    # The endpoint tests use synthetic media. Do not depend on installed ASR models.
+    monkeypatch.setattr("api.main.require_prepared_asr_model", lambda _: None)
     video_path = tmp_path / "lesson.mp4"
     video_path.write_bytes(b"0123456789")
 

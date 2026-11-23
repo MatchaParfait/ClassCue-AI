@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASR 转写架构走查 · ClassCue</title>
+  <style>
+    :root { color-scheme: light; font-family: "Microsoft YaHei UI", system-ui, sans-serif;
+      color: #202925; background: #f1f4f1; --border: #d6e0d8; --green: #244a37; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1060px, calc(100% - 40px)); margin: auto; padding: 42px 0 48px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(32px, 5vw, 50px); margin: 6px 0 12px; }
+    h2 { font-size: 22px; margin-bottom: 15px; }
+    h3 { font-size: 16px; }
+    p, li, td, th { line-height: 1.65; }
+    .date { color: #4d6557; font-size: 14px; }
+    .lead { max-width: 740px; }
+    section { margin-top: 21px; padding: 20px; border: 1px solid var(--border);
+      border-radius: 12px; background: #fff; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .diagram { display: grid; align-content: start; gap: 9px; padding: 16px;
+      background: #f5f7f5; border-radius: 8px; border: 1px solid var(--border); }
+    .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .node { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+    .arrow { color: #4d6557; text-align: center; font-weight: 700; }
+    .shared { background: #e7f1e9; color: var(--green); border-color: #a9c7b1; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 5px; font-size: 13px; font-weight: 700; }
+    .strong { color: #19543b; background: #e0f1e6; }
+    .explore { color: #6c4506; background: #fff0ce; }
+    .before-after { margin-top: 10px; }
+    article + article { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+    article p, .after { margin-top: 7px; }
+    code { overflow-wrap: anywhere; }
+    a { color: #21553b; text-underline-offset: 3px; }
+    table { border-collapse: collapse; width: 100%; text-align: left; }
+    td, th { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th:first-child { width: 31%; }
+    @media (max-width: 700px) { main { padding-top: 24px; } .pair { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="date">ClassCue · 2026 年 11 月 22 日</p>
+    <h1>ASR 转写架构走查</h1>
+    <p class="lead">从选择视频到保存正式字幕。首选改动是集中单个视频的转写和保存，处理任务继续决定保存字幕后要不要接着抽 PPT 或提取考点。</p>
+  </header>
+
+  <section aria-labelledby="implemented">
+    <h2 id="implemented">11 月 23 日实施结果</h2>
+    <p>网页、批处理和 MCP 已通过同一个模块复用或保存字幕。HTTP 和 MCP 的仅转写直接调用该模块，首次识别为空时在转写阶段报告失败。仅转写与重转在写入前检查停止请求，完整处理可保留已经生成的字幕。下方保留第一次走查的流程对比。</p>
+    <p class="after"><a href="../../classcue/video_transcription/README.md">视频转写模块导览</a></p>
+  </section>
+
+  <section aria-labelledby="flow">
+    <h2 id="flow">首轮已实施：集中单视频转写与保存</h2>
+    <p class="after"><span class="badge strong">Strong · 已实施</span> 本地媒体与 SQLite</p>
+    <div class="pair">
+      <div class="diagram">
+        <h3>改前</h3>
+        <div class="routes">
+          <div class="node">处理页单视频与批处理<br><code>video_pipeline.py</code></div>
+          <div class="node">MCP 仅转写与顺序处理<br><code>course_tools.py</code></div>
+        </div>
+        <div class="arrow" aria-hidden="true">↓</div>
+        <div class="node">各自协调单视频状态、调用转写、记录耗时并保存字幕</div>
+        <div class="node shared">共用直接读取音轨与临时 WAV 回退<br>由 <code>transcriber.py</code> 调用选定模型</div>
+      </div>
+      <div class="diagram">
+        <h3>改后</h3>
+        <div class="routes">
+          <div class="node">处理页与批处理<br>管理进度、重试、考点分析</div>
+          <div class="node">MCP 单步与顺序任务<br>管理选定范围、步骤和结果</div>
+        </div>
+        <div class="arrow" aria-hidden="true">↓</div>
+        <div class="node shared">单视频转写模块<br>读取已有字幕或生成新字幕 → 检查停止 → 提交字幕并返回结果</div>
+        <div class="node">共用现有模型调用和数据库写入</div>
+      </div>
+    </div>
+    <p class="after">收益：音轨回退、停止检查和保存顺序集中在同一个模块，可用临时库和模拟模型覆盖。</p>
+    <p class="after"><a href="../../frontend/src/components/ProcessPage.tsx">处理页</a> · <a href="../../classcue/web_batch.py">网页批处理</a> · <a href="../../classcue/course_tools.py">MCP 任务</a> · <a href="../../classcue/video_pipeline.py">视频处理</a></p>
+  </section>
+
+  <section aria-labelledby="changes">
+    <h2 id="changes">独立走查发现的候选改动</h2>
+    <article id="resume">
+      <h3>让资源暂停与续跑配对</h3>
+      <p><span class="badge strong">Strong</span> 本地任务与 SQLite</p>
+      <p>仅转写任务可以进入资源暂停，任务中心会显示「继续任务」，恢复入口目前只处理完整单视频和批处理。批处理恢复也需要核对尚未完成的重新转写项。</p>
+      <div class="pair before-after">
+        <div class="diagram"><h3>改前</h3><div class="node">任务独立记录暂停</div><div class="arrow">↓</div><div class="node">界面显示继续，恢复入口再判断能否续跑</div></div>
+        <div class="diagram"><h3>建议改后</h3><div class="node shared">任务模块统一提供暂停后的可用动作</div><div class="arrow">↓</div><div class="node">按阶段续跑，或提示重新提交</div></div>
+      </div>
+      <p>收益：暂停和恢复一起维护，测试可通过任务入口核对同一个暂停任务的实际续跑结果。</p>
+      <p><a href="../../api/main.py">任务与恢复入口</a> · <a href="../../classcue/web_batch.py">批次重转检查点</a> · <a href="../../frontend/src/components/TaskDetails.tsx">任务中心</a></p>
+    </article>
+    <article id="commit">
+      <h3>让任务状态反映字幕是否已经保存</h3>
+      <p><span class="badge strong">Strong · 已实施</span> 本地 SQLite</p>
+      <p>程序会记录从准备读取音轨到模型返回字幕用了多久。批处理用历史耗时估算剩余转写时间。比如本机过去转写一小时的视频大约花十分钟，剩余两小时的视频就可先估成约二十分钟的转写时间。完整任务还要考虑 AI 分析耗时。</p>
+      <div class="pair before-after">
+        <div class="diagram">
+          <h3>改前</h3>
+          <div class="node">重新转写先把新字幕写入数据库，并清除依赖旧字幕的考点。数据库确认写入后，程序再单独保存耗时。</div>
+          <div class="arrow" aria-hidden="true">↓</div>
+          <div class="node">如果保存耗时报错，程序可能把整次重转显示为失败，并把视频状态设回「可复习」。但库里已经是新字幕，原考点也已经清除了。恢复状态字段不会恢复旧数据。</div>
+        </div>
+        <div class="diagram">
+          <h3>改后</h3>
+          <div class="node shared">数据库确认写入后，字幕模块把「新字幕已保存」这个结果交给任务。保存前的失败、复用已有字幕和成功写入新字幕是三种明确的结果。</div>
+          <div class="arrow" aria-hidden="true">↓</div>
+          <div class="node">耗时保存失败时单独记录异常。只转写的任务可按字幕已保存来报告完成。若还有考点分析，停止请求仍可结束后续分析，已经写入的字幕可以留给下次使用。</div>
+        </div>
+      </div>
+      <p>回归测试用临时视频库模拟数据库写入失败、写入前停止，以及写入后停止且耗时记录失败。写入失败或提前停止时旧结果保留。新字幕已保存时，后台按实际完成的工作更新任务结果。</p>
+      <p><a href="../../classcue/video_transcription/execution.py">字幕写入</a> · <a href="../../classcue/video_store.py">替换事务</a> · <a href="../../classcue/batch_processing.py">剩余时间估算</a></p>
+    </article>
+    <article id="settings">
+      <h3>明确排队后的设备与模型准备权限</h3>
+      <p><span class="badge explore">Worth exploring · 已实施</span> 本地配置与模型运行环境</p>
+      <p>原来网页任务会保存模型名称，但有些模型执行时才读取 CPU 或 GPU 设置。现在提交时会一起保存所选设备。正在排队、运行或继续的任务沿用该设置，新设置由新任务使用。</p>
+      <div class="pair before-after">
+        <div class="diagram"><h3>改前</h3><div class="node">调用上下文、任务记录、全局设置</div><div class="arrow">↓</div><div class="node">模型启动时组合设备和准备权限</div></div>
+        <div class="diagram"><h3>改后</h3><div class="node">提交任务时保存模型和选定设备</div><div class="arrow">↓</div><div class="node shared">MCP 缺少权重或设备依赖时先报告缺项。用户确认后，再按这套设置准备并运行。</div></div>
+      </div>
+      <p>原来设置页能保存未准备的模型。现在未准备的选项会灰显。「准备模型」一次补齐该设备需要的文件和依赖，完成后再由用户勾选和保存。</p>
+      <p>已保存的模型后来失效时，网页会引导需要转写的用户前往 ASR 设置。已有字幕且只做分析的任务和仅导入任务仍可继续。MCP 的确认在聊天中完成，切换模型或设备后需要重新确认。</p>
+      <p><a href="../../frontend/src/pages/SettingsPage.tsx">网页的模型准备和选择</a> · <a href="../../classcue/asr_models.py">模型选择快照</a> · <a href="../../classcue/transcriber.py">模型执行</a></p>
+    </article>
+  </section>
+
+  <section aria-labelledby="verification">
+    <h2 id="verification">验收依据</h2>
+    <table>
+      <thead><tr><th scope="col">场景</th><th scope="col">已有覆盖与复核点</th></tr></thead>
+      <tbody>
+        <tr><td>选用现有字幕</td><td>已转写视频可在网页进入下一种分析模式。MCP 仅转写跳过已转写视频。<a href="../../tests/test_video_pipeline.py">视频处理测试</a> · <a href="../../tests/test_course_tools.py">MCP 测试</a></td></tr>
+        <tr><td>重新转写</td><td>生成失败、取消、空结果或数据库替换失败时保留旧字幕和复习内容。<a href="../../tests/test_asr_pipeline.py">ASR 流程测试</a></td></tr>
+        <tr><td>停止和资源不足</td><td>验证媒体回退与清理、停止后保留队列，以及资源暂停后继续。<a href="../../tests/test_video_pipeline.py">媒体回退测试</a> · <a href="../../tests/test_web_batch.py">批处理测试</a></td></tr>
+        <tr><td>模型准备与选择</td><td>未准备时点卡片也不能选中。准备完成后，需要用户主动选择并保存。已有字幕时可跳过转写继续处理。<a href="../../tests/frontend_asr_settings.cjs">设置页浏览器验收</a> · <a href="../../tests/test_api.py">处理入口测试</a></td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section aria-labelledby="recommendation">
+    <h2 id="recommendation">首选后续改动</h2>
+    <p><a href="#resume">让资源暂停与续跑配对</a>。用户能在任务中心直接遇到继续失败，适合先将暂停和续跑从同一个任务入口验收。</p>
+  </section>
+</main>
+</body>
+</html>

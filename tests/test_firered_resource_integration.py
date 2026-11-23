@@ -7,19 +7,21 @@ from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
+from classcue.video_transcription import execution as transcription_execution
+from classcue.video_transcription import media as transcription_media
 import classcue.batch_processing as batch_processing
 from classcue.core import TranscriptSegment
 import classcue.firered_resilience as fr
 from classcue.processing_control import ResourcePaused
 from tests.test_qwen_resource_integration import configure_judge, wait_for
-import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "application")
-    monkeypatch.setattr(video_pipeline, "configured_audio_directory", lambda *_: tmp_path)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
+    monkeypatch.setattr(transcription_media, "configured_audio_directory", lambda *_: tmp_path)
     return VideoStore(tmp_path / "project.db")
 
 
@@ -54,10 +56,10 @@ def test_firered_pause_or_failure_preserves_old_subtitles_and_review_markers(tmp
     def transcribe(*args, **kwargs):
         calls.append(kwargs)
         raise error
-    monkeypatch.setattr(video_pipeline, "transcribe_audio", transcribe)
-    monkeypatch.setattr(video_pipeline, "extract_audio", lambda *_: pytest.fail("no decode retry"))
+    monkeypatch.setattr(transcription_media, "transcribe_audio", transcribe)
+    monkeypatch.setattr(transcription_media, "extract_audio", lambda *_: pytest.fail("no decode retry"))
     with pytest.raises(type(error)):
-        video_pipeline.retranscribe_video(store, video_id, "fireredasr2-aed")
+        transcription_execution.retranscribe_video(store, video_id, "fireredasr2-aed")
     assert len(calls) == 1
     assert calls[0]["cache_directory"] == tmp_path / "firered_jobs"
     assert store.get_segments(video_id) == old

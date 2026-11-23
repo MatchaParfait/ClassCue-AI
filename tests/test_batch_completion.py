@@ -22,6 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
+from classcue.video_transcription import media as transcription_media
 from classcue.ai_provider import ProviderProfile
 from classcue.api_failure import ApiUnavailable
 from classcue.core import TranscriptSegment
@@ -40,6 +41,7 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "application")
     monkeypatch.setattr(api_main, "selected_model_id", lambda: "whisper-turbo")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda _: None)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: settings)
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "fixture-key")
     monkeypatch.setattr(api_main, "interface_provider", lambda _: "openai_compatible")
@@ -50,7 +52,7 @@ def batch(tmp_path, monkeypatch):
         asr_calls.append(Path(path).name)
         return [TranscriptSegment(1, 0, 1000, "这个会考。")], 1000
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     judge = ScriptedJudge(lambda _calls, chunk: selection_for(chunk, "新考点"))
     judge.close = lambda: None
     monkeypatch.setattr(api_main, "create_judge", lambda *_args, **_kwargs: judge)

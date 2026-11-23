@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
+from classcue.video_transcription import execution as transcription_execution
+from classcue.video_transcription import media as transcription_media
 import classcue.batch_processing as batch_processing
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ResourcePaused
@@ -28,7 +30,8 @@ def wait_for(client, job_id, status):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
     return VideoStore(tmp_path / "project.db")
 
 
@@ -42,8 +45,8 @@ def test_pipeline_resource_pause_is_not_a_media_decode_retry(tmp_path, store, mo
         calls.append(kwargs)
         raise ResourcePaused("resources")
 
-    monkeypatch.setattr(video_pipeline, "transcribe_audio", transcribe)
-    monkeypatch.setattr(video_pipeline, "extract_audio", lambda *_: pytest.fail("not a decoding error"))
+    monkeypatch.setattr(transcription_media, "transcribe_audio", transcribe)
+    monkeypatch.setattr(transcription_media, "extract_audio", lambda *_: pytest.fail("not a decoding error"))
     with pytest.raises(ResourcePaused):
         video_pipeline.prepare_video_for_analysis(store, video_id, asr_model_id="qwen3-asr-1.7b")
     assert len(calls) == 1
@@ -57,10 +60,10 @@ def test_retranscription_pause_preserves_old_subtitles(tmp_path, store, monkeypa
     video_id = store.create_video("hash", path.name, str(path), str(tmp_path / "audio.wav"), 1000)
     old = [TranscriptSegment(1, 0, 1000, "old", [])]
     store.mark_transcribed(video_id, old, "whisper-turbo")
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourcePaused("resources")))
     with pytest.raises(ResourcePaused):
-        video_pipeline.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
+        transcription_execution.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
     assert store.get_segments(video_id) == old
     assert store.get_video(video_id)["transcription_model"] == "whisper-turbo"
     assert store.get_video(video_id)["status"] == "resource_paused"

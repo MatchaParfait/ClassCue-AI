@@ -16,7 +16,7 @@ const catalogue: AsrModel[] = [
   { id: "whisper-turbo", name: "Whisper turbo", engine: "whisper", selected: true,
     downloaded: null, cache_size_bytes: null, inspection_status: "unknown" },
   { id: "dolphin-small-cn", name: "Dolphin", engine: "dolphin", selected: false, device: "cpu",
-    downloaded: null, cache_size_bytes: null, inspection_status: "unknown" },
+    cpu_runtime_ready: true, downloaded: null, cache_size_bytes: null, inspection_status: "unknown" },
 ];
 
 async function waitFor(check: () => void) {
@@ -138,7 +138,9 @@ it.each(["gpu", "cpu"] as const)("clears only the chosen Dolphin %s environment 
   const page = mountSettings("/settings?section=asr", models);
   try {
     await waitFor(() => expect(page.container.querySelector('[aria-label*="Dolphin GPU 运行环境"]')).not.toBeNull());
-    if (device === "cpu") act(() => (page.container.querySelector('[data-model-id="dolphin-small-cn"] input[value="cpu"]') as HTMLInputElement).click());
+    const cpu = page.container.querySelector<HTMLInputElement>('[data-model-id="dolphin-small-cn"] input[value="cpu"]')!;
+    await waitFor(() => expect(cpu.disabled).toBe(false));
+    if (device === "cpu") act(() => cpu.click());
     const button = () => page.container.querySelector(`[aria-label*="Dolphin ${device.toUpperCase()} 运行环境"]`) as HTMLButtonElement;
     expect(button().disabled).toBe(false);
     act(() => button().click());
@@ -182,11 +184,12 @@ it("keeps AI edits in memory across server refreshes and pauses checks while hid
 
 it.each(["", ".asr-model-description", ".asr-model-meta dd"])("selects an engine from the card surface (%s) without immediately saving", async (target) => {
   vi.resetAllMocks();
-  vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => catalogue.find(model => model.id === id)!);
+  vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => ({ ...catalogue.find(model => model.id === id)!, downloaded: true }));
   const page = mountSettings("/settings?section=asr");
   try {
     await waitFor(() => expect(page.container.querySelectorAll(".asr-model-option")).toHaveLength(2));
     const card = page.container.querySelector<HTMLElement>('[data-model-id="dolphin-small-cn"]')!;
+    await waitFor(() => expect(card.querySelector<HTMLInputElement>('input[name="asr-model"]')!.disabled).toBe(false));
     act(() => (target ? card.querySelector<HTMLElement>(target)! : card).click());
     expect(card.querySelector<HTMLInputElement>('input[name="asr-model"]')!.checked).toBe(true);
     expect(document.activeElement).toBe(card.querySelector('input[name="asr-model"]'));
@@ -210,7 +213,7 @@ it.each(["prepare", "cache", "runtime"])("keeps the %s tool independent of engin
     await waitFor(() => expect(page.container.querySelectorAll(".asr-model-option")).toHaveLength(2));
     const card = page.container.querySelector<HTMLElement>('[data-model-id="dolphin-small-cn"]')!;
     const button = tool === "prepare"
-      ? [...card.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.trim() === "准备模型")!
+      ? [...card.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.trim() === "准备模型（CPU）")!
       : card.querySelector<HTMLButtonElement>(tool === "cache" ? '[aria-label="清理Dolphin缓存"]' : '[aria-label*="CPU 运行环境"]')!;
     expect(button.disabled).toBe(false);
     // Clicking an icon must be ignored by the card handler just like clicking the button itself.
@@ -320,7 +323,7 @@ it("renders model status independently while sharing in-flight checks across cat
     await waitFor(() => expect(page.container.querySelectorAll('input[name="asr-model"]')).toHaveLength(2));
     const whisper = page.container.querySelector('[data-model-id="whisper-turbo"]')!;
     const dolphin = page.container.querySelector('[data-model-id="dolphin-small-cn"]')!;
-    await waitFor(() => expect(whisper.textContent).toContain("已下载"));
+    await waitFor(() => expect(whisper.textContent).toContain("已准备"));
     expect(dolphin.textContent).toContain("检查中");
     expect(dolphin.textContent).toContain("待统计");
     expect(dolphin.textContent).not.toContain("未准备");
@@ -331,7 +334,7 @@ it("renders model status independently while sharing in-flight checks across cat
     await act(async () => resolveSlow({
       ...catalogue[1], downloaded: true, cache_size_bytes: 1024, inspection_status: "ready",
     }));
-    await waitFor(() => expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')?.textContent).toContain("已下载"));
+    await waitFor(() => expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')?.textContent).toContain("已准备"));
     expect(button("刷新状态")).toBeUndefined();
     expect(button("保存模型选择")).toBeTruthy();
     expect(vi.mocked(api.getAsrModelStatus).mock.calls.filter(([, options]) => options?.refresh)).toHaveLength(0);
@@ -351,7 +354,7 @@ it("keeps cached observations on errors and offers a per-model forced retry", as
       ...model, downloaded: true, cache_size_bytes: 2048, inspection_status: "cached",
     }))));
     await waitFor(() => expect(page.container.textContent).toContain("保留上次结果"));
-    expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')?.textContent).toContain("已下载");
+    expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')?.textContent).toContain("已准备");
     vi.mocked(api.getAsrModelStatus).mockResolvedValue({
       ...catalogue[1], downloaded: true, cache_size_bytes: 2048, inspection_status: "ready",
     });
@@ -368,7 +371,7 @@ const fullCatalogue: AsrModel[] = [
   { id: "whisper-large-v3", name: "Whisper large-v3", engine: "whisper", selected: false,
     downloaded: false, cache_size_bytes: 0 },
   { id: "paraformer-large-cpu", name: "Paraformer-large（BiCIF）", engine: "paraformer", selected: false, device: "cpu",
-    downloaded: true, cache_size_bytes: 1024, runtime_size_bytes: 2048, status_checked_at: 123, gpu_available: true },
+    downloaded: true, cpu_runtime_ready: true, cache_size_bytes: 1024, runtime_size_bytes: 2048, status_checked_at: 123, gpu_available: true },
   { id: "fireredasr2-aed", name: "FireRedASR2S（VAD + AED）", engine: "firered", selected: false, device: "gpu",
     downloaded: true, cache_size_bytes: 1024, aed_ready: true, supports_aed: true },
   { id: "qwen3-asr-1.7b", name: "Qwen3-ASR 1.7B", engine: "qwen", selected: false,
@@ -408,13 +411,51 @@ it("disables model preparation after the model is already ready", async () => {
   try {
     await waitFor(() => expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')).not.toBeNull());
     const card = page.container.querySelector('[data-model-id="dolphin-small-cn"]')!;
-    await waitFor(() => expect(card.textContent).toContain("已下载"));
+    await waitFor(() => expect(card.textContent).toContain("已准备"));
     const prepare = [...card.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.includes("模型已准备"));
     expect(prepare).toBeTruthy();
     expect(prepare?.disabled).toBe(true);
     expect(prepare?.title).toContain("无需重复操作");
     expect(api.prepareAsrModel).not.toHaveBeenCalled();
+  } finally { await page.dispose(); }
+});
+
+it("prepares a model and its selected runtime in one action before enabling selection", async () => {
+  vi.resetAllMocks();
+  const dolphin = {
+    ...catalogue[1], downloaded: true, cpu_runtime_ready: false,
+    gpu_available: false, gpu_prepare_available: true,
+  };
+  const models = [catalogue[0], dolphin];
+  vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => (
+    id === dolphin.id ? { ...dolphin } : { ...catalogue[0], downloaded: true }
+  ));
+  vi.mocked(api.prepareAsrModel).mockImplementation(async () => {
+    dolphin.cpu_runtime_ready = true;
+    return { job_id: "prepared" };
+  });
+  vi.mocked(api.getJobStatus).mockResolvedValue({ id: "prepared", status: "completed" });
+  const page = mountSettings("/settings?section=asr", models);
+  try {
+    await waitFor(() => expect(page.container.querySelector('[data-model-id="dolphin-small-cn"]')?.textContent).toContain("未准备"));
+    const card = page.container.querySelector<HTMLElement>('[data-model-id="dolphin-small-cn"]')!;
+    const model = card.querySelector<HTMLInputElement>('input[name="asr-model"]')!;
+    const cpu = card.querySelector<HTMLInputElement>('input[value="cpu"]')!;
+    const gpu = card.querySelector<HTMLInputElement>('input[value="gpu"]')!;
+    expect(model.disabled && cpu.disabled && gpu.disabled).toBe(true);
+    act(() => card.click());
+    expect(model.checked).toBe(false);
+    const prepare = [...card.querySelectorAll("button")].find((button) => button.textContent?.includes("准备模型（CPU）"))!;
+    act(() => prepare.click());
+    await waitFor(() => expect(model.disabled).toBe(false));
+    expect(api.prepareAsrModel).toHaveBeenCalledTimes(1);
+    expect(api.prepareAsrModel).toHaveBeenCalledWith(dolphin.id, "cpu");
+    expect(gpu.disabled).toBe(true);
+    expect(model.checked).toBe(false);
+    expect(api.selectAsrModel).not.toHaveBeenCalled();
+    act(() => model.click());
+    expect(model.checked).toBe(true);
   } finally { await page.dispose(); }
 });
 
@@ -475,7 +516,7 @@ it("refreshes partial cache sizes after a failed download so it can be cleared",
 
 it("groups four primary models with Paraformer beside Dolphin and keeps both Whispers collapsed last", async () => {
   vi.resetAllMocks();
-  vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => fullCatalogue.find((model) => model.id === id)!);
+  vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => ({ ...fullCatalogue.find((model) => model.id === id)!, downloaded: true }));
   const page = mountSettings("/settings?section=asr", fullCatalogue);
   try {
     await waitFor(() => expect(page.container.querySelectorAll(".asr-model-option")).toHaveLength(6));
@@ -493,6 +534,7 @@ it("groups four primary models with Paraformer beside Dolphin and keeps both Whi
     act(() => more.querySelector("summary")!.click());
     expect(more.open).toBe(true);
     const large = more.querySelector<HTMLInputElement>('[data-model-id="whisper-large-v3"] input')!;
+    await waitFor(() => expect(large.disabled).toBe(false));
     act(() => large.click());
     expect(api.selectAsrModel).not.toHaveBeenCalled();
     act(() => more.querySelector("summary")!.click());
@@ -564,7 +606,8 @@ it.each([
 ] as const)("offers %s device controls before selection and keeps explicit CPU drafts (CUDA: %s, %s)", async (engine, modelId, available) => {
   vi.resetAllMocks();
   const models = fullCatalogue.map((model) => model.id === modelId ? {
-    ...model, gpu_available: available, gpu_runtime_ready: available, gpu_prepare_available: available,
+    ...model, downloaded: true, cpu_runtime_ready: true,
+    gpu_available: available, gpu_runtime_ready: available, gpu_prepare_available: available,
   } : model);
   vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => models.find((model) => model.id === id)!);
   vi.mocked(api.selectAsrModel).mockResolvedValue(undefined);
@@ -576,6 +619,7 @@ it.each([
     const gpu = card().querySelector<HTMLInputElement>('input[value="gpu"]')!;
     const cpu = card().querySelector<HTMLInputElement>('input[value="cpu"]')!;
     await waitFor(() => expect(gpu.checked).toBe(available));
+    await waitFor(() => expect(cpu.disabled).toBe(false));
     expect(cpu.checked).toBe(!available);
     expect(gpu.disabled).toBe(!available);
     expect(save().disabled).toBe(true);
@@ -616,6 +660,7 @@ it("requires explicit GPU migration for saved FireRed CPU without model preparat
   const model = {
     id: "fireredasr2-aed", name: "FireRedASR2S", engine: "firered",
     device: "cpu" as "gpu" | "cpu", selected: true, downloaded: true, cache_size_bytes: 1000,
+    firered_runtime_ready: true, gpu_available: true,
   };
   vi.mocked(api.getAsrModels).mockImplementation(async () => [{ ...model }]);
   vi.mocked(api.getAsrModelStatus).mockImplementation(async () => ({ ...model }));
@@ -655,6 +700,7 @@ it("requires explicit GPU migration for saved FireRed CPU without model preparat
     expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.checked).toBe(false);
     expect(container.textContent).toContain("CPU 处理已禁用");
     expect(api.selectAsrModel).not.toHaveBeenCalled();
+    await settle(() => expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.disabled).toBe(false));
     act(() => container.querySelector<HTMLInputElement>('input[value="gpu"]')!.click());
     expect(saveButton().disabled).toBe(false);
     act(() => saveButton().click());
@@ -679,6 +725,7 @@ it.each([
   const model = {
     id: modelId, name: engine === "dolphin" ? "Dolphin" : "Paraformer-large", engine,
     device: "cpu" as "gpu" | "cpu", selected: true, downloaded: true, cache_size_bytes: 1000,
+    cpu_runtime_ready: true,
     gpu_available: available, gpu_runtime_ready: available, gpu_prepare_available: available,
     gpu_name: available ? "Test GPU" : undefined,
   };
@@ -716,6 +763,7 @@ it.each([
     ));
     await settle(() => expect(container.querySelector<HTMLInputElement>(`input[name="${engine}-device"][value="cpu"]`)?.checked).toBe(true));
     const gpu = container.querySelector<HTMLInputElement>(`input[name="${engine}-device"][value="gpu"]`)!;
+    await settle(() => expect(container.querySelector<HTMLInputElement>(`input[name="${engine}-device"][value="cpu"]`)!.disabled).toBe(false));
     expect(gpu.disabled).toBe(!available);
     expect(save().disabled).toBe(true);
     act(() => gpu.click());
@@ -750,7 +798,7 @@ it.each(["cpu", "gpu"] as const)("hides Nano from an old backend without a retir
     { id: "fun-asr-nano-2512", name: "Fun-ASR-Nano", engine: "nano",
       device, selected: true, downloaded: true, cache_size_bytes: 1000 },
     { id: "paraformer-large-cpu", name: "Paraformer-large", engine: "paraformer",
-      device: "cpu" as const, selected: false, downloaded: true, cache_size_bytes: 1000 },
+      device: "cpu" as const, selected: false, downloaded: true, cpu_runtime_ready: true, cache_size_bytes: 1000 },
     { id: "dolphin-small-cn", name: "Dolphin", engine: "dolphin",
       device: "cpu" as const, selected: false, downloaded: true, cache_size_bytes: 1000 },
   ];
@@ -787,6 +835,7 @@ it.each(["cpu", "gpu"] as const)("hides Nano from an old backend without a retir
     const save = [...container.querySelectorAll("button")]
       .find((button) => button.textContent?.includes("保存模型选择"))!;
     expect(save.disabled).toBe(true);
+    await waitFor(() => expect(radios[0].disabled).toBe(false));
     act(() => radios[0].click());
     expect(save.disabled).toBe(false);
     await act(async () => { save.click(); await new Promise((resolve) => setTimeout(resolve, 30)); });

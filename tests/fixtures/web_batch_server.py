@@ -11,6 +11,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 from tests.artifacts import run
 
 import api.main as api_main
+from classcue.video_transcription import media as transcription_media
 from classcue.ai_provider import ProviderProfile
 from classcue.api_failure import ApiUnavailable
 from classcue.core import TranscriptSegment
@@ -53,7 +54,7 @@ def transcribe(*_args, **_kwargs):
     return [TranscriptSegment(1, 0, 1000, "会考，请掌握")], 1000
 
 
-video_pipeline._transcribe_video_with_fallback = transcribe
+transcription_media.transcribe_video_audio = transcribe
 
 
 class Judge:

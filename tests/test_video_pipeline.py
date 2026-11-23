@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from classcue.video_transcription import media as transcription_media
 from classcue.core import SemanticCandidate, SemanticSelection, TranscriptSegment
 from classcue.judge import SemanticResponseError
 from classcue.video_pipeline import (
@@ -12,7 +13,6 @@ from classcue.video_pipeline import (
     create_semantic_markers,
     prepare_video_for_analysis,
     process_saved_analysis_once,
-    _transcribe_video_with_fallback,
     register_local_video,
 )
 from classcue.video_store import VideoStore
@@ -247,23 +247,21 @@ def test_semantic_pipeline_reuses_successful_ai_chunk_cache(tmp_path, monkeypatc
 
 
 def test_video_transcription_reads_original_media_without_creating_wav(tmp_path, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
-    monkeypatch.setattr(video_pipeline, "selected_model_id", lambda: "whisper-turbo")
+    monkeypatch.setattr(transcription_media, "selected_model_id", lambda: "whisper-turbo")
 
     video_path = tmp_path / "lesson.mp4"
     video_path.write_bytes(b"fixture")
     temporary_audio = tmp_path / "temporary.wav"
     expected = ([TranscriptSegment(1, 0, 1000, "字幕")], 1000)
-    monkeypatch.setattr(video_pipeline, "transcribe_audio", lambda path, progress=None: expected)
-    monkeypatch.setattr(video_pipeline, "extract_audio", lambda *args: (_ for _ in ()).throw(AssertionError("不应提取 WAV")))
+    monkeypatch.setattr(transcription_media, "transcribe_audio", lambda path, progress=None: expected)
+    monkeypatch.setattr(transcription_media, "extract_audio", lambda *args: (_ for _ in ()).throw(AssertionError("不应提取 WAV")))
 
-    assert _transcribe_video_with_fallback(video_path, temporary_audio) == expected
+    assert transcription_media.transcribe_video_audio(video_path, temporary_audio) == expected
     assert not temporary_audio.exists()
 
 
 def test_video_transcription_uses_and_cleans_temporary_wav_on_decode_failure(tmp_path, monkeypatch):
-    import classcue.video_pipeline as video_pipeline
-    monkeypatch.setattr(video_pipeline, "selected_model_id", lambda: "whisper-turbo")
+    monkeypatch.setattr(transcription_media, "selected_model_id", lambda: "whisper-turbo")
 
     video_path = tmp_path / "lesson.mp4"
     video_path.write_bytes(b"fixture")
@@ -275,13 +273,13 @@ def test_video_transcription_uses_and_cleans_temporary_wav_on_decode_failure(tmp
             raise RuntimeError("container decode failed")
         return expected
 
-    def fake_extract(_video_path, audio_path):
+    def fake_extract(_video_path, audio_path, *, should_stop=None):
         audio_path.write_bytes(b"wav")
 
-    monkeypatch.setattr(video_pipeline, "transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(video_pipeline, "extract_audio", fake_extract)
+    monkeypatch.setattr(transcription_media, "transcribe_audio", fake_transcribe)
+    monkeypatch.setattr(transcription_media, "extract_audio", fake_extract)
 
-    assert _transcribe_video_with_fallback(video_path, temporary_audio) == expected
+    assert transcription_media.transcribe_video_audio(video_path, temporary_audio) == expected
     assert not temporary_audio.exists()
 
 

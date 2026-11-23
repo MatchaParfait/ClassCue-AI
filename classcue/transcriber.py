@@ -19,7 +19,7 @@ from classcue.asr_models import (
     OPERATION_LOCK, ROOT, component_paths, delete_model, download_model, get_model,
     model_operation, selected_model_id, selected_firered_device, selected_paraformer_device,
     selected_nano_device, selected_dolphin_device, require_firered_gpu,
-    require_selectable_model, model_is_downloaded, selection_is_frozen,
+    require_selectable_model, model_is_downloaded, asr_preparation_allowed,
 )
 from classcue.core import TranscriptSegment
 from classcue.asr_cpu import cpu_thread_policy, worker_creationflags
@@ -125,6 +125,10 @@ def asr_session():
 
 class ASRSetupError(RuntimeError):
     """Setup/inference errors must not be retried as media decoding errors."""
+
+
+class ASRPreparationRequired(ASRSetupError):
+    """The selected model or its runtime still needs local preparation."""
 
 
 class QwenWorker:
@@ -687,11 +691,11 @@ def transcribe_audio(
             except ValueError as exc:
                 raise ASRSetupError(str(exc)) from exc
         try:
-            if prepared_only or selection_is_frozen():
+            if prepared_only or not asr_preparation_allowed():
                 require_prepared_asr_model(selected.id)
             else:
                 prepare_asr_model(selected.id, progress)
-        except ProcessingCancelled:
+        except (ProcessingCancelled, ASRPreparationRequired):
             raise
         except Exception as exc:
             raise ASRSetupError(f"{selected.label} 准备失败：{exc}") from exc
@@ -783,6 +787,28 @@ def transcribe_audio(
         return _transcribe_whisper(audio_path, selected.id, progress, should_stop)
 
 
+def check_asr_preparation_consent(model_id: str, confirmation: str | None, *, check_ready=None) -> bool:
+    """Check readiness or accept confirmation for the exact model and device."""
+    model = require_selectable_model(model_id)
+    devices = {"paraformer": selected_paraformer_device, "dolphin": selected_dolphin_device,
+               "firered": selected_firered_device, "nano": selected_nano_device}
+    device = devices[model.engine]() if model.engine in devices else "default"
+    expected = f"{model.id}:{device}"
+    if confirmation is not None and confirmation != expected:
+        raise ASRPreparationRequired("所选 ASR 模型或设备已改变，请重新检查后确认准备")
+    try:
+        (check_ready or require_prepared_asr_model)(model.id)
+    except ASRPreparationRequired as error:
+        if confirmation == expected:
+            return True
+        device_label = device.upper() if device != "default" else "默认设备"
+        raise ASRPreparationRequired(
+            f"{error}。本次使用 {device_label}。请先说明所需下载或安装，得到用户确认后，"
+            f"用相同任务参数重试并传入 asr_preparation_confirmation={expected}"
+        ) from None
+    return confirmation == expected
+
+
 def require_prepared_asr_model(model_id: str) -> None:
     model = require_selectable_model(model_id)
     ready = {
@@ -792,8 +818,13 @@ def require_prepared_asr_model(model_id: str) -> None:
         "dolphin": lambda: dolphin_runtime_is_ready(device=selected_dolphin_device()),
         "nano": lambda: nano_runtime_is_ready(device=selected_nano_device()),
     }
-    if not model_is_downloaded(model.id) or (model.engine in ready and not ready[model.engine]()):
-        raise ASRSetupError("此任务仅使用已准备的模型，请先在设置中准备当前 ASR 模型")
+    missing = []
+    if not model_is_downloaded(model.id):
+        missing.append("模型权重未下载")
+    if model.engine in ready and not ready[model.engine]():
+        missing.append("所选设备的运行环境未安装或配置未完成")
+    if missing:
+        raise ASRPreparationRequired(f"{model.label} 尚未准备好（{'、'.join(missing)}），请先准备 ASR 模型")
 
 
 def _transcribe_whisper(audio_path, model_id, progress, should_stop=None):

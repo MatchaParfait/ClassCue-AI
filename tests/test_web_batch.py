@@ -7,6 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
+from classcue.video_transcription import execution as transcription_execution
+from classcue.video_transcription import media as transcription_media
 from classcue.ai_provider import ProviderProfile
 from classcue.api_failure import ApiUnavailable, api_failure
 from classcue.core import TranscriptSegment
@@ -25,6 +27,8 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "application")
     monkeypatch.setattr(api_main, "selected_model_id", lambda: "whisper-turbo")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda _: None)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
+    monkeypatch.setattr("classcue.transcriber.require_prepared_asr_model", lambda _: None)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: settings)
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "fixture-key")
     monkeypatch.setattr(api_main, "interface_provider", lambda _: "openai_compatible")
@@ -35,7 +39,7 @@ def batch(tmp_path, monkeypatch):
         asr_calls.append(Path(path).name)
         return [TranscriptSegment(1, 0, 1000, "会考，必须掌握")], 1000
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     outcomes = []
     keys = []
 
@@ -592,7 +596,7 @@ def test_running_batch_uses_original_connection_after_global_switch(batch, monke
 def test_retry_saved_subtitles_does_not_require_asr_model(batch, monkeypatch):
     batch.outcomes.append(ConnectionError("offline"))
     job = start(batch, folder(batch))
-    monkeypatch.setattr(video_pipeline, "get_model", lambda *_: pytest.fail("Saved subtitles must not look up ASR"))
+    monkeypatch.setattr(transcription_execution, "get_model", lambda *_: pytest.fail("Saved subtitles must not look up ASR"))
     monkeypatch.setattr(api_main, "require_selectable_model", lambda *_: pytest.fail("Saved subtitles must not validate ASR"))
     response = batch.client.post(f'/api/jobs/{job["id"]}/retry')
     assert response.status_code == 202
@@ -600,7 +604,7 @@ def test_retry_saved_subtitles_does_not_require_asr_model(batch, monkeypatch):
     assert len(batch.asr) == 2
 
 def test_asr_timeout_is_not_misclassified_as_api_outage(batch, monkeypatch):
-    original = video_pipeline._transcribe_video_with_fallback
+    original = transcription_media.transcribe_video_audio
     first = True
 
     def transcribe(*args, **kwargs):
@@ -610,7 +614,7 @@ def test_asr_timeout_is_not_misclassified_as_api_outage(batch, monkeypatch):
             raise TimeoutError("ASR decoder timeout")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     job = start(batch, folder(batch))
     assert job["status"] == "completed"
     assert job["batch_summary"]["failed"] == 1
@@ -632,7 +636,7 @@ def test_semantic_error_is_local_and_successful_items_not_retried(batch):
 
 
 def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypatch):
-    original = video_pipeline._transcribe_video_with_fallback
+    original = transcription_media.transcribe_video_audio
     calls = 0
 
     def pause(*args, **kwargs):
@@ -642,7 +646,7 @@ def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypat
             raise ResourcePaused("fixture out of memory")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", pause)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", pause)
     batch.outcomes.append(ConnectionError("offline"))
     job = start(batch, folder(batch, count=3))
     assert job["status"] == "resource_paused"

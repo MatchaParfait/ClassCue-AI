@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
-import classcue.video_pipeline as video_pipeline
 from api.main import VideoProcessPayload
+from classcue.video_transcription import media as transcription_media
 from classcue.core import TranscriptSegment
 from classcue.video_store import VideoStore
 
@@ -34,7 +34,8 @@ def recall(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "fixture-key")
     monkeypatch.setattr(api_main, "interface_provider", lambda *_: "openai_compatible")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda *_: None)
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", lambda *_args, **_kwargs: pytest.fail("Must reuse saved subtitles"))
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", lambda *_args, **_kwargs: pytest.fail("Must reuse saved subtitles"))
     calls, closed, outcomes = [], [], []
 
     class Judge:

@@ -145,6 +145,8 @@ def test_basic_check_only_inspects_requested_model_without_sizes_or_cuda(status_
     result = client.get("/api/asr/models/dolphin-small-cn/status?full=false").json()
     assert result["downloaded"] is True
     assert result["dolphin_runtime_ready"] is True
+    assert result["cpu_runtime_ready"] is True
+    assert result["gpu_runtime_ready"] is None
     assert result["cache_size_bytes"] is None
     assert [name for name, _, _ in calls] == ["files", "dolphin_runtime_is_ready"]
     assert calls[0][1] == ("dolphin-small-cn",)

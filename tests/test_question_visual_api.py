@@ -85,10 +85,12 @@ def test_busy_jobs_block_writes_and_interrupted_checks_can_retry(api):
 
 
 def test_ppt_extraction_never_starts_visual_review(api, monkeypatch):
+    from classcue.slides import extraction
+
     client, v, _ = api
-    main = importlib.import_module("api.main")
     calls = []
-    monkeypatch.setattr(main, "extract_and_store_slides", lambda *args, **kwargs: {"slides": 3})
+    monkeypatch.setattr(extraction, "extract_and_store_slides",
+                        lambda *args, **kwargs: {"status": "completed", "count": 3})
     def automatic(store, video_id, **kwargs):
         calls.append(video_id)
     monkeypatch.setattr("classcue.question_visuals.verify_after_extraction", automatic)

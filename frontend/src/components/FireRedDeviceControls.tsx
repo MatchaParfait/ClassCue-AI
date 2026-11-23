@@ -6,12 +6,13 @@ export const FIRERED_CPU_NOTICE =
   "FireRed CPU 处理已禁用：推理过慢且内存需求较高。请明确选择 GPU 并保存，或改用支持 CPU 的 Paraformer / Dolphin。";
 
 export function FireRedDeviceControls({
-  device, onChange, onSelect, model,
+  device, onChange, onSelect, model, disabled,
 }: {
   device: "gpu" | "cpu";
   onChange: (value: "gpu" | "cpu") => void;
   onSelect?: (value: "gpu") => void;
   model?: AsrModel;
+  disabled?: boolean;
 }) {
   return (
     <div className="firered-device-controls">
@@ -20,7 +21,7 @@ export function FireRedDeviceControls({
         <div className="firered-device-modes">
           <label className={device === "gpu" ? "selected" : ""}>
             <input type="radio" name="firered-device" value="gpu" checked={device === "gpu"}
-              onClick={() => onSelect?.("gpu")} onChange={() => onChange("gpu")} />
+              disabled={disabled} onClick={() => onSelect?.("gpu")} onChange={() => onChange("gpu")} />
             <CircuitBoard size={16} aria-hidden="true" /><span>GPU</span>
           </label>
         </div>

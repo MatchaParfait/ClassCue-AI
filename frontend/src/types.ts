@@ -317,6 +317,7 @@ export interface AsrModel {
   selectable?: boolean;
   device?: "gpu" | "cpu";
   gpu_available?: boolean;
+  cpu_runtime_ready?: boolean | null;
   gpu_runtime_ready?: boolean;
   gpu_prepare_available?: boolean;
   gpu_unavailable_reason?: string;
@@ -331,6 +332,7 @@ export interface AsrModel {
   inspection_status?: "unknown" | "cached" | "ready";
   status_checked_at?: number | null;
   qwen_ready?: boolean | null;
+  firered_runtime_ready?: boolean | null;
   /** FireRedASR2-AED readiness, when reported by the backend. */
   aed_ready?: boolean | null;
   /** Whether this model includes the AED decoder/capability. */

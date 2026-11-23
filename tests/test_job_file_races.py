@@ -22,7 +22,9 @@ import api.questions as api_questions
 from classcue.ai_provider import ProviderProfile, ProviderSettings
 from classcue.bilibili_store import BilibiliStore
 from classcue.core import TranscriptSegment
+from classcue.slides import extraction
 from classcue.video_store import VideoStore
+from classcue.video_transcription.execution import TranscriptResult
 
 
 def tiny_png() -> bytes:
@@ -63,13 +65,16 @@ def request_in_thread(target, *args, **kwargs):
 def library(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "application")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda _id: None)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _id: None)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: ProviderSettings(
         profile=ProviderProfile(base_url="https://example.test/v1", model="test-model")))
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda _profile, _settings: "test-only-secret")
-    monkeypatch.setattr(api_main, "prepare_video_for_analysis", lambda *args, **kwargs: ("transcribed", 1))
+    monkeypatch.setattr(api_main, "ensure_video_transcript",
+                        lambda *args, **kwargs: TranscriptResult([], newly_saved=False))
     monkeypatch.setattr(api_main, "process_video_once", lambda *args, **kwargs: ("completed", 0))
     monkeypatch.setattr(api_main, "create_judge", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
-    monkeypatch.setattr(api_main, "extract_and_store_slides", lambda *args, **kwargs: {"slides": 0})
+    monkeypatch.setattr(extraction, "extract_and_store_slides",
+                        lambda *args, **kwargs: {"status": "completed", "count": 0})
     monkeypatch.setattr(api_main, "process_saved_analysis_once", lambda *args, **kwargs: ("completed", 0))
     monkeypatch.setattr(api_main, "execute_run", lambda *args, **kwargs: {"outcome": "completed"})
     monkeypatch.setattr(api_questions, "load_provider_settings", lambda: ProviderSettings(
@@ -203,10 +208,10 @@ def test_a_delete_arriving_in_the_submit_window_is_rejected(library, monkeypatch
     def parked_pipeline(*_args, **_kwargs):
         job_running.set()
         assert release_job.wait(20)
-        return ("transcribed", 1)
+        return TranscriptResult([TranscriptSegment(1, 0, 1000, "合成字幕")], newly_saved=True)
 
     monkeypatch.setattr(api_main, "require_selectable_model", parked_model_check)
-    monkeypatch.setattr(api_main, "prepare_video_for_analysis", parked_pipeline)
+    monkeypatch.setattr(api_main, "ensure_video_transcript", parked_pipeline)
 
     submit_box, submit_worker = request_in_thread(
         lab.client.post, f"/api/videos/{lab.video_id}/transcribe", json={})

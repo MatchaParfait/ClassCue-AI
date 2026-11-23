@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 
 import api.main as api_main
+from classcue.video_transcription import media as transcription_media
 import classcue.course_tools as tools
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ResourcePaused
@@ -106,7 +107,9 @@ def test_legacy_idempotency_marker_replays_after_preferences_upgrade(batch):
     request = {"video_ids": ids, "request_id": "old-version-request"}
     first = invoke(batch, "start_batch_processing", **request)
     wait(batch, first["job_id"])
-    old_body = tools.BatchStart.model_validate(request).model_dump(exclude={"request_id", "expected_recall_revision"})
+    old_body = tools.BatchStart.model_validate(request).model_dump(
+        exclude={"request_id", "expected_recall_revision", "asr_preparation_confirmation"},
+    )
     state = json.loads(batch.store.get_job(first["job_id"])["request_json"])
     state["mcp_request"] = {
         "action": "start_batch_processing", "request_id": request["request_id"],
@@ -155,7 +158,6 @@ def test_sequence_runs_after_transcription_without_ai_and_replays(sequence):
 
 def test_sequence_releases_idle_ppt_before_each_asr_and_keeps_it_for_saved_subtitles(sequence, monkeypatch):
     from classcue.slides import runtime as slides
-    import classcue.video_pipeline as pipeline
 
     b = sequence
     ids = register_library_videos(b, count=3)
@@ -183,7 +185,7 @@ def test_sequence_releases_idle_ppt_before_each_asr_and_keeps_it_for_saved_subti
 
     monkeypatch.setattr(slides, "_worker", worker)
     monkeypatch.setattr(worker, "_close_locked", close)
-    monkeypatch.setattr(pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     b.application.state.course_batch_tools["slides"] = extract
     result = invoke(b, "start_processing_sequence", video_ids=ids, request_id="resource-handoff-sequence")
     assert wait(b, result["job_id"])["status"] == "completed"
@@ -252,10 +254,11 @@ def test_cancel_between_steps_does_not_extract_ppt(sequence, monkeypatch):
     ids = register_library_videos(b, count=1)
     entered, release = Event(), Event()
     original = tools.CourseTools._transcribe_video
-    def transcribe(self, *args):
-        original(self, *args)
+    def transcribe(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
         entered.set()
         assert release.wait(10)
+        return result
     monkeypatch.setattr(tools.CourseTools, "_transcribe_video", transcribe)
     try:
         started = invoke(b, "start_processing_sequence", video_ids=ids, request_id="sequence-cancel-001")

@@ -7,7 +7,6 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
-import time
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -20,7 +19,8 @@ from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
 from classcue.slides.read import list_saved_slides, locate_slide_image
-from classcue.transcriber import require_prepared_asr_model
+from classcue.transcriber import check_asr_preparation_consent, require_prepared_asr_model
+from classcue.video_transcription.execution import ensure_video_transcript
 
 
 JOB_TYPE = "course_transcribe"
@@ -159,6 +159,7 @@ class SemanticTarget(SemanticScope):
 
 
 class Start(Arguments):
+    asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
     course_id: str | None = Field(default=None, max_length=100)
     video_ids: list[Annotated[int, Field(strict=True, gt=0, le=MAX_INTEGER)]] | None = Field(
         default=None, min_length=1, max_length=500)
@@ -224,10 +225,12 @@ class SemanticSetup(SemanticTarget):
 
 class BatchStart(BatchTarget):
     request_id: RequestId
+    asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class BatchCommand(Job):
     request_id: RequestId
+    asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class SequenceStart(Start):
@@ -825,11 +828,9 @@ class CourseTools:
                 return {"job_id": None, "status": "completed", "message": "没有缺字幕的视频",
                         "summary": {"completed": 0, "skipped": len(entries), "failed": 0, "pending": 0}}
             selection = selection_snapshot()
-            with frozen_selection(selection):
-                if get_model(selection["model_id"]).engine == "firered":
-                    require_firered_gpu()
-                require_prepared_asr_model(selection["model_id"])
-            state = {"kind": JOB_TYPE, "target_ids": ids, "selection": selection, "entries": entries}
+            allow_preparation = self._check_transcription_setup(selection, args.asr_preparation_confirmation)
+            state = {"kind": JOB_TYPE, "target_ids": ids, "selection": selection, "entries": entries,
+                     "allow_asr_preparation": allow_preparation}
             job_id = uuid4().hex
             self.jobs.submit(JOB_TYPE, None, self._operation(job_id, state),
                              request=state, job_id=job_id)
@@ -842,50 +843,60 @@ class CourseTools:
             store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False))
 
         def operation(update, should_cancel):
-            with frozen_selection(state["selection"]):
-                for index, entry in enumerate(state["entries"]):
-                    if should_cancel():
-                        raise ProcessingCancelled("用户已停止转写")
-                    if entry["status"] == "skipped":
+            saved_transcript = False
+            for index, entry in enumerate(state["entries"]):
+                if entry["status"] == "skipped":
+                    continue
+                if should_cancel():
+                    raise ProcessingCancelled("用户已停止转写")
+                video_id = entry["video_id"]
+                try:
+                    row = store.get_video(video_id)
+                    if row is None or row["is_secondary"] or not Path(row["video_path"]).is_file():
+                        raise ValueError("视频文件不可用")
+                    if store.has_transcript(video_id):
+                        entry["status"] = "skipped"
+                        save()
                         continue
-                    video_id = entry["video_id"]
-                    try:
-                        row = store.get_video(video_id)
-                        if row is None or row["is_secondary"] or not Path(row["video_path"]).is_file():
-                            raise ValueError("视频文件不可用")
-                        if store.has_transcript(video_id):
-                            entry["status"] = "skipped"
-                            save()
-                            continue
-                        entry["status"] = "running"
-                        save()
-                        self._transcribe_video(video_id, state["selection"], should_cancel,
-                            lambda value, message: update(
-                                (index + value) / len(state["entries"]), message, "transcribing"))
-                        entry["status"] = "completed"
-                    except (ProcessingCancelled, ResourcePaused) as exc:
-                        if not store.has_transcript(video_id):
-                            store.set_status(video_id, "failed")
-                        entry["status"] = "pending"
-                        if isinstance(exc, ResourcePaused):
-                            state["interruption_reason"] = (
-                                f"资源不足，请释放资源后重新提交缺字幕项：{redact_text(exc)[:500]}")
-                        save()
-                        raise ProcessingCancelled(state.get(
-                            "interruption_reason", "转写已中断；重新提交缺字幕项可以继续")) from None
-                    except Exception as exc:
-                        if store.get_video(video_id) is not None and not store.has_transcript(video_id):
-                            store.set_status(video_id, "failed")
-                        entry.update(status="failed", error=redact_text(exc)[:500])
+                    entry["status"] = "running"
                     save()
+                    transcript = self._transcribe_video(video_id, state["selection"], should_cancel,
+                        lambda value, message: update(
+                            (index + value) / len(state["entries"]), message, "transcribing"),
+                        allow_preparation=state.get("allow_asr_preparation", False))
+                    if transcript.newly_saved:
+                        saved_transcript = True
+                    entry["status"] = "completed" if transcript.newly_saved else "skipped"
+                except (ProcessingCancelled, ResourcePaused) as exc:
+                    if not store.has_transcript(video_id):
+                        store.set_status(video_id, "failed")
+                    entry["status"] = "pending"
+                    if isinstance(exc, ResourcePaused):
+                        state["interruption_reason"] = (
+                            f"资源不足，请释放资源后重新提交缺字幕项：{redact_text(exc)[:500]}")
+                    save()
+                    raise ProcessingCancelled(state.get(
+                        "interruption_reason", "转写已中断；重新提交缺字幕项可以继续")) from None
+                except Exception as exc:
+                    if store.get_video(video_id) is not None and not store.has_transcript(video_id):
+                        store.set_status(video_id, "failed")
+                    entry.update(status="failed", error=redact_text(exc)[:500])
+                save()
             failures = sum(e["status"] == "failed" for e in state["entries"])
             return {"job_status": "failed" if failures else "completed",
-                    "message": f"转写结束，{failures} 个视频失败"}
+                    "message": f"转写结束，{failures} 个视频失败", "committed": saved_transcript}
         return operation
 
-    def _transcribe_video(self, video_id, selection, should_cancel, progress):
+    @staticmethod
+    def _check_transcription_setup(selection, confirmation):
+        with frozen_selection(selection, allow_preparation=False):
+            model_id = selection["model_id"]
+            if get_model(model_id).engine == "firered":
+                require_firered_gpu()
+            return check_asr_preparation_consent(model_id, confirmation, check_ready=require_prepared_asr_model)
+
+    def _transcribe_video(self, video_id, selection, should_cancel, progress, *, allow_preparation=False):
         from classcue.slides.runtime import release_idle_worker
-        from classcue.video_pipeline import _transcribe_video_with_fallback, _audio_path
         row = self._video(video_id)
         if not Path(row["video_path"]).is_file():
             raise ValueError("视频文件不可用")
@@ -894,19 +905,12 @@ class CourseTools:
         release_idle_worker("video_transcribe")
         if should_cancel():
             raise ProcessingCancelled("用户已停止转写")
-        with frozen_selection(selection):
-            require_prepared_asr_model(selection["model_id"])
-            self.store.set_status(video_id, "processing")
-            started = time.perf_counter()
-            segments, _ = _transcribe_video_with_fallback(
-                Path(row["video_path"]), _audio_path(self.store, row),
-                asr_model_id=selection["model_id"], should_stop=should_cancel, progress=progress)
-            if should_cancel():
-                raise ProcessingCancelled("用户已停止转写")
-            if not segments:
-                raise ValueError("未识别到可保存的字幕，请确认视频包含可识别的语音后重试")
-            self.store.mark_transcribed(video_id, segments, selection["model_id"])
-            self.store.record_transcription_metrics(video_id, time.perf_counter() - started)
+        with frozen_selection(selection, allow_preparation=allow_preparation):
+            if not allow_preparation:
+                require_prepared_asr_model(selection["model_id"])
+            return ensure_video_transcript(
+                self.store, row, asr_model_id=selection["model_id"], should_stop=should_cancel, progress=progress,
+            )
 
     def start_processing_sequence(self, args):
         def submit(marker):
@@ -923,13 +927,11 @@ class CourseTools:
             needs_asr = "transcribe" in args.steps and any(
                 not self.store.has_transcript(row["id"]) for row in rows)
             selection = selection_snapshot() if "transcribe" in args.steps else None
-            if needs_asr:
-                with frozen_selection(selection):
-                    if get_model(selection["model_id"]).engine == "firered":
-                        require_firered_gpu()
-                    require_prepared_asr_model(selection["model_id"])
+            allow_preparation = (
+                self._check_transcription_setup(selection, args.asr_preparation_confirmation) if needs_asr else False
+            )
             state = {"kind": SEQUENCE_TYPE, "target_ids": [row["id"] for row in rows],
-                     "selection": selection, "mcp_request": marker,
+                     "selection": selection, "mcp_request": marker, "allow_asr_preparation": allow_preparation,
                      "entries": [{"video_id": row["id"], "label": row["display_name"] or row["filename"],
                                   "status": "pending", "error": "", "steps": [
                                       {"name": step, "status": "pending"} for step in args.steps]} for row in rows]}
@@ -960,8 +962,11 @@ class CourseTools:
                             if self.store.has_transcript(video_id):
                                 step["status"] = "skipped"
                             else:
-                                self._transcribe_video(video_id, state["selection"], should_cancel, progress)
-                                step["status"] = "completed"
+                                transcript = self._transcribe_video(
+                                    video_id, state["selection"], should_cancel, progress,
+                                    allow_preparation=state.get("allow_asr_preparation", False),
+                                )
+                                step["status"] = "completed" if transcript.newly_saved else "skipped"
                         else:
                             result = self.batch["slides"](video_id, progress, should_cancel)
                             step.update(status="skipped" if result.get("status") == "cached" else "completed",
@@ -1115,12 +1120,14 @@ class CourseTools:
                 "may_prepare_asr": not args.import_only and (
                     args.options.force_retranscribe or bool(imports) or any(
                         not self.store.has_transcript(row["id"]) for row in rows)),
-                "asr_notice": "缺字幕时沿用应用已有模型准备与转写流程，可能下载当前所选模型",
+                "asr_notice": "缺字幕时检查模型和设备环境，缺少权重或依赖时需先取得用户确认",
             },
         }
 
     def _batch_request(self, action, args, operation):
         body = args.model_dump(exclude={"request_id"})
+        if body.get("asr_preparation_confirmation") is None:
+            body.pop("asr_preparation_confirmation", None)
         legacy_body = {key: value for key, value in body.items()
                        if key != "expected_recall_revision" or value is not None}
         legacy_digest = hashlib.sha256(json.dumps(legacy_body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -1153,7 +1160,7 @@ class CourseTools:
             rows, payload = self._batch_payload(args)
             if not args.folders and not rows:
                 raise ValueError("所选课程中没有可处理的视频")
-            return self.batch["start"](payload, marker)
+            return self.batch["start"](payload, marker, args.asr_preparation_confirmation)
         return self._batch_request("start_batch_processing", args, operation)
 
     def _batch_command(self, name, args):
@@ -1169,7 +1176,7 @@ class CourseTools:
                 if not any(entry["status"] not in {"completed", "skipped", "failed"}
                            for entry in state["entries"]):
                     raise ValueError("没有需要恢复的视频，请查询任务结果")
-            return self.batch[name](args.job_id, marker)
+            return self.batch[name](args.job_id, marker, args.asr_preparation_confirmation)
         return self._batch_request(name, args, operation)
 
     def retry_batch(self, args):

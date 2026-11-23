@@ -32,7 +32,7 @@ def scheme_api(saved, monkeypatch):
     monkeypatch.setattr(api_main, "create_judge", lambda p, key, provider, mode, **kwargs: create_judge(
         p, key, mode=mode, client=remote, **kwargs,
     ))
-    monkeypatch.setattr("classcue.video_pipeline._transcribe_video_with_fallback", lambda *a, **k: pytest.fail("must reuse ASR"))
+    monkeypatch.setattr("classcue.video_transcription.media.transcribe_video_audio", lambda *a, **k: pytest.fail("must reuse ASR"))
     application = api_main.create_app(store)
     with TestClient(application) as client:
         yield client, store, video_id, remote, application

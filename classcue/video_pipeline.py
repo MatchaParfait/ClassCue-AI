@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from classcue.paths import PROJECT_ROOT
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from inspect import signature
@@ -27,13 +25,13 @@ from classcue.core import (
     find_all_trigger_matches,
     merge_candidate_windows,
 )
-from classcue.media import extract_audio, video_duration_ms
-from classcue.asr_models import ModelBusyError, get_model, selected_model_id
-from classcue.transcriber import ASRSetupError, asr_session, transcribe_audio
+from classcue.media import video_duration_ms
+from classcue.asr_models import selected_model_id
+from classcue.transcriber import asr_session
 from classcue.video_store import VideoStore
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.asr_storage import configured_audio_directory
 from classcue.early_extraction import early_analysis
+from classcue.video_transcription.execution import ensure_video_transcript, retranscribe_video
 
 
 SUPPORTED_VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ts", ".flv"}
@@ -41,13 +39,6 @@ MAX_VIDEO_BYTES = 1024 * 1024 * 1024
 MAX_VIDEO_DURATION_MS = 60 * 60 * 1000
 MAX_CONCURRENT_AI_REQUESTS = 4
 AI_CHUNK_CACHE_VERSION = "semantic-v3-analysis-filter"
-
-
-def _audio_path(store: VideoStore, video) -> Path:
-    directory = configured_audio_directory(PROJECT_ROOT, Path(store.path).resolve().parent)
-    path = directory / Path(video["audio_path"]).name if directory else Path(video["audio_path"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 class SemanticJudge(Protocol):
@@ -79,45 +70,6 @@ def _chunk_cache_key(
         payload["filter_formula"] = filter_formula
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def _transcribe_video_with_fallback(
-    video_path: Path,
-    temporary_audio_path: Path,
-    progress: Callable[[float, str], None] | None = None,
-    asr_model_id: str | None = None,
-    should_stop: Callable[[], bool] | None = None,
-    qwen_options=None,
-) -> tuple[list[TranscriptSegment], int]:
-    """Read the video audio track directly; use a temporary WAV only for incompatible media."""
-    kwargs = {"progress": progress}
-    if should_stop is not None:
-        kwargs["should_stop"] = should_stop
-    if asr_model_id is not None:
-        kwargs["model_id"] = asr_model_id
-    engine = get_model(asr_model_id or selected_model_id()).engine
-    if engine in {"qwen", "firered"}:
-        kwargs["cache_directory"] = temporary_audio_path.parent / f"{engine}_jobs"
-        if engine == "qwen" and qwen_options is not None:
-            kwargs["qwen_options"] = qwen_options
-        return transcribe_audio(video_path, **kwargs)
-    temporary_audio_path.unlink(missing_ok=True)
-    try:
-        return transcribe_audio(video_path, **kwargs)
-    except (ASRSetupError, ModelBusyError, ProcessingCancelled, ResourcePaused):
-        raise
-    except Exception as direct_error:
-        if progress:
-            progress(0.02, "直接读取视频音轨失败，正在使用临时 WAV 兼容模式...")
-        try:
-            extract_audio(video_path, temporary_audio_path)
-            return transcribe_audio(temporary_audio_path, **kwargs)
-        except Exception as fallback_error:
-            raise RuntimeError(
-                f"无法转写视频音轨；直接读取失败：{direct_error}；临时 WAV 回退失败：{fallback_error}"
-            ) from fallback_error
-        finally:
-            temporary_audio_path.unlink(missing_ok=True)
 
 
 def discover_videos(folder: str | Path) -> list[Path]:
@@ -442,32 +394,32 @@ def prepare_video_for_analysis(
     if not video_path.is_file():
         store.set_status(video_id, "failed")
         raise ValueError("原视频已被移动或删除")
+    transcript = None
     try:
+        transcript = ensure_video_transcript(
+            store, video, asr_model_id=asr_model_id, should_stop=should_stop,
+            progress=(lambda value, message: progress(0.02 + value * 0.58, message)) if progress else None,
+            qwen_options=qwen_options, keep_completed_on_stop=True,
+        )
+        segments = transcript.segments
+        # The batch still owns the video until analysis finishes.
         store.set_status(video_id, "processing")
-        segments = store.get_segments(video_id)
-        if not segments:
-            chosen_model = get_model(asr_model_id or selected_model_id()).id
-            if progress:
-                progress(0.02, f"{video['filename']}：直接读取视频音轨")
-            transcription_started = time.perf_counter()
-            segments, _duration = _transcribe_video_with_fallback(
-                video_path,
-                _audio_path(store, video),
-                progress=(lambda value, message: progress(0.05 + value * 0.55, message)) if progress else None,
-                asr_model_id=chosen_model,
-                should_stop=should_stop,
-                **({"qwen_options": qwen_options} if qwen_options is not None else {}),
-            )
-            store.record_transcription_metrics(video_id, time.perf_counter() - transcription_started)
-            store.mark_transcribed(video_id, segments, chosen_model)
-            # mark_transcribed records a durable transcript state; this batch still owns the video until AI finishes.
-            store.set_status(video_id, "processing")
         store.replace_keyword_hits(video_id, find_all_trigger_matches(segments, trigger_groups), segments)
         if progress:
             progress(0.62, f"{video['filename']}：字幕已就绪，等待 AI 筛选")
+        _check_stop(should_stop)
         return "prepared", len(segments)
     except ResourcePaused:
         store.set_status(video_id, "resource_paused")
+        raise
+    except ProcessingCancelled:
+        if transcript is not None:
+            # A stop at the handoff leaves the saved transcript available for retry.
+            status = "review_ready" if video["status"] == "review_ready" else "transcribed"
+            store.set_status(video_id, status)
+        else:
+            store.set_analysis_run(video_id, analysis_mode, "failed")
+            store.set_status(video_id, "failed")
         raise
     except Exception:
         store.set_analysis_run(video_id, analysis_mode, "failed")
@@ -603,46 +555,6 @@ def process_video_once(
             filter_formula=filter_formula,
             should_stop=should_stop,
         )
-
-
-@asr_session()
-def retranscribe_video(
-    store: VideoStore,
-    video_id: int,
-    asr_model_id: str,
-    progress: Callable[[float, str], None] | None = None,
-    should_stop: Callable[[], bool] | None = None,
-    qwen_options=None,
-) -> int:
-    """Replace old results atomically only after a new transcription succeeds."""
-    model_id = get_model(asr_model_id).id
-    video = store.get_video(video_id)
-    if not video:
-        raise ValueError("视频记录不存在")
-    if not Path(video["video_path"]).is_file():
-        raise ValueError("找不到原视频")
-    if not store.claim_retranscription(video_id):
-        raise ValueError("该视频正在处理中，不能重新转写")
-    try:
-        transcription_started = time.perf_counter()
-        segments, _duration = _transcribe_video_with_fallback(
-            Path(video["video_path"]), _audio_path(store, video), progress, model_id,
-            should_stop=should_stop,
-            **({"qwen_options": qwen_options} if qwen_options is not None else {}),
-        )
-        if should_stop and should_stop():
-            raise ProcessingCancelled("用户已请求停止处理")
-        if not segments:
-            raise ValueError("新模型没有识别到字幕，原字幕和复习状态已保留。")
-        store.replace_transcript_for_reanalysis(video_id, segments, model_id)
-        store.record_transcription_metrics(video_id, time.perf_counter() - transcription_started)
-        return len(segments)
-    except ResourcePaused:
-        store.set_status(video_id, "resource_paused")
-        raise
-    except Exception:
-        store.set_status(video_id, video["status"])
-        raise
 
 
 def process_saved_analysis_once(

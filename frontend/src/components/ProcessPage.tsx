@@ -45,7 +45,7 @@ import { hasActivePreparation, ModelPreparationProgress } from "./ModelPreparati
 import { ProcessVideoPreview } from "./ProcessVideoPreview";
 import { SlideExtractionControls } from "./SlideExtractionControls";
 import { WarmAtmosphere } from "./WarmAtmosphere";
-import { useAsrStatus } from "../hooks/useAsrStatus";
+import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hooks/useAsrStatus";
 import { useTaskStatus } from "../hooks/useTaskStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 import { useVideoImport } from "../hooks/useVideoImport";
@@ -420,12 +420,17 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
     importSelectedFile();
   };
 
+  const needsTranscription = registeredVideo && (registeredVideo.has_transcript === false || form.forceRetranscribe);
+  const asrPreparationNeeded = Boolean(needsTranscription && !asrStatus.isFetching && !asrStatus.isError
+    && asrModelReadiness(asrStatus.data) === false);
+  const asrActionLabel = asrPreparationNeeded || formError === ASR_PREPARATION_MESSAGE ? "前往 ASR 设置" : "修改";
   const startProcess = () => {
     setFormError(null);
     if (!registeredVideo) {
       setFormError("请先登记视频");
       return;
     }
+    if (asrPreparationNeeded) return;
     processMutation.mutate({
       source: selectionSource, videoId: registeredVideo.id, retry: Boolean(showRetry), form,
       asrModelId: typeof options.data?.asr_model === "object" ? options.data.asr_model?.id : undefined,
@@ -587,8 +592,8 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <div className="readonly-config"><span>当前 ASR 模型</span><strong>{optionLabel(currentAsr ?? options.data?.asr_model_name, "未配置")}</strong>
               {asrStatus.isFetching && <small role="status">检查中</small>}
               {asrStatus.isError && <small role="status">状态检查失败</small>}
-              {onSettings ? <button className="text-button" type="button" onClick={() => onSettings("asr")}><Settings2 size={14} />修改</button>
-                : <Link to="/settings?section=asr"><Settings2 size={14} /> 修改</Link>}</div>
+              {onSettings ? <button className="text-button" type="button" onClick={() => onSettings("asr")}><Settings2 size={14} />{asrActionLabel}</button>
+                : <Link to="/settings?section=asr"><Settings2 size={14} /> {asrActionLabel}</Link>}</div>
             <div className="readonly-config"><span>当前 AI 服务</span><strong>{ai.isPending ? "正在读取配置" : ai.isError ? "配置读取失败" : ai.data?.model || "未配置"}</strong>
               {onSettings ? <button className="text-button" type="button" onClick={() => onSettings("ai")}><Settings2 size={14} />修改</button>
                 : <Link to="/settings?section=ai"><Settings2 size={14} /> 修改</Link>}</div>
@@ -605,11 +610,11 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             }} />
           </div>
           <div className="process-primary-actions">
-            <button ref={startButton} className="primary-button process-start-button" type="button" onClick={startProcess} disabled={!registeredVideo || isProcessing || options.isLoading || pickerBusy || renameMutation.isPending || editingFilename}>
+            <button ref={startButton} className="primary-button process-start-button" type="button" onClick={startProcess} disabled={!registeredVideo || isProcessing || options.isLoading || pickerBusy || renameMutation.isPending || editingFilename || asrPreparationNeeded}>
               {isProcessing ? <><LoaderCircle className="spin" size={16} /> 正在处理…</> : stopped ? <><RotateCcw size={16} /> 继续处理</> : showRetry ? <><RotateCcw size={16} /> 重试处理</> : <><Sparkles size={16} /> 开始处理</>}
             </button>
           </div>
-          {formError && <p className="field-error process-error" role="alert"><AlertCircle size={14} />{formError}</p>}
+          {(formError || asrPreparationNeeded) && <p className="field-error process-error" role="alert"><AlertCircle size={14} />{formError || ASR_PREPARATION_MESSAGE}</p>}
           {job.isFetching && !isProcessing && <span className="refresh-note"><RefreshCw className="spin" size={13} /> 正在刷新任务状态</span>}
         </section>
 

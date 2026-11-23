@@ -360,6 +360,8 @@
 .settings-section .asr-model-option:not([data-selection-disabled]):active { background: var(--ui-accent-soft); box-shadow: inset 0 1px 4px color-mix(in srgb, var(--ui-accent-strong) 14%, transparent); }
 .settings-section .asr-model-option:has(.asr-model-main input:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 3px; }
 .settings-section .asr-model-option[data-selection-disabled] { cursor: default; }
+.asr-model-option[data-selection-disabled] .asr-model-main { cursor: default; }
+.asr-model-option[data-selection-disabled] .asr-model-main strong { color: var(--ui-muted); }
 .asr-model-main strong { color: var(--ui-text); font-size: 15px; font-weight: 500; }
 .asr-model-meta { display: grid; gap: 6px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--ui-border); font-size: 12px; }
 .asr-model-meta dd { min-width: 0; margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; color: var(--ui-muted); }

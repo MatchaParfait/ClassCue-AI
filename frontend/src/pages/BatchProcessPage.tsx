@@ -25,7 +25,7 @@ import { QwenResourceControls } from "../components/QwenResourceControls";
 import { FireRedResourceProfile, FireRedResourceStatus } from "../components/FireRedResourceStatus";
 import { hasActivePreparation, ModelPreparationProgress } from "../components/ModelPreparationProgress";
 import { RecallModeControl } from "../components/RecallModeControl";
-import { useAsrStatus } from "../hooks/useAsrStatus";
+import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hooks/useAsrStatus";
 import { useTaskStatus } from "../hooks/useTaskStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 
@@ -61,6 +61,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   const selection = useQuery({ queryKey: ["settings", "asr", "selection"], queryFn: getAsrSelection, enabled: active, staleTime: 30_000 });
   const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: getAiSettings, enabled: active, staleTime: 30_000 });
   const asrStatus = useAsrStatus(active ? selection.data : undefined);
+  const asrUnprepared = !asrStatus.isFetching && !asrStatus.isError && asrModelReadiness(asrStatus.data) === false;
   useEffect(() => {
     if (jobId !== null) return;
     if (!latest.isSuccess) return;
@@ -257,7 +258,8 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
             <span>当前 ASR 模型</span><strong>{selection.data?.name || "正在读取配置"}</strong>
             {asrStatus.isFetching && <small role="status">检查中</small>}
             {asrStatus.isError && <small role="status">状态检查失败</small>}
-            <Link to="/settings?section=asr"><Settings2 size={14} /> 修改</Link>
+            {asrUnprepared && <small role="status">需要转写时，请先准备模型。</small>}
+            <Link to="/settings?section=asr"><Settings2 size={14} /> {asrUnprepared || error === ASR_PREPARATION_MESSAGE ? "前往 ASR 设置" : "修改"}</Link>
           </div>
           <div className="readonly-config">
             <span>当前 AI 服务</span><strong>{ai.isLoading ? "正在读取配置" : ai.data?.model || "未配置"}</strong>

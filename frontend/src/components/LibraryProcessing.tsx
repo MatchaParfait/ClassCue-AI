@@ -11,6 +11,7 @@ import { RecallModeControl } from "./RecallModeControl";
 import { QwenResourceControls } from "./QwenResourceControls";
 import { FireRedResourceProfile } from "./FireRedResourceStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
+import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hooks/useAsrStatus";
 
 export function canSelectForProcessing(video: Video) {
   return video.status !== "processing" && video.status !== "resource_paused" && !video.file_change_block_reason;
@@ -67,6 +68,10 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
   const selection = useQuery({
     queryKey: ["settings", "asr", "selection"], queryFn: getAsrSelection, enabled: configEnabled, staleTime: 30_000,
   });
+  const asrStatus = useAsrStatus(configEnabled ? selection.data : undefined);
+  const needsTranscription = Boolean(form.forceRetranscribe || selected.some((video) => video.has_transcript === false));
+  const asrPreparationNeeded = needsTranscription && !asrStatus.isFetching && !asrStatus.isError
+    && asrModelReadiness(asrStatus.data) === false;
   const ai = useQuery({
     queryKey: ["settings", "ai"], queryFn: getAiSettings, enabled: configEnabled, staleTime: 30_000,
   });
@@ -137,7 +142,7 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
         <button type="button" className="icon-button" title="收起处理选项" aria-label="收起处理选项" disabled={pending} onClick={() => onExpand(false)}><X size={16} /></button></div>
       <div className="readonly-config-grid">
         <div className="readonly-config"><span>当前 ASR 模型</span><strong>{selection.data?.name || "正在读取配置"}</strong>
-          <Link to="/settings?section=asr"><Settings2 size={14} />修改</Link></div>
+          <Link to="/settings?section=asr"><Settings2 size={14} />{asrPreparationNeeded || mutation.error?.message === ASR_PREPARATION_MESSAGE ? "前往 ASR 设置" : "修改"}</Link></div>
         <div className="readonly-config"><span>当前 AI 服务</span><strong>{ai.data?.model || (ai.isPending ? "正在读取配置" : "未配置")}</strong>
           <Link to="/settings?section=ai"><Settings2 size={14} />修改</Link></div>
       </div>
@@ -160,12 +165,12 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
           {configError && <div className="field-error" role="alert"><AlertCircle size={15} />配置读取失败：{configError.message}
             <button type="button" className="icon-button" title="重新读取处理配置" aria-label="重新读取处理配置"
               onClick={() => { void selection.refetch(); void ai.refetch(); }}><RotateCcw size={15} /></button></div>}
-          {mutation.error && <p className="field-error" role="alert"><AlertCircle size={15} />{mutation.error.message}</p>}
+          {(mutation.error || asrPreparationNeeded) && <p className="field-error" role="alert"><AlertCircle size={15} />{mutation.error?.message || ASR_PREPARATION_MESSAGE}</p>}
           {!blocked && queued && <p className="settings-hint" role="status">{batchBlocked
             ? "当前有任务，请单选视频加入队列" : "前面的任务完成后，将自动开始处理此视频"}</p>}
-          <button className="primary-button" type="button" disabled={disabled || batchBlocked || count === 0 || selection.isPending || ai.isPending || Boolean(configError)}
+          <button className="primary-button" type="button" disabled={disabled || batchBlocked || count === 0 || selection.isPending || ai.isPending || Boolean(configError) || asrPreparationNeeded}
             onClick={() => {
-              if (submitting.current || !count || batchBlocked) return;
+              if (submitting.current || !count || batchBlocked || asrPreparationNeeded) return;
               submitting.current = true;
               onPending(true);
               mutation.mutate({ ids: selected.map(video => video.id), folderIds: selectedFolders.map(folder => folder.id),

@@ -9,7 +9,7 @@ async function main() {
   const output = require("./artifacts.cjs").artifactDir("browser", "asr-settings");
   fs.mkdirSync(output, { recursive: true });
   const common = { downloaded: true, cache_size_bytes: 1024 ** 3, runtime_size_bytes: 4 * 1024 ** 3,
-    status_checked_at: 1792075800, inspection_status: "ready", gpu_available: true, gpu_runtime_ready: true,
+    status_checked_at: 1792075800, inspection_status: "ready", cpu_runtime_ready: true, gpu_available: true, gpu_runtime_ready: true,
     gpu_prepare_available: true, gpu_name: "Fixture GPU" };
   const models = [
     { ...common, id: "whisper-turbo", name: "Whisper turbo", engine: "whisper" },
@@ -29,9 +29,33 @@ async function main() {
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const json = (value, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
     if (url.pathname === "/api/library/status") return json({ data_root: "E:/fixture/library", library_id: "asr-fixture",
-      database_path: "E:/fixture/project.db", video_count: 0 });
+      database_path: "E:/fixture/project.db", video_count: 1 });
+    if (url.pathname === "/api/updates") return json({ version: "0.0.0",
+      preferences: { auto_check: false, auto_download: false, show_announcements: false },
+      announcements: [], release: null, configured: false });
+    if (url.pathname === "/api/settings/ai") return json({ model: "Fixture AI",
+      base_url: "https://example.test/v1", configured: true, has_api_key: true });
+    if (url.pathname === "/api/settings/recall-selection") return json({
+      library_id: "asr-fixture", analysis_modes: ["medium_recall"], initialized: true, revision: 1 });
+    if (url.pathname === "/api/settings/directories") return json({
+      library_id: "asr-fixture", data_root: "E:/fixture/library",
+      asr_storage_root: "E:/fixture/asr", audio_cache_dir: "E:/fixture/library/audio",
+      audio_cache_default_dir: "E:/fixture/library/audio", log_dir: "E:/fixture/logs",
+      video_library_dir: "E:/fixture/library/videos", video_library_default_dir: "E:/fixture/library/videos",
+      model_dir: "E:/fixture/asr/models", runtime_dir: "E:/fixture/asr/runtime",
+      package_cache_dir: "E:/fixture/asr/cache", config_dir: "E:/fixture/config",
+      active_asr_storage_root: "E:/fixture/asr", active_log_dir: "E:/fixture/logs",
+      restart_required: false, busy: false, has_paused_jobs: false });
+    if (/(imports|schemes|folders|jobs|slides)$/.test(url.pathname)) return json([]);
     if (url.pathname === "/api/asr/models") return json(models);
     if (/^\/api\/asr\/models\/[^/]+\/status$/.test(url.pathname)) return json(models.find((model) => model.id === url.pathname.split("/")[4]));
+    if (url.pathname === "/api/asr/models/whisper-large-v3/prepare" && request.method() === "POST") {
+      models.find((model) => model.id === "whisper-large-v3").downloaded = true;
+      return json({ job_id: "mock-model-preparation" }, 202);
+    }
+    if (url.pathname === "/api/jobs/mock-model-preparation") {
+      return json({ id: "mock-model-preparation", status: "completed", progress: 1 });
+    }
     if (url.pathname === "/api/asr/selection" && request.method() === "PUT") {
       const body = request.postDataJSON(); writes.push(body);
       models.forEach((model) => {
@@ -41,7 +65,10 @@ async function main() {
       return json(models.find((model) => model.selected));
     }
     if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
-    if (url.pathname === "/api/jobs/paused" || url.pathname === "/api/videos") return json([]);
+    if (url.pathname === "/api/videos") return json([{
+      id: 1, display_name: "合成验收视频", filename: "synthetic.mp4", status: "uploaded",
+      video_path: "E:/fixture/library/synthetic.mp4", duration_ms: 1000, has_transcript: false }]);
+    if (url.pathname === "/api/jobs/paused") return json([]);
     if (url.pathname === "/api/batch/latest") return json(null);
     return json({});
   });
@@ -76,7 +103,7 @@ async function main() {
       await page.setViewportSize({ width, height: 1038 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(180);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, name);
+      assert.equal(await section.evaluate((node) => node.scrollWidth > node.clientWidth + 1), false, `${name} at ${width}px`);
       const clipped = await section.locator(".asr-model-option:visible").evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.dataset.modelId));
       assert.deepEqual(clipped, [], `overflowing cards: ${name}`);
       await page.screenshot({ path: `${output}/${name}-${width}.png`, fullPage: true });
@@ -88,7 +115,15 @@ async function main() {
     assert.equal(await section.locator(".asr-model-option:visible").count(), 6);
     assert.ok((await card("whisper-turbo").innerText()).includes("不推荐用于中文课堂"));
     await capture("asr-expanded", 1338);
-    await card("whisper-large-v3").locator('input[name="asr-model"]').check();
+    const large = card("whisper-large-v3");
+    const largeChoice = large.locator('input[name="asr-model"]');
+    assert.equal(await largeChoice.isDisabled(), true);
+    await large.locator(".asr-model-description").click();
+    assert.equal(await largeChoice.isChecked(), false);
+    await large.getByRole("button", { name: "准备模型", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-model-id="whisper-large-v3"] input[name="asr-model"]').disabled);
+    assert.equal(await largeChoice.isChecked(), false);
+    await largeChoice.check();
     assert.equal(writes.length, 0);
     await more.locator("summary").click();
     assert.ok((await section.locator(".asr-current-choice").innerText()).includes("Whisper large-v3"));

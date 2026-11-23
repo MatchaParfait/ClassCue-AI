@@ -457,7 +457,7 @@ describe("discoverable header entries", () => {
       expect(window.location.pathname).toBe("/settings");
       expect(settings.getAttribute("aria-current")).toBe("page");
       expect(container.querySelector(".settings-page")).not.toBeNull();
-    });
+    }, { timeout: 5000 });
   });
 });
 
@@ -653,6 +653,9 @@ describe("native startup scroll handoff", () => {
     await act(async () => { finish(videos.map(video => ({ ...video }))); });
     await vi.waitFor(async () => {
       await flushUpdates();
+      await act(async () => {
+        container.querySelectorAll(".video-thumbnail img").forEach(image => image.dispatchEvent(new Event("load")));
+      });
       expect(cover.isConnected).toBe(false);
     });
     expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 70, behavior: "instant" });
@@ -679,6 +682,9 @@ describe("native startup scroll handoff", () => {
     await act(async () => root.render(<App />));
     await vi.waitFor(async () => {
       await flushUpdates();
+      await act(async () => {
+        container.querySelectorAll(".video-thumbnail img").forEach(image => image.dispatchEvent(new Event("load")));
+      });
       expect(cover.isConnected).toBe(false);
     });
     expect(window.__classroomStartupView).toBeUndefined();

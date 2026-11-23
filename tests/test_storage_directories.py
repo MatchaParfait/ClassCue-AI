@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import api.main as api_main
 import api.updates as updates_api
+from classcue.video_transcription import media as transcription_media
 from classcue.desktop_runtime import native_update_token
 import classcue.asr_storage as asr_storage
 import classcue.video_pipeline as video_pipeline
@@ -171,13 +172,13 @@ def test_new_and_existing_videos_use_configured_audio_cache(directories, monkeyp
     assert registered.status_code == 200
     video = store.get_video(registered.json()["video_id"])
     assert Path(video["audio_path"]).parent == Path(payload["audio_cache_dir"])
-    monkeypatch.setattr(video_pipeline, "configured_audio_directory",
+    monkeypatch.setattr(transcription_media, "configured_audio_directory",
                         lambda _project, root: asr_storage.configured_audio_directory(project, root))
     old_video = {"audio_path": str(workspace / "temporary_audio" / "old.wav")}
-    assert video_pipeline._audio_path(store, old_video) == Path(payload["audio_cache_dir"]) / "old.wav"
+    assert transcription_media.audio_path(store, old_video) == Path(payload["audio_cache_dir"]) / "old.wav"
     payload["audio_cache_dir"] = None
     assert client.put("/api/settings/directories", json=payload).status_code == 200
-    assert video_pipeline._audio_path(store, video) == workspace / "temporary_audio" / Path(video["audio_path"]).name
+    assert transcription_media.audio_path(store, video) == workspace / "temporary_audio" / Path(video["audio_path"]).name
 
 
 def test_model_runtime_paths_stay_at_startup_location_until_restart(tmp_path, monkeypatch):

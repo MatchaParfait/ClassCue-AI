@@ -77,7 +77,7 @@ jobs:
         run: |
           python -m pip install uv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv sync --locked --group dev
+          uv sync --locked --group dev --extra desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix frontend ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -89,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix integrations/codex-desktop test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv run --locked --group dev python -m pytest tests -q
+          uv run --locked --group dev --extra desktop python -m pytest tests -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location frontend
           npm test -- --maxWorkers=2 --minWorkers=1

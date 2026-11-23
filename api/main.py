@@ -53,7 +53,7 @@ from classcue.asr_models import (
     MODELS, MODEL_ROOT, OPERATION_LOCK, ModelBusyError, cache_size, format_size, get_model, model_is_downloaded,
     FIRERED_CPU_NOTICE, NANO_RETIRED_NOTICE, RETIRED_MODELS, require_selectable_model,
     select_model, selected_model_id, selected_firered_device,
-    selected_paraformer_device, selected_nano_device, selected_dolphin_device,
+    selected_paraformer_device, selected_nano_device, selected_dolphin_device, frozen_selection, selection_snapshot,
 )
 from classcue.local_credentials import delete_api_key, save_api_key
 from classcue.path_picker import discard_path_picker, read_path_picker_result, start_path_picker
@@ -77,12 +77,16 @@ from classcue.dolphin_runtime import (
     runtime_is_ready as dolphin_runtime_is_ready, runtime_size as dolphin_runtime_size,
     cuda_status as dolphin_cuda_status,
 )
-from classcue.transcriber import asr_session, clear_asr_model, clear_asr_runtime, prepare_asr_model
+from classcue.transcriber import (
+    ASRPreparationRequired, asr_session, check_asr_preparation_consent, clear_asr_model,
+    clear_asr_runtime, prepare_asr_model, require_prepared_asr_model,
+)
 from classcue.cleanup_progress import cleanup_events, CleanupProgress
 from classcue.video_pipeline import (
     MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_MS, SUPPORTED_VIDEO_SUFFIXES,
-    prepare_video_for_analysis, process_video_once, process_saved_analysis_once,
+    process_video_once, process_saved_analysis_once,
 )
+from classcue.video_transcription.execution import ensure_video_transcript, retranscribe_video
 from classcue.app_storage import load_data_root
 from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
@@ -1708,6 +1712,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         paths.extend(MODEL_ROOT.parent.parent / ".runtime" / name / "ready.json" for name in runtime_names)
         # Earlier full snapshots did not include device identity for these engines.
         signatures = ["gpu-device-v1"] if model.engine in {"qwen", "firered"} else []
+        if model.engine in {"paraformer", "dolphin"}:
+            signatures.append("cpu-gpu-readiness-v1")
         for path in paths:
             try:
                 stat = path.stat()
@@ -1741,17 +1747,27 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             status_cache.size(size_key + "|model-size", lambda: cache_size(model.id))
             if inspect_status and full_check else None
         )
+        device_for_engine = {
+            "firered": selected_firered_device, "paraformer": selected_paraformer_device,
+            "nano": selected_nano_device, "dolphin": selected_dolphin_device,
+        }.get(model.engine)
+        device = device_for_engine() if device_for_engine else None
+        dual_device_runtime = {
+            "paraformer": paraformer_runtime_is_ready, "dolphin": dolphin_runtime_is_ready,
+        }.get(model.engine)
         runtime_ready = (
             runtime_is_ready() if model.engine == "qwen" and inspect_status else
             firered_runtime_is_ready() if model.engine == "firered" and inspect_status else
-            paraformer_runtime_is_ready(selected_paraformer_device())
-            if model.engine == "paraformer" and inspect_status else
-            nano_runtime_is_ready(selected_nano_device())
-            if model.engine == "nano" and inspect_status else
-            dolphin_runtime_is_ready(selected_dolphin_device())
-            if model.engine == "dolphin" and inspect_status else
+            dual_device_runtime(device) if dual_device_runtime and inspect_status else
+            nano_runtime_is_ready(device) if model.engine == "nano" and inspect_status else
             True if model.engine not in {"qwen", "firered", "paraformer", "nano", "dolphin"} else None
         )
+        cpu_runtime_ready = None
+        if dual_device_runtime and inspect_status:
+            if device == "cpu":
+                cpu_runtime_ready = runtime_ready
+            elif full_check:
+                cpu_runtime_ready = dual_device_runtime("cpu")
         recommendations = {
             "whisper-turbo": "日常课程，速度优先",
             "whisper-large-v3": "嘈杂音频或更看重识别准确率",
@@ -1801,6 +1817,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             "paraformer_runtime_ready": runtime_ready if model.engine == "paraformer" else None,
             "nano_runtime_ready": runtime_ready if model.engine == "nano" else None,
             "dolphin_runtime_ready": runtime_ready if model.engine == "dolphin" else None,
+            "cpu_runtime_ready": cpu_runtime_ready,
+            "gpu_runtime_ready": runtime_ready if dual_device_runtime and device == "gpu" and not full_check else None,
             "batch_size": 6 if model.engine == "nano" else 8 if model.engine == "dolphin" else None,
             "timestamp_batch_mode": "sequential" if model.engine == "nano"
             else "batched-encoder" if model.engine == "dolphin" else None,
@@ -1819,10 +1837,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             "recommended_use": recommendations.get(model.id, ""),
             "recommendation": recommendations.get(model.id, ""),
             "selected": model.id == selected_model_id(),
-            "device": selected_firered_device() if model.engine == "firered"
-            else selected_paraformer_device() if model.engine == "paraformer"
-            else selected_nano_device() if model.engine == "nano"
-            else selected_dolphin_device() if model.engine == "dolphin" else None,
+            "device": device,
             "cpu_notice": FIRERED_CPU_NOTICE if model.engine == "firered" else None,
             "cpu_available": False if model.engine == "firered" else None,
             **gpu_status,
@@ -1832,7 +1847,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         "downloaded", "cache_size", "cache_size_bytes", "cache_size_display", "runtime_size_bytes",
         "qwen_runtime_ready", "qwen_ready", "firered_runtime_ready", "paraformer_runtime_ready",
         "nano_runtime_ready", "dolphin_runtime_ready", "aed_ready", "gpu_available",
-        "gpu_runtime_ready", "gpu_prepare_available", "gpu_unavailable_reason", "gpu_name",
+        "cpu_runtime_ready", "gpu_runtime_ready", "gpu_prepare_available", "gpu_unavailable_reason", "gpu_name",
         "gpu_total_memory_mib", "gpu_batch_size",
     }
 
@@ -3116,30 +3131,51 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     raise ApiUnavailable(str(exc)) from None
                 return create_processing_judge(profile, key, mode, options)
 
-            return run_web_batch(
-                store, state, options,
-                save=lambda: store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False)),
-                update=update, should_cancel=should_cancel, import_video=import_video,
-                judge_factory=judge_factory,
-            )
+            with frozen_selection(state["asr_selection"], allow_preparation=state["allow_asr_preparation"]):
+                return run_web_batch(
+                    store, state, options,
+                    save=lambda: store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False)),
+                    update=update, should_cancel=should_cancel, import_video=import_video,
+                    judge_factory=judge_factory,
+                )
 
         return operation
 
+    def require_web_asr_ready(model_id: str) -> None:
+        try:
+            require_prepared_asr_model(model_id)
+        except ASRPreparationRequired as exc:
+            raise HTTPException(status_code=409, detail="当前转写模型尚未准备好，请前往 ASR 设置准备模型。") from exc
+
     def submit_batch_state(state: dict, options: VideoProcessPayload, *, restore=False,
-                           resume_from: str | None = None, mcp_request: dict | None = None) -> str:
+                           resume_from: str | None = None, mcp_request: dict | None = None,
+                           asr_confirmation: str | None = None) -> str:
         options = freeze_processing_options(options, restore=restore)
-        options = options.model_copy(update={"asr_model_id": options.asr_model_id or selected_model_id()})
+        selection = state.get("asr_selection") or selection_snapshot(options.asr_model_id or selected_model_id())
+        options = options.model_copy(update={"asr_model_id": selection["model_id"]})
+        restricted = mcp_request is not None or state.get("asr_preparation_requires_consent", False)
+        allow_preparation = restricted and (
+            state.get("asr_preparation_requires_consent", False) and state.get("allow_asr_preparation", False)
+        )
         if not state["entries"]:
             raise HTTPException(status_code=400, detail="所选文件夹中没有可处理的视频")
-        if not state.get("import_only") and (options.force_retranscribe or any(
-            not entry.get("video_id") or not provider.get().get_segments(entry["video_id"])
+        if not state.get("import_only") and any(
+            options.force_retranscribe or not entry.get("video_id") or not provider.get().get_segments(entry["video_id"])
             for entry in state["entries"] if entry["status"] not in {"completed", "skipped"}
-        )):
+        ):
             try:
-                require_selectable_model(options.asr_model_id)
+                with frozen_selection(selection, allow_preparation=allow_preparation):
+                    require_selectable_model(options.asr_model_id)
+                    if restricted and (not allow_preparation or asr_confirmation is not None):
+                        allow_preparation = check_asr_preparation_consent(options.asr_model_id, asr_confirmation)
+                    elif not restricted:
+                        require_web_asr_ready(options.asr_model_id)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         state["options"] = options.model_dump()
+        state["asr_selection"] = selection
+        state["asr_preparation_requires_consent"] = restricted
+        state["allow_asr_preparation"] = allow_preparation
         if mcp_request is not None:
             state["mcp_request"] = mcp_request
         job_id = uuid.uuid4().hex
@@ -3176,7 +3212,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def process_batch(payload: BatchProcessPayload) -> dict[str, object]:
         return start_batch(payload)
 
-    def start_batch(payload: BatchProcessPayload, *, mcp_request=None) -> dict[str, object]:
+    def start_batch(payload: BatchProcessPayload, *, mcp_request=None, asr_confirmation=None) -> dict[str, object]:
         with jobs._lock:
             ensure_file_changes_allowed()
             preview = preview_directories(payload.folders)
@@ -3210,7 +3246,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     known.add(video_id)
             state = make_batch(preview, payload.model_dump(), registered)
             state["import_only"] = payload.import_only
-            job_id = submit_batch_state(state, payload, mcp_request=mcp_request)
+            job_id = submit_batch_state(state, payload, mcp_request=mcp_request, asr_confirmation=asr_confirmation)
             return {
                 "job_id": job_id, "status": "queued", "job_type": "batch_video_process",
                 "video_ids": [entry["video_id"] for entry in registered], "total": len(state["entries"]), "errors": [],
@@ -3249,7 +3285,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         }
 
     def start_video_process(video_id: int, options: VideoProcessPayload, *, restore=False,
-                            resume_from: str | None = None) -> dict[str, object]:
+                            resume_from: str | None = None, asr_selection=None) -> dict[str, object]:
         # Validate the video and submit under the same lock as delete/undo so a
         # video cannot disappear between the check and job creation.
         with jobs._lock:
@@ -3261,15 +3297,25 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=global_reason or "该视频已在任务队列中，请完成或停止后重试")
             if any(str(row["id"]) != resume_from for row in video_store.list_paused_jobs()):
                 raise HTTPException(status_code=409, detail="请先继续或停止资源暂停的任务")
-            options = options.model_copy(update={"asr_model_id": options.asr_model_id or selected_model_id()})
+            selection = asr_selection or selection_snapshot(options.asr_model_id or selected_model_id())
+            options = options.model_copy(update={"asr_model_id": selection["model_id"]})
             if options.force_retranscribe or not video_store.get_segments(video_id):
                 try:
-                    require_selectable_model(options.asr_model_id)
+                    with frozen_selection(selection, allow_preparation=False):
+                        require_selectable_model(options.asr_model_id)
+                        require_web_asr_ready(options.asr_model_id)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
+            process = process_operation(video_id, options)
+
+            def operation(update, should_cancel):
+                with frozen_selection(selection, allow_preparation=False):
+                    return process(update, should_cancel)
+
             try:
-                job_id = jobs.submit("video_process", video_id, process_operation(video_id, options), request={
+                job_id = jobs.submit("video_process", video_id, operation, request={
                     "kind": "single", "video_id": video_id, "options": options.model_dump(),
+                    "asr_selection": selection,
                 }, allow_queue=True, resume_from=resume_from)
             except RuntimeError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3365,37 +3411,54 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             options = options.model_copy(
                 update={"asr_model_id": options.asr_model_id or selected_model_id()}
             )
+            selection = selection_snapshot(options.asr_model_id)
             try:
-                require_selectable_model(options.asr_model_id)
+                with frozen_selection(selection, allow_preparation=False):
+                    require_selectable_model(options.asr_model_id)
+                    if options.force_retranscribe or not video_store.get_segments(video_id):
+                        require_web_asr_ready(options.asr_model_id)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-            def operation(
+            def transcribe(
                 update: Callable[[float, str, str | None], None],
                 should_cancel: Callable[[], bool],
             ) -> object:
-                if options.force_retranscribe:
-                    from classcue.video_pipeline import retranscribe_video
+                def progress(value, message):
+                    update(value, message, "transcribing")
 
-                    count = retranscribe_video(
+                if options.force_retranscribe:
+                    transcript = retranscribe_video(
                         video_store,
                         video_id,
                         options.asr_model_id,
-                        progress=lambda value, message: update(value, message, "transcribing"),
+                        progress=progress,
                         should_stop=should_cancel,
                         qwen_options=options.qwen_options.model_dump(),
                     )
-                    return {"status": "transcribed", "segment_count": count}
-                result, count = prepare_video_for_analysis(
-                    video_store,
-                    video_id,
-                    progress=lambda value, message: update(value, message, "transcribing"),
-                    asr_model_id=options.asr_model_id,
-                    should_stop=should_cancel,
-                    qwen_options=options.qwen_options.model_dump(),
-                )
-                video_store.set_status(video_id, "transcribed")
-                return {"status": result, "segment_count": count}
+                    return {"status": "transcribed", "segment_count": transcript.segment_count,
+                            "committed": transcript.newly_saved}
+                if not Path(video["video_path"]).is_file():
+                    raise ValueError("原视频已被移动或删除")
+                try:
+                    transcript = ensure_video_transcript(
+                        video_store, video, progress=progress, asr_model_id=options.asr_model_id,
+                        should_stop=should_cancel, qwen_options=options.qwen_options.model_dump(),
+                    )
+                except ResourcePaused:
+                    video_store.set_status(video_id, "resource_paused")
+                    raise
+                except Exception:
+                    current = video_store.get_video(video_id)
+                    if current is not None and current["status"] == "processing":
+                        video_store.set_status(video_id, "failed")
+                    raise
+                return {"status": "transcribed", "segment_count": transcript.segment_count,
+                        "committed": transcript.newly_saved}
+
+            def operation(update, should_cancel):
+                with frozen_selection(selection, allow_preparation=False):
+                    return transcribe(update, should_cancel)
 
             try:
                 job_id = jobs.submit(
@@ -3406,6 +3469,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                         "kind": "transcribe",
                         "video_id": video_id,
                         "options": options.model_dump(),
+                        "asr_selection": selection,
                     },
                 )
             except RuntimeError as exc:
@@ -3451,7 +3515,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def retry_batch(job_id: str) -> dict:
         return retry_batch_task(job_id)
 
-    def retry_batch_task(job_id: str, *, mcp_request=None) -> dict:
+    def retry_batch_task(job_id: str, *, mcp_request=None, asr_confirmation=None) -> dict:
         with jobs._lock:
             ensure_file_changes_allowed()
             row = provider.get().get_job(job_id)
@@ -3479,15 +3543,18 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             )
             state["api_error"] = ""
             # A UI retry must not inherit the original MCP operation identity.
-            state.pop("mcp_request", None)
-            new_id = submit_batch_state(state, options, restore=True, mcp_request=mcp_request)
+            if state.pop("mcp_request", None):
+                state.setdefault("asr_preparation_requires_consent", True)
+            new_id = submit_batch_state(state, options, restore=True, mcp_request=mcp_request,
+                                        asr_confirmation=asr_confirmation)
             return JobManager._row_payload(provider.get().get_job(new_id), provider.get())
 
     @api.post("/api/jobs/{job_id}/resume", status_code=202)
     def resume_job(job_id: str, payload: ResumePayload | None = None) -> dict[str, object]:
         return resume_job_task(job_id, payload)
 
-    def resume_job_task(job_id: str, payload: ResumePayload | None = None, *, mcp_request=None) -> dict[str, object]:
+    def resume_job_task(job_id: str, payload: ResumePayload | None = None, *, mcp_request=None,
+                        asr_confirmation=None) -> dict[str, object]:
         # The paused check, queue rebuild, submission and the old row's final
         # status are one critical section with cancel/delete/undo, or a paused
         # batch could be cancelled and deleted, then resumed from a stale
@@ -3503,7 +3570,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             skip = bool(payload and payload.skip_current)
             if request_data.get("kind") == "batch":
                 state = normalize_batch(request_data, provider.get())
-                state.pop("mcp_request", None)
+                if state.pop("mcp_request", None):
+                    state.setdefault("asr_preparation_requires_consent", True)
                 if skip:
                     index = state.get("current_index")
                     if index is None:
@@ -3513,14 +3581,15 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                         state["entries"][index]["status"] = "skipped"
                 if any(entry["status"] not in {"completed", "skipped", "failed"} for entry in state["entries"]):
                     new_id = submit_batch_state(state, options.model_copy(update={"force_retranscribe": False}),
-                                                restore=True, resume_from=job_id, mcp_request=mcp_request)
+                                                restore=True, resume_from=job_id, mcp_request=mcp_request,
+                                                asr_confirmation=asr_confirmation)
                     result = {"job_id": new_id, "status": "queued"}
                 else:
                     jobs.cancel(job_id)
                     return job_payload_or_404(job_id)
             elif request_data.get("kind") == "single" and not skip:
                 result = start_video_process(int(request_data["video_id"]), options, restore=True,
-                                             resume_from=job_id)
+                                             resume_from=job_id, asr_selection=request_data.get("asr_selection"))
             else:
                 raise HTTPException(status_code=400, detail="该任务没有可恢复的队列")
             provider.get().update_job(job_id, status="interrupted", stage="resumed", message="已创建续跑任务")
@@ -4308,10 +4377,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             ("high_recall", "medium_recall", "low_recall", "question_extraction", "strict_exam_intent")
         ] + [{"id": scheme["id"], "name": scheme["name"]}
              for scheme in provider.get().list_recall_schemes() if not scheme["archived"]],
-        "start": lambda payload, marker: start_batch(
-            BatchProcessPayload.model_validate(payload), mcp_request=marker),
-        "retry": lambda job_id, marker: retry_batch_task(job_id, mcp_request=marker),
-        "resume": lambda job_id, marker: resume_job_task(job_id, mcp_request=marker),
+        "start": lambda payload, marker, confirmation: start_batch(
+            BatchProcessPayload.model_validate(payload), mcp_request=marker, asr_confirmation=confirmation),
+        "retry": lambda job_id, marker, confirmation: retry_batch_task(
+            job_id, mcp_request=marker, asr_confirmation=confirmation),
+        "resume": lambda job_id, marker, confirmation: resume_job_task(
+            job_id, mcp_request=marker, asr_confirmation=confirmation),
     }
     api.state.course_batch_tools = batch_tools
     api.include_router(course_tools_router(provider, jobs, ensure_file_changes_allowed, batch=batch_tools))

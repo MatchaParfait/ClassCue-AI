@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, LoaderCircle, RefreshCw } from "lucide-react";
 import { getAiSettings, getAsrModelStatus, getAsrSelection, getStorageDirectories, getVideos } from "../api/client";
-import { asrStatusOptions } from "../hooks/useAsrStatus";
+import { asrModelReadiness, asrStatusOptions } from "../hooks/useAsrStatus";
 import { useNavigationLock, useUnsavedLeave } from "./UnsavedChanges";
 import { OnboardingSpotlight } from "./OnboardingSpotlight";
 import type { AsrModel } from "../types";
@@ -44,11 +44,7 @@ function saveState(key: string, value: GuideState) {
   try { window.localStorage?.setItem(key, JSON.stringify(value)); } catch { /* local state is optional */ }
 }
 function isModelReady(model: AsrModel | undefined) {
-  if (!model || model.downloaded !== true || model.active_job_kind) return false;
-  if (model.engine === "qwen") return model.qwen_ready === true;
-  if (model.engine === "firered") return model.aed_ready === true;
-  if (["paraformer", "dolphin"].includes(model.engine) && model.device === "gpu") return model.gpu_runtime_ready === true;
-  return true;
+  return asrModelReadiness(model) === true;
 }
 
 export function OnboardingGuide({ active, scope, onActiveChange }: Props) {

@@ -8,8 +8,11 @@ import sqlite3
 
 import pytest
 
+from classcue.video_transcription import execution as transcription_execution
+from classcue.video_transcription import media as transcription_media
 import classcue.asr_models as asr_models
 from classcue.core import SemanticSelection, TranscriptSegment
+from classcue.processing_control import ProcessingCancelled, ResourcePaused
 import classcue.transcriber as transcriber
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
@@ -34,13 +37,14 @@ def test_retranscription_replaces_results_and_records_model_after_success(video,
     store, video_id = video
     calls = []
 
-    def transcribe(_video, _audio, progress, model_id, **kwargs):
-        calls.append(model_id)
+    def transcribe(_video, _audio, *, asr_model_id, **kwargs):
+        calls.append(asr_model_id)
         assert store.get_segments(video_id)[0].text == "旧字幕"
         return [TranscriptSegment(1, 100, 2000, "单纯形法")], 5000
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
-    assert video_pipeline.retranscribe_video(store, video_id, "qwen3-asr-1.7b") == 1
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    result = transcription_execution.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
+    assert result.newly_saved and result.segment_count == 1
     assert calls == ["qwen3-asr-1.7b"]
     assert store.get_video(video_id)["transcription_model"] == "qwen3-asr-1.7b"
     assert store.get_video(video_id)["status"] == "transcribed"
@@ -52,10 +56,10 @@ def test_retranscription_replaces_results_and_records_model_after_success(video,
 
 def test_failed_retranscription_keeps_old_subtitles_markers_and_status(video, monkeypatch):
     store, video_id = video
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("ASR failed")))
     with pytest.raises(RuntimeError):
-        video_pipeline.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
+        transcription_execution.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
     assert store.get_video(video_id)["status"] == "review_ready"
     assert store.get_video(video_id)["transcription_model"] == "whisper-turbo"
     assert store.get_segments(video_id)[0].text == "旧字幕"
@@ -66,18 +70,18 @@ def test_failed_retranscription_keeps_old_subtitles_markers_and_status(video, mo
 def test_busy_video_cannot_be_retranscribed(video, monkeypatch):
     store, video_id = video
     store.set_status(video_id, "processing")
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args: pytest.fail("Busy video must not transcribe"))
     with pytest.raises(ValueError):
-        video_pipeline.retranscribe_video(store, video_id, "whisper-large-v3")
+        transcription_execution.retranscribe_video(store, video_id, "whisper-large-v3")
 
 
 def test_empty_retranscription_keeps_existing_results(video, monkeypatch):
     store, video_id = video
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args, **_kwargs: ([], 5000))
     with pytest.raises(ValueError):
-        video_pipeline.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
+        transcription_execution.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
     assert store.get_video(video_id)["status"] == "review_ready"
     assert store.get_segments(video_id)[0].text == "旧字幕"
     assert store.list_markers(video_id)[0]["review_status"] == "mastered"
@@ -88,10 +92,10 @@ def test_forced_processing_retranscribes_a_review_ready_video(video, monkeypatch
     calls = []
 
     def transcribe(*_args, **kwargs):
-        calls.append(_args[3])
+        calls.append(kwargs["asr_model_id"])
         return [TranscriptSegment(1, 100, 2000, "课程重点")], 5000
 
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback", transcribe)
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
     judge = SimpleNamespace(judge_semantic_chunk=lambda _chunk: SemanticSelection())
     assert video_pipeline.process_video_once(
         store, video_id, judge, asr_model_id="fireredasr2-aed", force_retranscribe=True,
@@ -104,7 +108,7 @@ def test_forced_processing_retranscribes_a_review_ready_video(video, monkeypatch
 
 def test_default_processing_does_not_replace_review_results(video, monkeypatch):
     store, video_id = video
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args, **_kwargs: pytest.fail("Must explicitly request replacement"))
     assert video_pipeline.process_video_once(
         store, video_id, object(), asr_model_id="fireredasr2-aed",
@@ -116,10 +120,10 @@ def test_cancelled_retranscription_preserves_previous_results(video, monkeypatch
     from classcue.processing_control import ProcessingCancelled
 
     store, video_id = video
-    monkeypatch.setattr(video_pipeline, "_transcribe_video_with_fallback",
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
                         lambda *_args, **_kwargs: ([TranscriptSegment(1, 0, 2000, "新字幕")], 5000))
     with pytest.raises(ProcessingCancelled):
-        video_pipeline.retranscribe_video(
+        transcription_execution.retranscribe_video(
             store, video_id, "fireredasr2-aed", should_stop=lambda: True,
         )
     assert store.get_video(video_id)["status"] == "review_ready"
@@ -127,11 +131,13 @@ def test_cancelled_retranscription_preserves_previous_results(video, monkeypatch
     assert store.list_markers(video_id)[0]["review_status"] == "mastered"
 
 
-def test_failed_database_replace_rolls_back_old_subtitles_and_markers(video):
+def test_failed_database_replace_rolls_back_old_subtitles_and_markers(video, monkeypatch):
     store, video_id = video
     duplicate_segments = [TranscriptSegment(1, 0, 1000, "新字幕"), TranscriptSegment(1, 1000, 2000, "重复编号")]
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", lambda *_a, **_k: (duplicate_segments, 5000))
     with pytest.raises(sqlite3.IntegrityError):
-        store.replace_transcript_for_reanalysis(video_id, duplicate_segments, "qwen3-asr-1.7b")
+        transcription_execution.retranscribe_video(store, video_id, "qwen3-asr-1.7b")
+    assert store.get_video(video_id)["status"] == "review_ready"
     assert store.get_video(video_id)["transcription_model"] == "whisper-turbo"
     assert store.get_segments(video_id)[0].text == "旧字幕"
     assert store.list_markers(video_id)[0]["review_status"] == "mastered"
@@ -148,22 +154,51 @@ def test_media_fallback_receives_same_selected_model(tmp_path, monkeypatch):
             raise RuntimeError("decode failed")
         return [], 1000
 
-    monkeypatch.setattr(video_pipeline, "transcribe_audio", transcribe)
-    monkeypatch.setattr(video_pipeline, "extract_audio", lambda _path, audio: audio.write_bytes(b"wav"))
-    video_pipeline._transcribe_video_with_fallback(
+    monkeypatch.setattr(transcription_media, "transcribe_audio", transcribe)
+    monkeypatch.setattr(transcription_media, "extract_audio", lambda _path, audio, **_: audio.write_bytes(b"wav"))
+    transcription_media.transcribe_video_audio(
         path, tmp_path / "audio.wav", asr_model_id="whisper-large-v3",
     )
     assert calls == ["whisper-large-v3", "whisper-large-v3"]
 
 
+@pytest.mark.parametrize("fallback_error", [ProcessingCancelled, ResourcePaused])
+def test_wav_fallback_preserves_job_control_errors_and_cleans_audio(tmp_path, monkeypatch, fallback_error):
+    video_path = tmp_path / "lesson.mp4"
+    wav_path = tmp_path / "lesson.wav"
+
+    def expected_stop():
+        return False
+
+    def extract(source, destination, *, should_stop):
+        assert source == video_path
+        assert should_stop is expected_stop
+        destination.write_bytes(b"synthetic wav")
+
+    def transcribe(source, **kwargs):
+        if source == video_path:
+            raise RuntimeError("synthetic decode error")
+        assert source == wav_path and wav_path.is_file()
+        raise fallback_error("synthetic interruption")
+
+    monkeypatch.setattr(transcription_media, "extract_audio", extract)
+    monkeypatch.setattr(transcription_media, "transcribe_audio", transcribe)
+
+    with pytest.raises(fallback_error, match="synthetic interruption"):
+        transcription_media.transcribe_video_audio(
+            video_path, wav_path, asr_model_id="whisper-turbo", should_stop=expected_stop,
+        )
+    assert not wav_path.exists()
+
+
 def test_setup_failure_does_not_retry_or_extract_wav(tmp_path, monkeypatch):
     path = tmp_path / "video.mp4"
     path.write_bytes(b"media")
-    monkeypatch.setattr(video_pipeline, "transcribe_audio",
+    monkeypatch.setattr(transcription_media, "transcribe_audio",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(transcriber.ASRSetupError("bad setup")))
-    monkeypatch.setattr(video_pipeline, "extract_audio", lambda *_args: pytest.fail("No WAV retry"))
+    monkeypatch.setattr(transcription_media, "extract_audio", lambda *_args: pytest.fail("No WAV retry"))
     with pytest.raises(transcriber.ASRSetupError):
-        video_pipeline._transcribe_video_with_fallback(path, tmp_path / "audio.wav")
+        transcription_media.transcribe_video_audio(path, tmp_path / "audio.wav")
 
 
 def test_whisper_is_loaded_from_managed_local_directory_and_reused(tmp_path, monkeypatch):

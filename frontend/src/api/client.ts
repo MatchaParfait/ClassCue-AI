@@ -505,6 +505,7 @@ function normalizeAsrModel(raw: unknown): AsrModel {
     selectable: pickBoolean(record, "selectable") ?? undefined,
     device: record.device === "cpu" ? "cpu" : record.device === "gpu" ? "gpu" : undefined,
     gpu_available: pickBoolean(record, "gpu_available") ?? undefined,
+    cpu_runtime_ready: pickBoolean(record, "cpu_runtime_ready"),
     gpu_runtime_ready: pickBoolean(record, "gpu_runtime_ready") ?? undefined,
     gpu_prepare_available: pickBoolean(record, "gpu_prepare_available") ?? undefined,
     gpu_unavailable_reason: pickString(record, "gpu_unavailable_reason"),
@@ -523,6 +524,7 @@ function normalizeAsrModel(raw: unknown): AsrModel {
     qwen_ready: record.qwen_ready == null && record.qwen_runtime_ready == null
       ? null
       : Boolean(record.qwen_ready ?? record.qwen_runtime_ready),
+    firered_runtime_ready: pickBoolean(record, "firered_runtime_ready"),
     aed_ready: pickBoolean(record, "aed_ready", "aed_runtime_ready", "aed_enabled"),
     supports_aed: pickBoolean(record, "supports_aed", "has_aed", "aed") ?? undefined,
     capabilities,

@@ -80,6 +80,7 @@ def test_formula_filter_is_forwarded_to_ai_and_does_not_replace_stored_subtitles
 
 
 def test_api_passes_keyword_formula_and_mode_to_processing_pipeline(tmp_path, monkeypatch):
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
     store = VideoStore(tmp_path / "video.db")
     video_id = store.create_video("hash", "lesson.mp4", "lesson.mp4", "lesson.wav", 3000)
     settings = SimpleNamespace(active_profile=api_main.ProviderProfile())
@@ -151,6 +152,7 @@ def test_single_job_snapshots_connection_before_its_worker_starts(tmp_path, monk
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: settings)
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda profile, _: f"{profile.model}-key")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda *_: None)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
     captured = []
 
     def create_judge(profile, key, *_args, **_kwargs):

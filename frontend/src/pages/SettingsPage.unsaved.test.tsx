@@ -23,8 +23,10 @@ beforeEach(() => {
     token_parameter: "max_tokens", json_mode: false, timeout_seconds: 120, max_retries: 5, has_api_key: true,
     connections: [{ id: "first", name: "测试连接", model: "saved-model", base_url: "https://fixture.test/v1", has_api_key: true }] };
   models = [
-    { id: "paraformer-large", name: "Paraformer", engine: "paraformer", selected: true, device: "gpu", gpu_available: true, downloaded: true, cache_size_bytes: 100 },
-    { id: "dolphin-small-cn", name: "Dolphin", engine: "dolphin", selected: false, device: "gpu", gpu_available: true, downloaded: true, cache_size_bytes: 100 },
+    { id: "paraformer-large", name: "Paraformer", engine: "paraformer", selected: true, device: "gpu",
+      cpu_runtime_ready: true, gpu_available: true, downloaded: true, cache_size_bytes: 100 },
+    { id: "dolphin-small-cn", name: "Dolphin", engine: "dolphin", selected: false, device: "gpu",
+      cpu_runtime_ready: true, gpu_available: true, downloaded: true, cache_size_bytes: 100 },
   ];
   storage = { library_id: "fixture", data_root: "D:/course", asr_storage_root: "D:/assets",
     media_storage_root: "D:/course", media_storage_bound: true, video_library_dir: "D:/course/videos",
@@ -96,6 +98,11 @@ async function leaveSettings() {
 async function openSettings(section: string) {
   await act(async () => { await router.navigate(`/settings?section=${section}`); });
 }
+const paraformerCpu = () => host.querySelector<HTMLInputElement>('[data-model-id="paraformer-large"] input[value="cpu"]');
+async function chooseParaformerCpu() {
+  await settle(() => expect(paraformerCpu()?.disabled).toBe(false));
+  await act(async () => paraformerCpu()!.click());
+}
 it("retains the AI draft across categories and retries a failed save only when leaving settings", async () => {
   await mount("ai"); await change("模型名称", "draft-model"); await change("API Key", "fixture-secret");
   await click("快捷键");
@@ -134,13 +141,12 @@ it("discards AI edits without saving, including a newly created connection", asy
 });
 it("guards ASR device changes and does not prompt again after saving", async () => {
   await mount("asr");
-  const cpu = () => host.querySelector<HTMLInputElement>('[data-model-id="paraformer-large"] input[value="cpu"]')!;
-  await act(async () => cpu().click()); await click("快捷键");
+  await chooseParaformerCpu(); await click("快捷键");
   expect(document.querySelector(".unsaved-dialog")).toBeNull();
-  await click("ASR 模型"); expect(cpu().checked).toBe(true);
+  await click("ASR 模型"); expect(paraformerCpu()?.checked).toBe(true);
   await click("快捷键"); await leaveSettings(); await click("放弃修改"); await openSettings("asr");
-  expect(cpu().checked).toBe(false); expect(api.selectAsrModel).not.toHaveBeenCalled();
-  await act(async () => cpu().click()); await click("快捷键"); await leaveSettings(); await click("保存并离开");
+  expect(paraformerCpu()?.checked).toBe(false); expect(api.selectAsrModel).not.toHaveBeenCalled();
+  await chooseParaformerCpu(); await click("快捷键"); await leaveSettings(); await click("保存并离开");
   expect(api.selectAsrModel).toHaveBeenCalledWith("paraformer-large", undefined, "cpu");
   expect(router.state.location.pathname).toBe("/"); expect(onSaved).not.toHaveBeenCalled();
   await openSettings("asr"); await leaveSettings(); expect(document.querySelector(".unsaved-dialog")).toBeNull();
@@ -179,8 +185,7 @@ it("saves drafts from several categories together when leaving the settings page
   await click("AI 服务"); await settle(() => expect(input("模型名称").value).toBe("saved-model"));
   await change("模型名称", "combined-model");
   await click("ASR 模型");
-  await settle(() => expect(host.querySelector('[data-model-id="paraformer-large"] input[value="cpu"]')).not.toBeNull());
-  await act(async () => host.querySelector<HTMLInputElement>('[data-model-id="paraformer-large"] input[value="cpu"]')!.click());
+  await chooseParaformerCpu();
   await click("快捷键");
   expect(document.querySelector(".unsaved-dialog")).toBeNull();
   expect(api.saveStorageDirectories).not.toHaveBeenCalled();
@@ -212,8 +217,7 @@ it("returns to the responsible category when continuing to edit after a hidden d
 it.each(["direct", "leaving"] as const)("protects other category drafts before an application data restart through %s confirmation", async entry => {
   await mount("storage"); await chooseDirectory("应用数据目录", "E:/new");
   await click("ASR 模型");
-  await settle(() => expect(host.querySelector('[data-model-id="paraformer-large"] input[value="cpu"]')).not.toBeNull());
-  await act(async () => host.querySelector<HTMLInputElement>('[data-model-id="paraformer-large"] input[value="cpu"]')!.click());
+  await chooseParaformerCpu();
   await click("AI 服务"); await settle(() => expect(input("模型名称").value).toBe("saved-model"));
   await change("模型名称", "draft-model");
   if (entry === "leaving") {

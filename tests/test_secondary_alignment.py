@@ -568,7 +568,7 @@ def test_prepared_only_never_downloads(monkeypatch, tmp_path):
     monkeypatch.setattr(transcriber, "model_operation", lambda _: nullcontext())
     monkeypatch.setattr(transcriber, "model_is_downloaded", lambda _: False)
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *args: pytest.fail("download attempted"))
-    with pytest.raises(transcriber.ASRSetupError, match="已准备"):
+    with pytest.raises(transcriber.ASRPreparationRequired, match="尚未准备好"):
         transcriber.transcribe_audio(tmp_path / "synthetic.wav", model_id="whisper-turbo", prepared_only=True)
 
 

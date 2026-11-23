@@ -45,7 +45,7 @@ import {
   WandSparkles,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ModelPreparationProgress } from "../components/ModelPreparationProgress";
 import { ModelDownloadControls } from "../components/ModelDownloadControls";
 import { ModelCleanupProgress } from "../components/ModelCleanupProgress";
@@ -78,7 +78,7 @@ import { ParaformerDeviceControls } from "../components/ParaformerDeviceControls
 import { StorageDirectoriesSection } from "../components/StorageDirectoriesSection";
 import { ApplicationDataSection } from "../components/ApplicationDataSection";
 import { CacheCleanupSection } from "../components/CacheCleanupSection";
-import { asrStatusOptions } from "../hooks/useAsrStatus";
+import { asrModelReadiness, asrStatusOptions } from "../hooks/useAsrStatus";
 import { useModalFocus } from "../hooks/useModalFocus";
 
 const DEFAULT_AI: AiSettings = {
@@ -284,6 +284,7 @@ function AsrSection({
   onError: (error: unknown) => void;
   onJob?: (id: string | number) => void;
 }) {
+  const statusId = useId();
   const queryClient = useQueryClient();
   const models = useMemo(() => allModels.filter((model) =>
     model.selectable !== false && model.engine !== "nano" && model.id !== "fun-asr-nano-2512",
@@ -320,18 +321,25 @@ function AsrSection({
     if (isFireRedModel(model)) return model.selected ? model.device ?? "gpu" : "gpu";
     // Keep an explicitly saved device; new selections prefer a usable CUDA runtime.
     if (model.selected && model.device) return model.device;
-    return model.gpu_available === true ? "gpu" : "cpu";
+    return asrModelReadiness(model, "gpu") === true ? "gpu" : "cpu";
   };
   const setDevice = (model: AsrModel, device: "gpu" | "cpu") => {
     setDeviceDrafts((previous) => ({ ...previous, [model.id]: device }));
   };
   const selectDevice = (model: AsrModel, device: "gpu" | "cpu") => {
+    if (!canSelect(model, device)) return;
     setSelectedId(model.id);
     setDevice(model, device);
   };
   const [preparingId, setPreparingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [operation, setOperation] = useState<{ modelId: string; jobId: string | number; kind: "preparing" | "deleting" | "cleaning_partial" | "cleaning_runtime" } | null>(null);
+  const canSelect = (model: AsrModel, device = deviceFor(model)) => {
+    const query = queryFor(model.id);
+    return !query?.isFetching && !query?.isError && operation?.modelId !== model.id
+      && preparingId !== model.id && deletingId !== model.id
+      && (!isFireRedModel(model) || device === "gpu") && asrModelReadiness(model, device) === true;
+  };
   const finishedJobs = useRef(new Set<string>());
   const moreModels = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -394,7 +402,7 @@ function AsrSection({
   }, [operationQuery.data, operation, onSuccess, onError, queryClient]);
 
   const saveSelection = async (leaving = false) => {
-    if (!selectedModel || unavailableDevice) throw new Error("请选择可用的 ASR 模型和处理设备。");
+    if (!selectedModel || !canSelect(selectedModel)) throw new Error("请先选择已准备好的转写模型。");
     if (selectionMutation.isPending) throw new Error("模型选择正在保存，请稍候。");
     await selectionMutation.mutateAsync({ modelId: selectedId, device: deviceFor(selectedModel) });
     setAcceptedSelection(`${selectedId}:${deviceFor(selectedModel)}`);
@@ -458,29 +466,35 @@ function AsrSection({
     const activeOperation = operation?.modelId === model.id ? operation : null;
     const unavailable = model.status === "preparing" || model.status === "deleting" || Boolean(activeOperation);
     const operationBusy = Boolean(operation || preparingId || deletingId || unavailable);
-    const modelReady = model.downloaded === true && !activeOperation && preparingId !== model.id
-      && model.download_state?.resumable !== true;
     const fireRed = isFireRedModel(model);
     const dualDevice = ["paraformer", "dolphin"].includes(model.engine);
+    const selectionDisabled = selectionMutation.isPending || !canSelect(model);
+    const selectionHint = asrStatusLabel(model, queryFor(model.id), deviceFor(model));
+    const modelStatusId = `${statusId}-${model.id}`;
+    const prepareDevices = (["cpu", "gpu"] as const).filter((device) => (
+      (device === "cpu" || model.gpu_prepare_available === true) && asrModelReadiness(model, device) !== true
+    ));
+    const modelReady = asrModelReadiness(model, deviceFor(model)) === true;
     const savedRuntime = model.selected && (!dualDevice || deviceFor(model) === (model.device ?? "cpu"));
     const profile = asrModelProfile(model);
     return (
       <article className={`asr-model-option${selected ? " selected" : ""}`} key={model.id} data-model-id={model.id}
-        data-selection-disabled={selectionMutation.isPending || undefined}
+        data-selection-disabled={selectionDisabled || undefined}
         onClick={(event) => {
-          if (selectionMutation.isPending || !(event.target instanceof Element)
+          if (selectionDisabled || !(event.target instanceof Element)
             || event.target.closest("button, a, input, label, select, textarea, summary, [role='button'], .model-preparation, .model-download-controls")
             || window.getSelection()?.isCollapsed === false) return;
           setSelectedId(model.id);
           event.currentTarget.querySelector<HTMLInputElement>('input[name="asr-model"]')?.focus({ preventScroll: true });
         }}>
-        <label className="asr-model-main">
-          <input type="radio" name="asr-model" checked={selected} disabled={selectionMutation.isPending} onChange={() => setSelectedId(model.id)} />
+        <label className="asr-model-main" title={selectionDisabled && selectionHint === "未准备" ? "请先准备模型，完成后即可选择" : undefined}>
+          <input type="radio" name="asr-model" checked={selected} disabled={selectionDisabled} aria-describedby={modelStatusId}
+            onChange={() => { if (!selectionDisabled) setSelectedId(model.id); }} />
           <span><strong>{asrModelName(model)}</strong></span>
           {selected && <CheckCircle2 className="asr-selected-icon" size={18} />}
         </label>
         <dl className="asr-model-meta">
-          <div><dt>状态</dt><dd role="status">{activeOperation ? activeOperation.kind === "preparing" ? "准备中" : "清理中" : asrStatusLabel(model, queryFor(model.id))}</dd></div>
+          <div><dt>状态</dt><dd id={modelStatusId} role="status">{activeOperation ? activeOperation.kind === "preparing" ? "准备中" : "清理中" : selectionHint}</dd></div>
           <div><dt>缓存</dt><dd>{formatBytes(model.cache_size_bytes)}</dd></div>
         </dl>
         {profile ? <div className="asr-model-features">
@@ -502,10 +516,12 @@ function AsrSection({
             <GpuDeviceStatus model={model} />
           </div>
         </>}
-        {fireRed && <FireRedDeviceControls model={model} device={deviceFor(model)} onChange={(value) => setDevice(model, value)}
+        {fireRed && <FireRedDeviceControls model={model} device={deviceFor(model)}
+          disabled={selectionMutation.isPending || !canSelect(model, "gpu")} onChange={(value) => setDevice(model, value)}
           onSelect={(value) => selectDevice(model, value)} />}
         {(model.engine === "paraformer" || model.engine === "dolphin") && <ParaformerDeviceControls
-          device={deviceFor(model)} model={model} onChange={(value) => setDevice(model, value)}
+          device={deviceFor(model)} model={model} canSelect={(value) => !selectionMutation.isPending && canSelect(model, value)}
+          onChange={(value) => setDevice(model, value)}
           onSelect={(value) => selectDevice(model, value)} />}
         {model.error_message && <p className="asr-error">{model.error_message}</p>}
         {activeOperation?.kind === "preparing" && <ModelPreparationProgress job={operationQuery.data} connectionError={operationQuery.isError} />}
@@ -523,16 +539,15 @@ function AsrSection({
             onClick={() => void refreshModels([model])}><RefreshCw size={14} /></button>
         </div>}
         <div className="asr-model-actions">
-          {(modelReady || !model.download_state || model.download_state.resumable === false || Boolean(activeOperation)) && <button className="secondary-button compact" type="button" disabled={operationBusy || modelReady} title={modelReady ? "模型已准备，无需重复操作" : undefined} onClick={() => void prepare(model)}>
+          {(!dualDevice || modelReady && !prepareDevices.length) && (modelReady || model.download_state?.resumable !== true || Boolean(activeOperation)) && <button className="secondary-button compact" type="button" disabled={operationBusy || modelReady} title={modelReady ? "模型已准备，无需重复操作" : undefined} onClick={() => void prepare(model)}>
             {modelReady ? <CheckCircle2 size={14} /> : preparingId === model.id || activeOperation?.kind === "preparing" ? <LoaderCircle className="spin" size={14} /> : <WandSparkles size={14} />} {modelReady ? "模型已准备" : "准备模型"}
           </button>}
-          {(model.engine === "paraformer" || model.engine === "dolphin") && !model.gpu_runtime_ready && (
-            <button className="secondary-button compact" type="button"
-              disabled={!model.gpu_prepare_available || operationBusy}
-              onClick={() => void prepare(model, "gpu")}>
-              <WandSparkles size={14} /> 准备 GPU 环境
+          {dualDevice && model.download_state?.resumable !== true && prepareDevices.map((device) => (
+            <button key={device} className="secondary-button compact" type="button"
+              disabled={operationBusy} onClick={() => void prepare(model, device)}>
+              <WandSparkles size={14} /> 准备模型（{device.toUpperCase()}）
             </button>
-          )}
+          ))}
           <button className="icon-button danger-icon" type="button" title="清理模型缓存" aria-label={`清理${model.name || model.id}缓存`} disabled={(!model.downloaded && !(model.cache_size_bytes && model.cache_size_bytes > 0)) || model.selected || operationBusy} onClick={() => void remove(model)}>
             {deletingId === model.id || activeOperation?.kind === "deleting" ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
           </button>
@@ -549,11 +564,6 @@ function AsrSection({
   const selectedDevice = selectedModel ? deviceFor(selectedModel) : undefined;
   const savedDevice = savedModel ? savedModel.device ?? (isFireRedModel(savedModel) ? "gpu" : "cpu") : undefined;
   const hasDeviceChoice = selectedModel && (isFireRedModel(selectedModel) || selectedModel.engine === "paraformer" || selectedModel.engine === "dolphin");
-  const unavailableDevice = selectedModel && (
-    (isFireRedModel(selectedModel) && selectedDevice !== "gpu")
-    || ((selectedModel.engine === "paraformer" || selectedModel.engine === "dolphin")
-      && selectedDevice === "gpu" && selectedModel.gpu_available !== true)
-  );
   const selectionUnchanged = selectedId === savedModel?.id
     && (!hasDeviceChoice || selectedDevice === savedDevice);
 
@@ -597,7 +607,7 @@ function AsrSection({
           <p className="asr-benchmark-note">耗时为 60 分钟视频的参考值，含按相对速度换算的数据；实际表现随硬件和录音条件变化。</p>
           <div className="settings-action-row">
             <button className="primary-button" type="button" disabled={!selectedModel || selectionMutation.isPending
-              || Boolean(unavailableDevice) || selectionUnchanged} onClick={() => void saveSelection().catch(() => undefined)}>
+              || !canSelect(selectedModel) || selectionUnchanged} onClick={() => void saveSelection().catch(() => undefined)}>
               {selectionMutation.isPending ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />} 保存模型选择
             </button>
             {selectedModel && <span className="asr-current-choice">当前选择：<strong>{asrModelName(selectedModel)}</strong></span>}
@@ -988,12 +998,13 @@ function SettingsError({ label }: { label: string }) {
   return <div className="settings-error"><XCircle size={18} /> {label}</div>;
 }
 
-function asrStatusLabel(model: AsrModel, query?: { isFetching: boolean; isError: boolean }): string {
+function asrStatusLabel(model: AsrModel, query?: { isFetching: boolean; isError: boolean }, device = model.device): string {
   if (model.download_state?.resumable !== false) {
     if (model.download_state?.status === "paused") return "下载已暂停";
     if (model.download_state?.status === "interrupted") return "准备未完成";
   }
-  const previous = model.downloaded == null ? "" : model.downloaded ? "已下载" : "未准备";
+  const ready = asrModelReadiness(model, device);
+  const previous = ready === undefined ? "" : ready ? "已准备" : "未准备";
   if (query?.isFetching) return previous ? `${previous} · 检查中` : "检查中";
   if (query?.isError) return previous ? `${previous} · 上次结果` : "检查失败";
   if (model.inspection_status === "cached") return previous ? `${previous} · 上次结果` : "尚未检查";

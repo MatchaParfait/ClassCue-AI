@@ -50,7 +50,7 @@ Git 保留被忽略的文件并不保证依赖已经同步或旧数据库已经�
 
 桌面正常运行由 API 直接提供构建后的页面，无需启动 Node/Vite。`scripts/启动本地前端.cmd` 保留浏览器与 Vite 开发入口，仅用于源码开发，不随用户发行包分发；首次需在 `frontend` 执行 `npm install`。端口默认 API `8765`、开发前端 `5173`，已有运行记录时沿用记录。旧版 Streamlit 仍可通过 `scripts/bootstrap.ps1` / `scripts/start_app.py` 启动。
 
-首次准备需要联网，通常会下载数百 MB 的 Python 和依赖。模型选择本身不会下载；点击“下载 / 准备所选模型”或第一次使用该模型转写时，才下载所选模型。默认使用 Whisper `turbo`。自动运行环境保存在项目内的 `.runtime`，不会修改系统 Python、PyCharm 解释器或开发用 `.venv`。
+首次准备需要联网，通常会下载数百 MB 的 Python 和依赖。网页和桌面在 ASR 设置中通过「准备模型」补齐所选设备需要的文件和依赖，准备成功后即可选择并保存。默认模型是 Whisper `turbo`。运行环境保存在项目内的 `.runtime`，不会修改系统 Python、PyCharm 解释器或开发用 `.venv`。
 
 ## 更新与公告
 
@@ -98,7 +98,9 @@ Git 保留被忽略的文件并不保证依赖已经同步或旧数据库已经�
 
 ## 系统要求
 
-当前项目面向 64 位 Windows 10/11。一键启动会自行准备 Python 3.12。GPU 模式需要兼容的 NVIDIA 驱动；GPU 不可用时自动使用 CPU。
+当前项目面向 64 位 Windows 10/11。一键启动会自行准备 Python 3.12。
+GPU 模式需要兼容的 NVIDIA 驱动，设备选择与回退规则按各 ASR 模型执行，
+不能将某个模型的行为理解为所有模型都会自动切到 CPU。
 
 ## 开发环境
 
@@ -278,13 +280,13 @@ python -m classcue.batch_process --videos "D:\课堂视频" --base-url "https://
 | Paraformer-large（BiCIF） | 独立 FunASR / PyTorch CPU 或 CUDA 工作进程 | BiCIF 原生字词时间戳 |
 | Dolphin 中文 small（CTC） | 独立官方 Dolphin / PyTorch CPU 或 CUDA 工作进程 | 官方已训练 CTC 字词对齐 |
 
-- 不预先下载全部模型；下载中断可以重新准备，只有完整下载才标记为“已下载”。
+- 模型和所用设备准备完成后显示「已准备」，下载中断可以继续准备。
 - 所有可选 ASR 模型默认从 ModelScope 下载，不需要先连接 Hugging Face。Whisper / Qwen 使用同名仓库并逐文件校验大小和 SHA-256，同时检查 Qwen 分片索引；FireRed 使用官方 ModelScope 仓库。全部组件成功后才标记就绪。Whisper / Qwen / FireRed 仅在 ModelScope 失败时尝试 Hugging Face 备用源；两个源均不可达时显示失败原因，不自动配置代理或使用第三方 HF 镜像。
 - 下载失败留下的部分缓存也可以在设置页清理。模型任务期间禁用重复提交，任务消息显示当前来源与文件；aria2 下载时准备百分比按已校验文件更新，大文件传输期间可能暂时不变。原始实机实验记录不随公开源码分发。
 - Paraformer CPU 使用官方 BiCIF 时间戳增强权重和 FSMN-VAD，独立环境只安装 CPU 版 PyTorch，并屏蔽 CUDA。音频分块解码到临时 WAV，VAD 使用官方离线文件调用，只接收完整语音区间；结束静音阈值为 800 毫秒，最长语音段 30 秒在模型构建时设置。ASR 按片段长度稳定排序组批，不合并或重切原片段，每批实际处理最多 4 个语音片段，默认使用 16 个 CPU 计算线程；不加载标点、说话人或语言模型。识别后按原片段索引恢复字幕顺序和连续编号，字词时间戳映射回原视频时间轴，缺失或无效时拒绝生成字幕。基准脚本可用 `--batch-order time` 对照原时间顺序组批。模型 ID 为 `paraformer-large-cpu`，不是 Hugging Face 普通版 `paraformer-zh`。
-- Paraformer 现在可以在设置页选择 CPU / GPU，默认仍为 CPU，原模型 ID 和权重缓存保持兼容。GPU 使用单独的 `paraformer-gpu` 环境（PyTorch 2.7.1 + CUDA 12.8），不覆盖 `paraformer-cpu` 环境。CUDA 未通过 GPU 环境中的实际张量分配与同步检查时，页面禁用 GPU，后端也拒绝保存 GPU 选择；GPU ASR 推理失败不会静默降级到 CPU。首次点击“准备 GPU 环境”只准备依赖，不更改已保存的设备。设备切换后工作进程重建，ASR 加载到所选设备，FSMN-VAD 固定在 CPU，以避免逐帧 CUDA 标量读取；权重、切分阈值和原生 BiCIF 时间戳保持不变。
+- Paraformer 现在可以在设置页选择 CPU / GPU，默认仍为 CPU，原模型 ID 和权重缓存保持兼容。GPU 使用单独的 `paraformer-gpu` 环境（PyTorch 2.7.1 + CUDA 12.8），不覆盖 `paraformer-cpu` 环境。CUDA 未通过 GPU 环境中的实际张量分配与同步检查时，页面禁用 GPU，后端也拒绝保存 GPU 选择；GPU ASR 推理失败不会静默降级到 CPU。「准备模型（GPU）」补齐所需文件与依赖，准备成功后可主动选择并保存。设备切换后工作进程重建，ASR 加载到所选设备，FSMN-VAD 固定在 CPU，以避免逐帧 CUDA 标量读取；权重、切分阈值和原生 BiCIF 时间戳保持不变。
 - Paraformer GPU 默认参考 Qwen 按原生总显存选档，不使用当前空闲显存或共享显存：至少 3 GiB 使用 BS16，2 GiB 至不足 3 GiB 使用 BS8，低于 2 GiB 或容量检测失败时禁止 GPU 选择，CPU 默认 BS4。分档沿用 64 MiB 容量预留容差；2/3 GiB 显卡尚未实机验证。每个视频任务重新选档；仅真实 CUDA OOM 才按 BS16 → 8 → 4 → 2 → 1 有限降级，重试失败批次并保留当前任务的低档。BS1 仍失败时进入资源暂停，不切换设备或精度。模型加载 OOM 只清理并重试一次；显式传入的 BS 保留作为手动测试参数。暂停后继续会重新处理当前未完成的视频，尚未新增视频内持久化检查点。
-- 接口：`PUT /api/asr/selection` 接受 `{"model_id":"paraformer-large-cpu","paraformer_device":"cpu"}` 或 `"gpu"`；模型状态返回 `device`、`gpu_available`、`gpu_runtime_ready`、`gpu_prepare_available` 和 `gpu_name`。可通过 `POST /api/asr/models/paraformer-large-cpu/prepare?device=gpu` 单独准备 GPU 环境。默认 VAD 使用 CPU。单文件 VAD 的实际批次仍为 1，不随 ASR 的 BS 增大而并行处理内部计算块。
+- 接口：`PUT /api/asr/selection` 接受 `{"model_id":"paraformer-large-cpu","paraformer_device":"cpu"}` 或 `"gpu"`；模型状态分别返回 `cpu_runtime_ready` 与 `gpu_runtime_ready`，完整检查另报 `gpu_available`、`gpu_prepare_available` 和 `gpu_name`。可通过 `POST /api/asr/models/paraformer-large-cpu/prepare?device=gpu` 准备 GPU 模式。默认 VAD 使用 CPU。单文件 VAD 的实际批次仍为 1，不随 ASR 的 BS 增大而并行处理内部计算块。
 - 权重统一保存在 `models/asr/<模型标识>/`，Qwen 识别模型和时间对齐模型一起准备、一起清除。
 - 磁盘空间不足时可在本机 `data/asr_storage.json` 配置 `{"storage_root": "D:\\codex-models\\classroom-agent"}`，将权重和 Qwen/FireRed 环境及依赖缓存放到该专用目录下。此配置不提交到 Git，不会移动已有文件；使用过其他位置的模型需回到原位置清除。目录必须是绝对路径且不能经过链接或联接。
 - “模型缓存”中可选择清除对象并确认；正在下载或转写的模型不能清除。
