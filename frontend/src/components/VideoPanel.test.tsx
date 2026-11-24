@@ -205,6 +205,8 @@ it("waits for persistent history before restoring and never replaces it with the
   render(true, 23_180);
   expect(videoRef.current!.currentTime).toBe(23.18);
   videoRef.current!.currentTime = 25;
+  render(true, 40_000);
+  expect(videoRef.current!.currentTime).toBe(25);
   act(() => videoRef.current!.dispatchEvent(new Event("pause")));
   expect(save).toHaveBeenLastCalledWith(25, 60);
   act(() => window.dispatchEvent(new Event("pagehide")));
