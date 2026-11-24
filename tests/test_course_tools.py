@@ -13,6 +13,7 @@ from classcue.video_transcription import media as transcription_media
 import classcue.course_tools as tools
 from classcue.core import TranscriptSegment
 from classcue.course_connection import connection_token
+from classcue.course_identity import create as create_course_identity
 from classcue.course_tools import CourseTools, SCHEMAS
 from classcue.study_courses import StudyCourseStore
 from classcue.video_store import VideoStore
@@ -116,6 +117,33 @@ def test_folder_course_root_and_search_share_recursive_scope(fixture):
     assert [i["video_id"] for i in root["items"]] == [outside]
     assert call(f, "search_subtitles", query="不存在")["total"] == 0
     assert call(f, "list_videos", subtitle_status="missing")["items"] == []
+
+
+def test_course_identity_bootstraps_without_study_materials(tmp_path, monkeypatch):
+    monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "app")
+    monkeypatch.setattr("classcue.study_materials.initialize_study_materials", lambda _db: None)
+    store = VideoStore(tmp_path / "library" / "project.db")
+    parent = store.create_folder("旧课程名")
+    child = store.create_folder("第二章", parent)
+    with store.connect() as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE name='study_documents'").fetchone() is None
+        db.execute("BEGIN IMMEDIATE")
+        course_id = create_course_identity(db, folder_id=parent)
+    store.update_folder(parent, "新课程名")
+    with store.connect() as db:
+        assert db.execute("SELECT name FROM study_courses WHERE id=?", (course_id,)).fetchone()["name"] == "新课程名"
+
+    app = api_main.create_app(store)
+    with TestClient(app):
+        service = CourseTools(app.state.jobs.provider, app.state.jobs, ensure_changes=lambda: None,
+                              origin="http://127.0.0.1:9999")
+        f = SimpleNamespace(store=store, service=service, root=tmp_path)
+        lecture = video(f, "课程视频", child, "第三范式")
+        courses = call(f, "list_courses", query="新课程名")["items"]
+        assert [row["course_id"] for row in courses] == [course_id, f"folder:{child}"]
+        assert [row["video_id"] for row in call(f, "list_videos", course_id=course_id)["items"]] == [lecture]
+        results = call(f, "search_library", course_id=course_id, query="第三范式", sources=["subtitles"])
+        assert [(row["video_id"], row["folder_path"]) for row in results["items"]] == [(lecture, "新课程名 / 第二章")]
 
 
 def test_read_bounded_continuation_and_changed_subtitles(fixture):

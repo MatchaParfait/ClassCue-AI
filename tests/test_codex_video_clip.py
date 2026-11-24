@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import sqlite3
 from io import BytesIO
 from pathlib import Path
 
@@ -90,6 +91,7 @@ def test_empty_subtitles_cannot_start_a_discussion(clip):
 def test_snapshot_keeps_teacher_text_image_order_and_original_times(clip):
     value = snapshot(clip)
     assert value["source_kind"] == "video_clip"
+    assert value["course_id"] == "unfiled-synthetic"
     assert value["course_name"] == "视频片段"
     assert value["content"][0]["type"] == "text"
     assert "00:00:15.000 - 00:00:30.000" in value["content"][0]["text"]
@@ -98,16 +100,32 @@ def test_snapshot_keeps_teacher_text_image_order_and_original_times(clip):
     assert snapshot(clip, slide_ids=[])["content"][0]["text"].endswith("不推测未提供的画面。")
 
 
-def test_nested_video_reuses_existing_course_identity(clip):
+def test_nested_video_reuses_existing_course_identity_without_reading_materials(clip, monkeypatch):
     from classcue.study_courses import StudyCourseStore
     store, video_id, _ = clip
     folder = store.create_folder("合成课程")
     course = StudyCourseStore(store).create(folder_id=folder)
     nested = store.create_folder("第二章", folder)
     store.set_video_folder(video_id, nested)
+    connect = store.connect
+
+    def check_read(action, table, *_):
+        if action == sqlite3.SQLITE_READ and table in {"study_documents", "study_questions"}:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def connect_without_material_reads():
+        db = connect()
+        db.set_authorizer(check_read)
+        return db
+
+    monkeypatch.setattr(store, "connect", connect_without_material_reads)
     value = snapshot(clip)
     assert value["course_id"] == course["id"]
+    assert value["course_name"] == "合成课程"
     assert value["document_id"] == f"video-{video_id}"
+    assert "教师原话" in value["content"][0]["text"]
+    assert value["content"][1]["type"] == "image"
 
 
 def test_reextracting_identical_slides_changes_preview_token_but_keeps_discussion_identity(clip):

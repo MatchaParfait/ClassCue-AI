@@ -26,8 +26,8 @@ def encode(value):
 
 
 def initialize_study_materials(db):
-    from classcue.study_courses import initialize_courses
-    initialize_courses(db)
+    from classcue.study_courses import initialize_course_questions
+    initialize_course_questions(db)
     db.execute("""CREATE TABLE IF NOT EXISTS study_documents (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, format TEXT NOT NULL, resource TEXT NOT NULL,
         sha256 TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'ready', reason TEXT NOT NULL DEFAULT '',

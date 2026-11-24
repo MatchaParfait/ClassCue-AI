@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from classcue import course_identity
 from classcue.asr_models import frozen_selection, selection_snapshot, get_model, require_firered_gpu
 from classcue.diagnostics import redact_text
 from classcue.library_search.unified import LibrarySearch, search_library
@@ -311,10 +312,9 @@ class CourseTools:
             folder_id = int(value)
         else:
             with self.store.connect() as db:
-                row = db.execute("SELECT folder_id FROM study_courses WHERE id=?", (course_id,)).fetchone()
-            if row is None or row["folder_id"] is None:
+                folder_id = course_identity.folder_for_course(db, course_id)
+            if folder_id is None:
                 raise KeyError("课程不存在或尚未绑定视频文件夹")
-            folder_id = row["folder_id"]
         if not self.store.get_folder(folder_id):
             raise KeyError("课程文件夹不存在")
         return folder_id
@@ -372,9 +372,7 @@ class CourseTools:
 
     def list_courses(self, args):
         with self.store.connect() as db:
-            folders = db.execute(
-                "SELECT f.id,f.name,f.parent_id,c.id course_id FROM video_folders f "
-                "LEFT JOIN study_courses c ON c.folder_id=f.id ORDER BY f.library_order,f.id").fetchall()
+            folders = course_identity.folders(db)
         by_id = {row["id"]: row for row in folders}
         items = []
         for row in folders:

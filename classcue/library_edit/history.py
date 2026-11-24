@@ -12,6 +12,7 @@ import sqlite3
 from typing import Callable, TYPE_CHECKING
 import uuid
 
+from classcue.course_identity import bindings_for_folders, restore_bindings
 from classcue.library_edit import recovery
 
 if TYPE_CHECKING:
@@ -139,17 +140,6 @@ class LibraryEdits:
             ORDER BY tree.depth DESC, f.id
             """, (int(folder_id),),
         ).fetchall()]
-
-    def _folder_course_bindings(
-        self, connection: sqlite3.Connection, folder_ids: list[int],
-    ) -> list[dict[str, object]]:
-        if not folder_ids:
-            return []
-        return self._json_rows(
-            connection,
-            f"SELECT id, folder_id FROM study_courses WHERE folder_id IN ({','.join('?' for _ in folder_ids)}) ORDER BY id",
-            tuple(folder_ids),
-        )
 
     def recover_pending_recycle(self) -> None:
         with self.recovery.lock():
@@ -282,7 +272,7 @@ class LibraryEdits:
                     connection, video_ids, selection.get("secondary_owner_id") if selection else None,
                 )
                 snapshot = self._recycle_snapshot(connection, video_ids, folder_ids)
-                course_bindings = self._folder_course_bindings(connection, folder_ids)
+                course_bindings = bindings_for_folders(connection, folder_ids)
                 if not snapshot["videos"] and not snapshot["folders"]:
                     raise ValueError("要删除的内容不存在")
                 label = (snapshot["folders"][-1]["name"] if snapshot["folders"]
@@ -636,7 +626,8 @@ class LibraryEdits:
         folders = sorted(folder_rows, key=lambda item: (folder_depth(item), int(item["id"])))
         self._insert_rows(connection, "video_folders", folders)
         self._insert_rows(connection, "videos", payload.get("videos", []))
-        warnings = self._restore_course_bindings(connection, payload.get("course_bindings", []))
+        bindings_skipped = restore_bindings(connection, payload.get("course_bindings", []))
+        warnings = ["部分原课程绑定未恢复，已保留现有绑定"] if bindings_skipped else []
         related = payload.get("related", {})
         for table in (
             "video_transcript_segments", "video_keyword_hits", "video_markers",
@@ -688,25 +679,13 @@ class LibraryEdits:
                 "snapshot": self._recycle_snapshot(
                     connection, [item["id"] for item in payload.get("videos", [])],
                     [item["id"] for item in payload.get("folders", [])]),
-                "course_bindings": self._folder_course_bindings(
+                "course_bindings": bindings_for_folders(
                     connection, [item["id"] for item in payload.get("folders", [])]),
                 "tree_video_ids": self._tree_video_ids(connection, [item["id"] for item in folders]),
                 "files": restored_files,
             }, ensure_ascii=False)),
         )
         return warnings
-
-    @staticmethod
-    def _restore_course_bindings(connection: sqlite3.Connection, bindings: list[dict]) -> list[str]:
-        skipped = False
-        for binding in bindings:
-            result = connection.execute(
-                "UPDATE study_courses SET folder_id = ? WHERE id = ? AND folder_id IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM study_courses WHERE folder_id = ?)",
-                (binding["folder_id"], binding["id"], binding["folder_id"]),
-            )
-            skipped = skipped or result.rowcount == 0
-        return ["部分原课程绑定未恢复，已保留现有绑定"] if skipped else []
 
     def latest_recycle(self) -> dict[str, object] | None:
         with self.connect() as connection:

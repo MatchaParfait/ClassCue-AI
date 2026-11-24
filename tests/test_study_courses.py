@@ -9,6 +9,7 @@ from PIL import Image
 import pytest
 
 from api.main import create_app
+from classcue.course_identity import initialize as initialize_course_identity
 from classcue.dsh_bridge import DshBridge, study_snapshot
 from classcue.dsh_pipe import BridgeFailure
 from classcue.question_captures import QuestionCaptures
@@ -71,6 +72,31 @@ def test_course_identity_binds_folder_and_survives_rename_delete_restart(courses
     assert StudyMaterialStore(courses.store).document(doc["id"])["course_id"] == course["id"]
     target = courses.store.create_folder("重建课程")
     assert restarted.bind(course["id"], target)["id"] == course["id"]
+
+
+def test_rebinding_rolls_back_when_course_material_counts_cannot_be_read(courses, monkeypatch):
+    original = courses.create(name="原课程")
+    target = courses.store.create_folder("新课程文件夹")
+    connect = courses.store.connect
+
+    def check_read(action, table, *_):
+        if action == sqlite3.SQLITE_READ and table in {"study_documents", "study_questions"}:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def connect_without_material_reads():
+        db = connect()
+        db.set_authorizer(check_read)
+        return db
+
+    with monkeypatch.context() as patch:
+        patch.setattr(courses.store, "connect", connect_without_material_reads)
+        with pytest.raises(sqlite3.DatabaseError, match="access to study_(documents|questions)"):
+            courses.bind(original["id"], target)
+
+    assert courses.course(original["id"]) == original
+    rebound = courses.bind(original["id"], target)
+    assert rebound == {**original, "folder_id": target, "name": "新课程文件夹"}
 
 
 def test_nested_courses_have_one_nearest_owner_and_different_ids_even_same_name(courses, tmp_path):
@@ -173,6 +199,7 @@ def test_legacy_schema_upgrade_preserves_documents_as_unassigned(tmp_path):
             id TEXT PRIMARY KEY,name TEXT,format TEXT,resource TEXT,sha256 TEXT,state TEXT,reason TEXT,
             page_count INTEGER,reading_json TEXT,deleted INTEGER,created_at TEXT)""")
         db.execute("INSERT INTO study_documents VALUES('old','old.pdf','pdf','old/original.pdf','hash','ready','',2,'{}',0,'2026-01-01')")
+        initialize_course_identity(db)
         initialize_study_materials(db)
         initialize_study_materials(db)
         row = db.execute("SELECT id,resource,course_id FROM study_documents").fetchone()

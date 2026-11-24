@@ -1,8 +1,13 @@
-"""Course ownership shared by document questions, video examples and DSH."""
+"""Read course material counts and adapt document and video questions.
+
+读取课程资料计数，并适配文档题目与视频例题。
+"""
 
 from __future__ import annotations
 
 from uuid import uuid4
+
+from classcue import course_identity
 
 
 COURSE_SELECT = """SELECT c.*,
@@ -11,14 +16,7 @@ COURSE_SELECT = """SELECT c.*,
      WHERE d.course_id=c.id AND d.deleted=0 AND q.deleted=0) question_count FROM study_courses c"""
 
 
-def initialize_courses(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS study_courses (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL,
-        folder_id INTEGER UNIQUE REFERENCES video_folders(id) ON DELETE SET NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS study_course_folder_name
-        AFTER UPDATE OF name ON video_folders
-        BEGIN UPDATE study_courses SET name=NEW.name WHERE folder_id=NEW.id; END""")
+def initialize_course_questions(db):
     db.execute("""CREATE TABLE IF NOT EXISTS course_questions (
         id TEXT PRIMARY KEY, source_kind TEXT NOT NULL CHECK(source_kind IN ('document','video')),
         source_id TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '',
@@ -31,10 +29,7 @@ class StudyCourseStore:
 
     def folders(self):
         with self.store.connect() as db:
-            rows = db.execute("""SELECT f.id,f.name,f.parent_id,c.id course_id
-                FROM video_folders f LEFT JOIN study_courses c ON c.folder_id=f.id
-                ORDER BY f.library_order,f.id""").fetchall()
-        return [dict(row) for row in rows]
+            return course_identity.folders(db)
 
     def courses(self):
         with self.store.connect() as db:
@@ -43,7 +38,11 @@ class StudyCourseStore:
 
     def course(self, course_id):
         with self.store.connect() as db:
-            row = db.execute(COURSE_SELECT + " WHERE c.id=?", (course_id,)).fetchone()
+            return self._course_with_counts(db, course_id)
+
+    @staticmethod
+    def _course_with_counts(db, course_id):
+        row = db.execute(COURSE_SELECT + " WHERE c.id=?", (course_id,)).fetchone()
         if row is None:
             raise KeyError("课程资料夹不存在")
         return dict(row)
@@ -51,44 +50,19 @@ class StudyCourseStore:
     def create(self, *, folder_id=None, name=""):
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if folder_id is not None:
-                existing = db.execute("SELECT id FROM study_courses WHERE folder_id=?", (folder_id,)).fetchone()
-                if existing:
-                    return self.course(existing["id"])
-                folder = db.execute("SELECT name FROM video_folders WHERE id=?", (folder_id,)).fetchone()
-                if folder is None:
-                    raise KeyError("课程视频文件夹不存在")
-                name = folder["name"]
-            else:
-                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 240:
-                    raise ValueError("课程名称需要 1 至 240 个字符")
-                name = name.strip()
-                order = db.execute("SELECT COALESCE(MAX(library_order),-1)+1 FROM video_folders WHERE parent_id IS NULL").fetchone()[0]
-                folder_id = db.execute("INSERT INTO video_folders(name,library_order) VALUES(?,?)", (name, order)).lastrowid
-            course_id = uuid4().hex
-            db.execute("INSERT INTO study_courses(id,name,folder_id) VALUES(?,?,?)", (course_id, name, folder_id))
+            course_id = course_identity.create(db, folder_id=folder_id, name=name)
         return self.course(course_id)
 
     def bind(self, course_id, folder_id):
-        self.course(course_id)
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            folder = db.execute("SELECT name FROM video_folders WHERE id=?", (folder_id,)).fetchone()
-            if folder is None:
-                raise KeyError("视频文件夹不存在")
-            owner = db.execute("SELECT id FROM study_courses WHERE folder_id=?", (folder_id,)).fetchone()
-            if owner and owner["id"] != course_id:
-                raise ValueError("此视频文件夹已绑定另一门课程")
-            db.execute("UPDATE study_courses SET folder_id=?,name=? WHERE id=?", (folder_id, folder["name"], course_id))
-        return self.course(course_id)
+            course_identity.bind(db, course_id, folder_id)
+            # Roll back the binding if the materials response cannot be built.
+            return self._course_with_counts(db, course_id)
 
     def for_folder(self, folder_id):
         with self.store.connect() as db:
-            row = db.execute("""WITH RECURSIVE ancestors(id,parent_id,depth) AS (
-                SELECT id,parent_id,0 FROM video_folders WHERE id=?
-                UNION ALL SELECT f.id,f.parent_id,a.depth+1 FROM video_folders f JOIN ancestors a ON f.id=a.parent_id)
-                SELECT c.id FROM ancestors a JOIN study_courses c ON c.folder_id=a.id ORDER BY a.depth LIMIT 1""",
-                             (folder_id,)).fetchone()
+            row = course_identity.nearest_course(db, folder_id)
         return self.course(row["id"]) if row else None
 
     def move_document(self, document_id, course_id):

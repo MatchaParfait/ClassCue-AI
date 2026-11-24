@@ -7,9 +7,9 @@ import hashlib
 from io import BytesIO
 from pathlib import Path
 
+from classcue.course_identity import nearest_course
 from classcue.dsh_bridge import encode
 from classcue.dsh_pipe import BridgeFailure
-from classcue.study_courses import StudyCourseStore
 
 
 def timestamp(milliseconds: int, *, srt: bool = False) -> str:
@@ -98,7 +98,8 @@ def clip_snapshot(store, library_id, video_id, start_ms, end_ms, *, slide_root: 
                                "data": base64.b64encode(data).decode("ascii")})
         metadata.append({"attachment": index, **image})
     video = dict(store.get_video(video_id))
-    course = StudyCourseStore(store).for_folder(video["library_folder_id"])
+    with store.connect() as db:
+        course = nearest_course(db, video["library_folder_id"])
     # Root-level videos can be discussed without changing their library ownership.
     course_id = course["id"] if course else f"unfiled-{library_id}"
     course_name = course["name"] if course else "视频片段"

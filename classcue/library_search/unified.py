@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from classcue.course_identity import course_names_by_folder
 from classcue.library_search.literal import validate_query
 from classcue.library_search.phonetics import (
     INDEX_VERSION, find_matches, pending_count, prepare_phonetic_index, query_key,
@@ -137,8 +138,7 @@ class _Search:
     def _paths(self):
         folders = {row["id"]: dict(row) for row in self.db.execute(
             "SELECT id,name,parent_id FROM video_folders")}
-        courses = {row["folder_id"]: row["name"] for row in self.db.execute(
-            "SELECT folder_id,name FROM study_courses WHERE folder_id IS NOT NULL")}
+        courses = course_names_by_folder(self.db)
         paths, course_names = {}, {}
         for video in self.videos.values():
             parts, names, seen = [], [], set()
