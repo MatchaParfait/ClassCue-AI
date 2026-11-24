@@ -10,7 +10,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion.shared import BridgeFailure
 
 
 def find_codex(executable: str | None = None) -> str:

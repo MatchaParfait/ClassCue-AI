@@ -10,11 +10,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.codex_bridge import router
 from classcue.codex_bridge import CodexBridge, folder_name
 from classcue.codex_client import CodexClient
 from classcue.codex_drafts import connect_workspace
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion.shared import BridgeFailure
 from classcue.sqlite_connection import ClosingConnection
 
 
@@ -339,6 +338,8 @@ def test_root_change_reuses_source_binding_and_names_do_not_identify_threads(ser
 
 
 def test_history_does_not_start_codex_and_ordinary_browser_is_disabled(service):
+    from api.codex_bridge import router
+
     bridge, client, _ = service
     bridge.prepare("q")
     calls = len(client.calls)

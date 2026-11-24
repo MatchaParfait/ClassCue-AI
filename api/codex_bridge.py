@@ -10,7 +10,7 @@ from filelock import Timeout
 from pydantic import BaseModel, ConfigDict, Field
 
 from classcue.codex_bridge import CodexBridge
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion.shared import BridgeFailure
 from classcue import asr_storage
 from classcue.paths import PROJECT_ROOT
 

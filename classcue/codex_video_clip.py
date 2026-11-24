@@ -8,8 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 from classcue.course_identity import nearest_course
-from classcue.dsh_bridge import encode
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion.shared import BridgeFailure, encode
 
 
 def timestamp(milliseconds: int, *, srt: bool = False) -> str:

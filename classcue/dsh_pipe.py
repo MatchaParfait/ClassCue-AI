@@ -9,15 +9,11 @@ import struct
 import time
 from pathlib import Path
 
+from classcue.discussion.shared import BridgeFailure
+
 MAX_FRAME = 32 * 1024 * 1024
 DESKTOP_VERSIONS = {"0.2.1-rc.3", "0.2.1-rc.5"}
 PIPE_PATTERN = re.compile(r"\\\\\.\\pipe\\classcue-dsh-[a-f0-9-]{36}")
-
-
-class BridgeFailure(Exception):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 def descriptor(path: Path) -> dict:

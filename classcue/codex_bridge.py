@@ -15,8 +15,8 @@ from filelock import FileLock, Timeout
 
 from classcue.codex_client import CodexClient, find_codex
 from classcue.codex_drafts import connect_workspace, draft_status, register_draft
-from classcue.dsh_bridge import encode, study_snapshot
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion import study_snapshot
+from classcue.discussion.shared import BridgeFailure, encode
 
 
 def folder_name(name, identity):
@@ -210,8 +210,9 @@ class CodexBridge:
         with FileLock(str(lock), timeout=2):
             previous = self.history(question_id)
             if previous and not new_discussion and self.snapshot_provider is study_snapshot:
-                from classcue.study_courses import StudyCourseStore
-                version = StudyCourseStore(self.store).question(question_id)["version"]
+                from classcue.discussion.question_source import study_question_version
+
+                version = study_question_version(self.store, question_id)
                 snapshot = None
             else:
                 snapshot = self.snapshot_provider(self.store, self.library_id, question_id)

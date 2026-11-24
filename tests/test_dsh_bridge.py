@@ -176,6 +176,18 @@ def test_switching_desktop_instances_never_resumes_old_binding_in_new_instance(b
     assert len(FakeClient.requests) == 1
 
 
+def test_shared_discussion_contract_preserves_legacy_imports_and_json_bytes():
+    from classcue.codex_bridge import encode as codex_encode, study_snapshot as codex_snapshot
+    from classcue.discussion.shared import BridgeFailure as SharedFailure, encode
+    from classcue.dsh_bridge import BridgeFailure as DshFailure, encode as dsh_encode
+
+    assert BridgeFailure is DshFailure is SharedFailure
+    assert dsh_encode is codex_encode is encode
+    assert study_snapshot is codex_snapshot
+    assert encode({"乙": "课程图片", "甲": [3, None]}).encode("utf-8") == (
+        '{"乙":"课程图片","甲":[3,null]}'.encode("utf-8"))
+
+
 def test_pipe_framing_and_pairing_token_never_enters_receipts(tmp_path):
     path = tmp_path / "connection.json"
     path.write_text(json.dumps({

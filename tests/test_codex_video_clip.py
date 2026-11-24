@@ -1,20 +1,24 @@
 import base64
 import hashlib
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from api.codex_bridge import router
 from classcue.codex_bridge import CodexBridge
 from classcue.codex_video_clip import clip_snapshot, preview_clip
 from classcue.core import TranscriptSegment
-from classcue.dsh_pipe import BridgeFailure
+from classcue.course_identity import create as create_course
+from classcue.discussion.shared import BridgeFailure
 from classcue.video_store import VideoStore
 from tests.test_codex_bridge import FakeCodex
 
@@ -206,7 +210,82 @@ def test_bridge_reuses_clip_snapshot_and_native_draft_without_model_or_duplicate
     assert not any(method in {"turn/start", "thread/inject_items"} for method, _ in client.calls)
 
 
+def test_clip_bridge_runs_without_dsh_or_question_sources(clip, tmp_path):
+    store, video_id, slide_root = clip
+    folder = store.create_folder("合成课程")
+    with store.connect() as db:
+        course_id = create_course(db, folder_id=folder)
+    nested = store.create_folder("第二章", folder)
+    store.set_video_folder(video_id, nested)
+
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from importlib.abc import MetaPathFinder
+from pathlib import Path
+
+blocked = {
+    'classcue.dsh_bridge', 'classcue.dsh_pipe', 'classcue.discussion.question_source',
+    'classcue.study_courses', 'classcue.study_materials', 'classcue.material_store',
+    'classcue.question_captures',
+}
+
+class NoQuestionOrDsh(MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in blocked:
+            raise AssertionError(f'unexpected clip dependency: {fullname}')
+
+sys.meta_path.insert(0, NoQuestionOrDsh())
+from tests.test_codex_video_clip import _assert_clip_works
+_assert_clip_works(Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5])
+assert blocked.isdisjoint(sys.modules)
+""", str(store.path), str(video_id), str(slide_root), str(tmp_path),
+        str(course_id)], capture_output=True, text=True, encoding="utf-8", timeout=30,
+        env={**os.environ, "CODEX_HOME": str(tmp_path / "home"), "PYTHONIOENCODING": "utf-8"})
+    assert result.returncode == 0, result.stderr
+
+
+def _assert_clip_works(db_path, video_id, slide_root, workspace, course_id):
+    # Seed the complete library in the parent process. This child only opens the existing schema.
+    with patch.object(VideoStore, "_init_schema"):
+        store = VideoStore(db_path)
+    client = FakeCodex()
+    pasted, opened = [], []
+
+    def insert_draft(**draft):
+        pasted.append(draft)
+        return {"status": "pasted", "image_count": len(draft["images"])}
+
+    def create_bridge():
+        return CodexBridge(store, "synthetic", client_factory=lambda *_: client,
+                           opener=opened.append, native_inserter=insert_draft)
+
+    bridge = create_bridge()
+    bridge.configure(str(workspace), executable=str(Path(__file__).resolve()))
+    preview = bridge.preview_clip(video_id, 15_000, 30_000)
+    assert preview == preview_clip(store, video_id, 15_000, 30_000)
+    assert preview["fingerprint"] == "2a15851bf1a4465e1aa78e0bb65e2028edfc2e5bdcd84d52bee5e6186ccef7e5"
+    assert len(preview["images"]) == 1 and len(preview["images"][0]["time_instances"]) == 2
+    args = dict(slide_root=slide_root, fingerprint=preview["fingerprint"],
+                slide_ids=[preview["images"][0]["slide_id"]])
+    first = bridge.prepare_clip(video_id, 15_000, 30_000, **args)
+    restarted = create_bridge()
+    assert restarted.clip_history(video_id)[0]["request_id"] == first["request_id"]
+    assert restarted.resume(first["request_id"])["thread_id"] == first["thread_id"]
+    assert restarted.prepare_clip(video_id, 15_000, 30_000, **args)["request_id"] == first["request_id"]
+    assert opened == [first["uri"], first["uri"]]
+    assert len(pasted) == 1 and len(pasted[0]["images"]) == 1
+    assert Path(first["subtitle_file"]).read_text(encoding="utf-8") == preview["subtitle_srt"]
+    assert first["question_id"] == "clip-c4dec1e60679dc52e5b310938fa8466ca65ae9ee4003062ed97234cd8419e015"
+    assert Path(first["source_path"]).name == "lecture-74b12a62"
+    with store.connect() as db:
+        assert db.execute("SELECT course_id FROM codex_bridge_courses").fetchone()[0] == course_id
+        assert db.execute("SELECT source_key FROM codex_bridge_sources").fetchone()[0] == (
+            f'["{course_id}","video-{video_id}"]')
+
+
 def test_api_validates_clip_range_and_desktop_boundary(clip, tmp_path, monkeypatch):
+    from api.codex_bridge import router
+
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     store, video_id, root = clip
     native = FakeCodex()
@@ -225,6 +304,11 @@ def test_api_validates_clip_range_and_desktop_boundary(clip, tmp_path, monkeypat
     body = {"video_id": video_id, "start_ms": 15_000, "end_ms": 30_000}
     preview = api.post("/api/codex-bridge/video-clips/preview", json=body)
     assert preview.status_code == 200
+    empty = api.post("/api/codex-bridge/video-clips/preview", json={
+        **body, "start_ms": 105_000, "end_ms": 110_000,
+    })
+    assert empty.status_code == 409
+    assert empty.headers["X-ClassCue-Bridge-Error"] == "empty_clip"
     for invalid in (True, "15000", 1.5):
         assert api.post("/api/codex-bridge/video-clips/preview", json={**body, "start_ms": invalid}).status_code == 422
     sent = api.post("/api/codex-bridge/video-clips", json={

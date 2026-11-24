@@ -9,6 +9,7 @@ from PIL import Image
 import pytest
 
 from api.main import create_app
+from classcue.codex_bridge import CodexBridge
 from classcue.course_identity import initialize as initialize_course_identity
 from classcue.dsh_bridge import DshBridge, study_snapshot
 from classcue.dsh_pipe import BridgeFailure
@@ -17,6 +18,7 @@ from classcue.question_visuals import QuestionVisualStore
 from classcue.study_courses import StudyCourseStore
 from classcue.study_materials import StudyMaterialStore, initialize_study_materials
 from classcue.video_store import VideoStore
+from tests.test_codex_bridge import FakeCodex
 from tests.test_dsh_bridge import FakeClient
 
 
@@ -173,6 +175,27 @@ def test_video_changes_require_new_discussion_and_original_receipt_stays(courses
     assert bridge.resume(first["request_id"], open_session=True)["session_id"] == first["session_id"]
     snapshot = json.loads(bridge.records.request(second["request_id"])["snapshot"])
     assert snapshot["course_id"] == course["id"] and snapshot["content_version"] == 2
+
+
+def test_codex_uses_saved_document_question_and_reopens_without_rebuilding(courses, tmp_path, monkeypatch):
+    course = courses.create(name="合成课程")
+    _, question = document_question(courses, course["id"])
+    native = FakeCodex()
+    bridge = CodexBridge(courses.store, "synthetic", client_factory=lambda *_: native)
+    bridge.configure(str(tmp_path), executable=__file__, home=str(tmp_path / "codex-home"))
+    first = bridge.prepare(question["id"], open_window=False)
+    snapshot = json.loads(bridge.request(first["request_id"])["snapshot"])
+    assert snapshot["course_id"] == course["id"]
+    assert snapshot["source_kind"] == "document"
+    assert any("(1) Draw." in item["text"] for item in snapshot["content"])
+
+    def unexpected_rebuild(*_):
+        raise AssertionError("reopening a saved question should only read its version")
+
+    monkeypatch.setattr("classcue.discussion.question_source.build_study_snapshot", unexpected_rebuild)
+    reopened = bridge.prepare(question["id"], open_window=False)
+    assert reopened["request_id"] == first["request_id"]
+    assert reopened["thread_id"] == first["thread_id"]
 
 
 def test_courses_api_requires_import_ownership_and_exposes_shared_questions(courses, tmp_path):

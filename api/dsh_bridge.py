@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from classcue.dsh_bridge import DshBridge
-from classcue.dsh_pipe import BridgeFailure
+from classcue.discussion.shared import BridgeFailure
 
 
 class StrictPayload(BaseModel):
