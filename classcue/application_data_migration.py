@@ -2,6 +2,8 @@
 
 Keep the tiny machine-local locator in project/data. Never copy open SQLite
 files, environments, arbitrary contents of data/, or decrypted credentials.
+
+仅在后端停止时迁移应用数据，并通过本机定位记录切换数据库和配置。
 """
 from contextlib import ExitStack, closing
 import hashlib
@@ -76,9 +78,12 @@ def plan(project, database, destination):
         raise ValueError("目标数据库与当前数据库相同，请另选应用数据目录")
     roots = [target_database.parent, target_config]
     assets = asr_storage.storage_root(project)
+    transfer_directory, _ = asr_storage.device_transfer_location(project, database)
+    transfer_directory = asr_storage.validate_directory(str(transfer_directory))
     protected = [
         asr_storage.video_directory(project, database.parent),
         asr_storage.audio_directory(project, database.parent),
+        transfer_directory,
         assets / "models", assets / ".runtime", project / ".venv", project / ".git",
         project / "frontend", project / "scripts", asr_storage.log_directory(project),
         project / "data" / "asr_storage.json",
@@ -210,6 +215,7 @@ def apply_pending(project, database):
         record.update(status="copying", message="正在备份数据库并校验配置")
         _write_json(journal_path(project), record)
         old_settings = asr_storage.read_configuration(project)
+        transfer_directory, previous_databases = asr_storage.device_transfer_location(project, database)
         # Pin defaults that used to be relative to the old database directory.
         new_settings = {
             **old_settings, "application_data_root": str(target),
@@ -220,6 +226,12 @@ def apply_pending(project, database):
                 "database": str(target_database), "id": current["library_id"],
                 "scope": asr_storage.library_scope(project, database),
                 "slides_dir": str(asr_storage.slide_directory(project, database.parent)),
+                # Keep the machine-local key, trust and pending payloads together.
+                # Only a committed app-data move adds an alias for legacy send jobs.
+                "device_transfers": {
+                    "directory": str(transfer_directory),
+                    "previous_databases": [str(path) for path in dict.fromkeys((*previous_databases, database))],
+                },
             },
         }
         try:

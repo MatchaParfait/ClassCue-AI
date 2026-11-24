@@ -1,16 +1,24 @@
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
 import classcue.application_data_migration as migration
 import classcue.asr_storage as asr_storage
+import classcue.device_transfers as transfers
+from classcue import device_protocol as wire
 from classcue.core import TranscriptSegment
 from classcue.database_lease import DatabaseBusyError, DatabaseLease
+from classcue.device_wpd import FolderTransport
+from classcue.study_sync import StudySyncStore, digest
 from classcue.video_store import VideoStore
+from tests.test_device_transfers import synthetic_store
 
 
 @pytest.fixture
@@ -77,6 +85,114 @@ def test_offline_backup_moves_all_small_data_and_keeps_identity_and_large_paths(
     assert (f.destination / "config/asr_settings.json").read_bytes() == (f.data / "asr_settings.json").read_bytes()
     assert Path(f.store.path).exists() and f.key.exists()
     assert migration.read_journal(f.project)["status"] == "completed"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI stores the USB identity")
+def test_usb_pairing_and_legacy_send_survive_repeated_application_data_moves(tmp_path, monkeypatch):
+    project = tmp_path / "installation"
+    locator = project / "data" / "asr_storage.json"
+    locator.parent.mkdir(parents=True)
+    old_store, video_id = synthetic_store(tmp_path / "original-library", studied=True)
+    old_database = old_store.path.parent / "project.db"
+    old_store.path.rename(old_database)
+    old_store = VideoStore(old_database)
+    locator.write_text(json.dumps({"library_data_dir": str(old_database.parent)}), encoding="utf-8")
+    monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", project)
+    monkeypatch.setattr(transfers.TransferManager, "start", lambda self: None)
+    transport = FolderTransport(tmp_path / "synthetic-tablet")
+    monkeypatch.setattr(transfers, "WpdTransport", lambda: transport)
+    peer_key = ec.generate_private_key(ec.SECP256R1())
+    peer_public = wire.public_key(peer_key)
+    peer_id = wire.peer_id(peer_public)
+    transport.write("synthetic", "identity.json", json.dumps({
+        "peer_id": peer_id, "public_key": peer_public, "name": "Synthetic tablet",
+        "capabilities": ["study-sync-v1"], "foreground": True,
+    }).encode())
+
+    with TestClient(api_main.create_app(old_store)) as client:
+        assert client.get("/api/device-transfers").status_code == 200
+        manager = client.app.state.device_transfers
+        manager.journal.trust(peer_id, "Synthetic tablet", peer_public)
+        before = client.post("/api/device-transfers/discover").json()
+        assert before["devices"][0]["paired"]
+        windows_identity = manager.peer_id
+        sync = StudySyncStore(old_store)
+        request = sync.request(peer_id, video_id)
+        document = request["document"]
+        sync.accept(peer_id, str(uuid4()), request, digest(document), {}, document)
+        send_id = manager.create_send("synthetic", video_ids=[video_id])["id"]
+        send = manager.journal.send_task(send_id)
+        item = send["offer"]["items"][0]
+        # A distinct database's stale record in the journal must stay inert.
+        other_id = str(uuid4())
+        other_database = old_database.with_name("independent.sqlite")
+        manager.journal.save({**send, "id": other_id, "library_path": str(other_database)})
+        transport.write("synthetic", f"tasks/{other_id}/decision.json", wire.envelope(
+            peer_key, "decision", other_id, windows_identity,
+            {"accepted": True, "items": [{"id": item["id"], "action": "receive", "need_video": True}]},
+        ))
+
+    def move(database, destination):
+        preview = migration.plan(project, database, str(destination))
+        migration.schedule(project, database, str(destination), preview["plan_id"])
+        return migration.apply_pending(project, database) / "project.db"
+
+    first = move(old_database, tmp_path / "first-move")
+    second = move(first, tmp_path / "second-move")
+    assert not (first.parent / "device-transfers").exists()
+    assert not (second.parent / "device-transfers").exists()
+    assert asr_storage.device_transfer_location(project, second) == (
+        old_database.parent / "device-transfers", (old_database, first),
+    )
+    other_library = second.parent / "independent.sqlite"
+    assert asr_storage.device_transfer_location(project, other_library) == (
+        second.parent / "device-transfers", (),
+    )
+
+    store = VideoStore(second)
+    assert StudySyncStore(store).linked(peer_id, video_id)
+    with TestClient(api_main.create_app(store)) as client:
+        response = client.post("/api/device-transfers/discover")
+        assert response.status_code == 200
+        assert response.json()["devices"][0]["paired"]
+        assert [task["id"] for task in response.json()["tasks"]] == [send_id]
+        manager = client.app.state.device_transfers
+        assert manager.peer_id == windows_identity
+        body = {"library_id": client.get("/api/health").json()["library_id"]}
+        assert client.post(f"/api/device-transfers/tasks/{other_id}/resume", json=body).status_code == 409
+        assert client.post(f"/api/device-transfers/tasks/{send_id}/resume", json=body).status_code == 200
+        request = client.post("/api/device-transfers/sync", json={**body, "device_id": "synthetic"})
+        assert request.status_code == 200
+        transport.write("synthetic", f"tasks/{send_id}/decision.json", wire.envelope(
+            peer_key, "decision", send_id, windows_identity,
+            {"accepted": True, "items": [{"id": item["id"], "action": "receive", "need_video": True}]},
+        ))
+        manager.tick()
+        stem = f"tasks/{send_id}/chunks/{item['id']}.000000"
+        assert transport.read("synthetic", stem + ".bin", wire.BLOCK_BYTES) == b"synthetic video bytes"
+        assert manager.journal.send_task(other_id)["state"] == "awaiting_confirmation"
+        assert not (transport.root / f"tasks/{other_id}/chunks/{item['id']}.000000.bin").exists()
+        sent_sync = request.json()[0]
+        content = transport.read("synthetic", f"sync/{sent_sync['id']}/request.json", wire.MAX_CONTROL_BYTES)
+        sent, _ = wire.open_envelope(content, recipient=peer_id, message_type="sync_request")
+        assert sent["sender"] == windows_identity
+        assert sent["data"]["base_digest"] == digest(document)
+
+        # Both the preserved database and another DB in its folder can be opened
+        # separately. Neither may change the same USB send that the new library owns.
+        for copy in (old_store, VideoStore(other_database)):
+            with TestClient(api_main.create_app(copy)) as backup:
+                health = backup.get("/api/health")
+                assert health.status_code == 200
+                assert backup.get("/api/library").status_code == 200
+                assert backup.get("/api/device-transfers").status_code == 409
+                assert backup.post("/api/device-transfers/discover").status_code == 409
+                cancel = backup.post(f"/api/device-transfers/tasks/{send_id}/cancel", json={
+                    "library_id": health.json()["library_id"],
+                })
+                assert cancel.status_code == 409
+                assert getattr(backup.app.state, "device_transfers", None) is None
+                assert manager.journal.send_task(send_id)["state"] == "sending"
 
 
 def test_slide_device_preference_moves_with_application_settings(library):
@@ -233,6 +349,9 @@ def test_conflicting_database_is_never_overwritten(library):
 def test_config_copy_failure_keeps_locator_and_original_data(library, monkeypatch):
     f = library
     before = (f.data / "asr_storage.json").read_bytes()
+    usb = f.old / "device-transfers"
+    usb.mkdir()
+    (usb / "identity.dpapi").write_bytes(b"synthetic-opaque-identity")
     stage(f)
     monkeypatch.setattr(migration.shutil, "copy2", lambda *_args: (_ for _ in ()).throw(PermissionError("fixture denied")))
     with pytest.raises(PermissionError):
@@ -240,6 +359,8 @@ def test_config_copy_failure_keeps_locator_and_original_data(library, monkeypatc
     assert (f.data / "asr_storage.json").read_bytes() == before
     assert f.key.exists() and Path(f.store.path).exists()
     assert not (f.destination / "library/project.db").exists()
+    assert asr_storage.device_transfer_location(f.project, Path(f.store.path)) == (usb, ())
+    assert (usb / "identity.dpapi").read_bytes() == b"synthetic-opaque-identity"
 
 
 def test_restart_after_locator_commit_finishes_without_reverting_to_old_database(library):

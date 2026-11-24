@@ -47,6 +47,32 @@ def library_scope(project_root: Path, database: Path) -> str:
     return str(database.parent)
 
 
+def device_transfer_location(project_root: Path, database: Path) -> tuple[Path, tuple[Path, ...]]:
+    """Return the USB journal directory and its library's recorded former database paths."""
+    database = database.resolve()
+    default_directory = database.parent / "device-transfers"
+    saved = read_configuration(project_root).get("library_identity", {})
+    if not isinstance(saved, dict) or not isinstance(saved.get("database"), str):
+        return default_directory, ()
+    transfers = saved.get("device_transfers")
+    if not isinstance(transfers, dict):
+        return default_directory, ()
+
+    directory = validate_directory(transfers.get("directory"))
+    if Path(saved["database"]).resolve() != database:
+        # A backup can be opened separately while the active library uses this journal.
+        if default_directory.resolve() == directory:
+            raise ValueError("USB 配对和发送记录属于迁移后的当前视频库，请在当前视频库使用连接平板")
+        return default_directory, ()
+
+    previous = transfers.get("previous_databases", [])
+    if not isinstance(previous, list) or any(
+        not isinstance(path, str) or not Path(path).is_absolute() for path in previous
+    ):
+        raise ValueError("USB 配对的数据库迁移记录无效")
+    return directory, tuple(Path(path) for path in previous)
+
+
 def validate_directory(value: str) -> Path:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("目录路径不能为空")

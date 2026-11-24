@@ -21,8 +21,10 @@ from classcue.device_wpd import WpdTransport
 
 class TransferManager:
     def __init__(self, get_store, directory: Path,
-                 *, block_reason=lambda _: None, operation_lock=None, transport=None, identity=None):
+                 *, previous_databases=(), block_reason=lambda _: None, operation_lock=None,
+                 transport=None, identity=None):
         self.get_store = get_store
+        self.previous_databases = frozenset(str(path) for path in previous_databases)
         self.journal = TransferStore(directory)
         self.transport = transport or WpdTransport()
         self.identity = identity or protocol.load_identity(directory)
@@ -166,11 +168,10 @@ class TransferManager:
 
     def status(self):
         with self.lock:
-            library_path = str(Path(self.get_store().path).resolve())
             return {
                 "devices": [{key: value for key, value in device.items() if key != "public_key"} for device in self.devices_cache],
                 "tasks": [self.public_task(task) for task in self.journal.send_tasks()
-                          if task.get("library_path") == library_path],
+                          if self._owns_task(task)],
                 "pairings": [self._public_pair(pair) for pair in self.journal.pairs()
                              if not pair.get("trusted") and not pair.get("rejected")],
                 "error": self.discovery_error,
@@ -297,8 +298,12 @@ class TransferManager:
                 raise ValueError("请先连接已配对的平板")
             return self.create_send(device["id"], video_ids=[row["id"] for row in rows], retry_task=old)
 
+    def _owns_task(self, task):
+        path = task.get("library_path")
+        return path in self.previous_databases or path == str(Path(self.get_store().path).resolve())
+
     def _require_task_library(self, task):
-        if task.get("library_path") != str(Path(self.get_store().path).resolve()):
+        if not self._owns_task(task):
             raise ValueError("传输任务属于另一个视频库，请切回原视频库")
 
     def control(self, identity, action):
@@ -337,9 +342,7 @@ class TransferManager:
             self._pair_responses()
             self.sync.tick(self.devices_cache)
             for task in self.journal.send_tasks():
-                try:
-                    self._require_task_library(task)
-                except ValueError:
+                if not self._owns_task(task):
                     continue
                 device = next((row for row in self.devices_cache if row.get("peer_id") == task["peer_id"] and row.get("paired")), None)
                 if device is None:

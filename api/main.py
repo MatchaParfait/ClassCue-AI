@@ -3649,8 +3649,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             from classcue.device_transfers import TransferManager
             with jobs._lock:
                 if getattr(api.state, "device_transfers", None) is None:
+                    directory, previous_databases = asr_storage.device_transfer_location(
+                        DIRECTORY_PROJECT_ROOT, provider.database_path(),
+                    )
                     api.state.device_transfers = TransferManager(
-                        provider.get, provider.data_root() / "device-transfers",
+                        provider.get, directory, previous_databases=previous_databases,
                         block_reason=share_block_reason, operation_lock=jobs._lock,
                     )
                     api.state.device_transfers.start()
