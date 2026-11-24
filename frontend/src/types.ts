@@ -482,6 +482,11 @@ export interface ProcessingOptions {
   [key: string]: unknown;
 }
 
+export interface RetranscriptionWarning {
+  message: string;
+  confirmation: string;
+}
+
 export interface Job extends JobStatus {
   video_name?: string | null;
   created_at?: string | null;
@@ -491,6 +496,8 @@ export interface Job extends JobStatus {
   job_type?: string;
   import_only?: boolean;
   can_retry?: boolean;
+  retranscription_warning?: RetranscriptionWarning;
+  skip_retranscription_warning?: RetranscriptionWarning;
   analysis_modes?: MarkerMode[];
   analysis_schemes?: Record<string, Pick<RecallScheme, "id" | "name" | "base_mode" | "revision">>;
   started_at?: string | null;

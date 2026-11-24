@@ -26,6 +26,7 @@ from classcue.early_extraction import early_analysis
 
 DIRECTORY_NOTICE = "该文件夹或其子文件夹包含非视频文件，请移除非视频文件后再处理。"
 DONE = {"completed", "skipped"}
+UNCONFIRMED_DUPLICATE = "导入时才识别到库内已有复习资料的视频，已保留结果。请在视频库选择该视频并单独发起重新转写。"
 
 
 def preview_directories(paths: list[str]) -> dict:
@@ -107,6 +108,34 @@ def batch_entry_needs_retranscription(entry: dict, force_retranscribe: bool) -> 
     return force_retranscribe and not entry.get("retranscribed", False)
 
 
+def batch_transcript_input(store: VideoStore, video_id: int, *, replacing: bool = False) -> dict | None:
+    try:
+        return store.transcript_input(video_id, replacing=replacing)
+    except (OSError, ValueError):
+        return None
+
+
+def batch_transcript_conflict(store: VideoStore, entry: dict, published: dict | None) -> str:
+    expected = published if published is not None else entry.get("retranscription_input")
+    if expected is None:
+        return ""
+    if batch_transcript_input(store, entry["video_id"], replacing="review" in expected) != expected:
+        return "视频或字幕在批次提交后已改变，保留当前结果"
+    return ""
+
+
+def initialize_batch_retranscription(store: VideoStore, state: dict, job_id: str) -> None:
+    if not state.get("options", {}).get("force_retranscribe"):
+        return
+    state.setdefault("retranscription_origin", job_id)
+    for entry in state["entries"]:
+        if not entry.get("video_id") or entry["status"] in DONE or entry["status"] == "failed":
+            continue
+        if "retranscription_input" not in entry:
+            if snapshot := batch_transcript_input(store, entry["video_id"], replacing=not entry.get("retranscribed")):
+                entry["retranscription_input"] = snapshot
+
+
 def batch_entry_needs_transcription(store: VideoStore, entry: dict, force_retranscribe: bool) -> bool:
     video_id = entry.get("video_id")
     return (
@@ -130,17 +159,34 @@ def _reconcile_entry_status(entry: dict, store: VideoStore, video, modes: list[s
         entry.update(status="completed", error="")
 
 
-def batch_pending_entries(state: dict, store: VideoStore | None) -> list[tuple[dict, str]]:
+def batch_pending_entries(
+    state: dict, store: VideoStore | None, *, source_job_id: str | None = None,
+) -> list[tuple[dict, str]]:
     """Reconcile and list unfinished entries with any reason they cannot run."""
     options = state.get("options", {})
     modes = options.get("analysis_modes") or ([options["analysis_mode"]] if options.get("analysis_mode") else [])
+    force_retranscribe = options.get("force_retranscribe", False)
+    origin = state.get("retranscription_origin") or source_job_id
+    publications = store.batch_transcript_publications(origin) if store is not None and force_retranscribe and origin else {}
     pending = []
-    for entry in state.get("entries", []):
+    entries = state.get("entries", [])
+    for entry in entries:
         if entry["status"] in DONE:
+            continue
+        if entry.get("retranscription_unconfirmed_duplicate"):
+            pending.append((entry, UNCONFIRMED_DUPLICATE))
             continue
         video_id = entry.get("video_id")
         video = store.get_video(int(video_id)) if store is not None and video_id else None
-        if batch_entry_needs_retranscription(entry, options.get("force_retranscribe", False)):
+        if force_retranscribe and video is not None:
+            published = publications.get(video_id)
+            if error := batch_transcript_conflict(store, entry, published):
+                entry.update(status="failed", error=error)
+                pending.append((entry, error))
+                continue
+            if published is not None and not entry.get("retranscribed"):
+                entry.update(retranscribed=True, status="pending_ai", error="")
+        if batch_entry_needs_retranscription(entry, force_retranscribe):
             if entry["status"] == "pending_ai":
                 entry["status"] = "pending_asr"
         elif video is not None:
@@ -174,8 +220,8 @@ def _entry_retry_error(store: VideoStore, entry: dict, video) -> str:
     return "待导入视频已被移动或删除"
 
 
-def batch_summary(state: dict, store: VideoStore | None = None) -> dict:
-    pending = batch_pending_entries(state, store)
+def batch_summary(state: dict, store: VideoStore | None = None, *, source_job_id: str | None = None) -> dict:
+    pending = batch_pending_entries(state, store, source_job_id=source_job_id)
     counts = Counter(entry["status"] for entry in state.get("entries", []))
     return {
         "total": len(state.get("entries", [])),
@@ -275,8 +321,16 @@ def run_web_batch(
             folder_id = ensure_folder(source.parent, Path(entry["source_root"]))
             entry["folder_id"] = folder_id
             verified_source = None
+            legacy_confirmation = entry.get("legacy_import_confirmation")
             if source.is_file():
                 verified_source = hash_video_source(store, source)
+                if legacy_confirmation and legacy_confirmation["media"] != [
+                    verified_source[1].st_size, verified_source[1].st_mtime_ns,
+                ]:
+                    raise ValueError("待导入视频在确认后已变化，保留当前结果")
+                expected_hash = entry.get("content_hash") if options.force_retranscribe else None
+                if expected_hash and verified_source[0] != expected_hash:
+                    raise ValueError("待导入视频在确认后已变化，保留当前结果")
                 entry["content_hash"] = verified_source[0]
                 checkpoint()
                 if _file_identity(source.stat()) != _file_identity(verified_source[1]):
@@ -296,13 +350,25 @@ def run_web_batch(
                     store.set_video_folder(video_id, folder_id)
                 entry.update(video_id=video_id, status="pending_asr")
                 entry["video_path"] = store.get_video(video_id)["video_path"]
+                if options.force_retranscribe and state.get("retranscription_origin"):
+                    snapshot = store.transcript_input(video_id, replacing=True)
+                    if legacy_confirmation:
+                        acknowledged = legacy_confirmation["input"] if legacy_confirmation["video_id"] == video_id else None
+                        if acknowledged is not None:
+                            snapshot = acknowledged
+                        elif snapshot["revision"] is not None or snapshot["has_review"]:
+                            entry.update(status="failed", error=UNCONFIRMED_DUPLICATE,
+                                         retranscription_unconfirmed_duplicate=True)
+                    entry.setdefault("retranscription_input", snapshot)
                 checkpoint()
 
             _id, _path, _exists, warning = import_video(
                 registration_source, on_registered=registered, _verified_source=verified_source,
             )
             entry["warning"] = warning or ""
-            if any(previous.get("video_id") == entry["video_id"] for previous in entries[:index]):
+            if entry["status"] != "failed" and any(
+                previous.get("video_id") == entry["video_id"] for previous in entries[:index]
+            ):
                 entry["status"] = "skipped"
             checkpoint()
         except (ProcessingCancelled, ResourcePaused):
@@ -324,6 +390,8 @@ def run_web_batch(
     judges = {}
     modes = options.analysis_modes or [options.analysis_mode]
     state["api_error"] = ""
+    origin = state.get("retranscription_origin")
+    publications = store.batch_transcript_publications(origin) if origin else {}
     try:
         for index, entry in enumerate(entries):
             if entry.get("video_id") and any(
@@ -351,9 +419,20 @@ def run_web_batch(
             try:
                 if video is None:
                     raise ValueError("视频记录已删除")
+                if entry.get("retranscription_unconfirmed_duplicate"):
+                    raise ValueError(UNCONFIRMED_DUPLICATE)
                 if not Path(video["video_path"]).is_file():
                     raise ValueError("视频文件已被移动或删除")
+                if origin:
+                    published = publications.get(video_id)
+                    if error := batch_transcript_conflict(store, entry, published):
+                        raise ValueError(error)
+                    if published is not None:
+                        entry["retranscribed"] = True
                 needs_retranscription = batch_entry_needs_retranscription(entry, options.force_retranscribe)
+                if needs_retranscription and origin and "retranscription_input" not in entry:
+                    entry["retranscription_input"] = store.transcript_input(video_id, replacing=True)
+                    checkpoint()
                 groups = {"custom": {"用户关键词": options.keywords}} if options.keywords else None
                 early_error = None
                 if (
@@ -379,8 +458,10 @@ def run_web_batch(
                     retranscribe_video(
                         store, video_id, options.asr_model_id, progress=report,
                         should_stop=should_cancel, qwen_options=options.qwen_options.model_dump(),
+                        **({"batch_origin": origin, "expected_input": entry["retranscription_input"]} if origin else {}),
                     )
                     entry["retranscribed"] = True
+                    entry.setdefault("completed_modes", []).clear()
                     checkpoint()
                 prepare_video_for_analysis(
                     store, video_id, progress=report, analysis_mode=options.analysis_mode,

@@ -1234,8 +1234,12 @@ export async function getRecentJobs(): Promise<Job[]> {
   return (await request<Job[]>("/api/jobs/recent?limit=20")).map(normalizeJob);
 }
 
-export async function retryBatch(jobId: string | number): Promise<Job> {
-  return normalizeJob(await request<Job>(`/api/jobs/${jobId}/retry`, { method: "POST" }));
+export async function retryBatch(jobId: string | number, confirmation?: string): Promise<Job> {
+  const payload = confirmation ? {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ retranscription_confirmation: confirmation }),
+  } : {};
+  return normalizeJob(await request<Job>(`/api/jobs/${encodeURIComponent(String(jobId))}/retry`, { method: "POST", ...payload }));
 }
 
 export async function processBatch(
@@ -1294,10 +1298,10 @@ export async function cancelJob(jobId: string | number): Promise<Job> {
   return normalizeJob(record.job ?? unwrapValue(raw as Job));
 }
 
-export async function resumeJob(jobId: string | number, skipCurrent = false): Promise<Job> {
+export async function resumeJob(jobId: string | number, skipCurrent = false, confirmation?: string): Promise<Job> {
   const raw = await request<Job>(`/api/jobs/${encodeURIComponent(String(jobId))}/resume`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ skip_current: skipCurrent }),
+    body: JSON.stringify({ skip_current: skipCurrent, retranscription_confirmation: confirmation }),
   });
   return normalizeJob(raw);
 }

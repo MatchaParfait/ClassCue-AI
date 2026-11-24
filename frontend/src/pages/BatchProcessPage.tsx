@@ -107,18 +107,27 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
     onError: (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
   });
   const resumeMutation = useMutation({
-    mutationFn: (skip: boolean) => resumeJob(jobId!, skip),
+    mutationFn: (skip: boolean) => {
+      const warning = skip ? job.data?.skip_retranscription_warning : job.data?.retranscription_warning;
+      return warning ? resumeJob(jobId!, skip, warning.confirmation) : resumeJob(jobId!, skip);
+    },
     onSuccess: (result) => {
       setJobId(result.job_id ?? result.id);
       onJob?.(result.job_id ?? result.id);
       setStopping(false);
       setError(null);
     },
-    onError: (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
+    onError: (reason) => {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      void job.refetch();
+    },
   });
 
   const retryMutation = useMutation({
-    mutationFn: () => retryBatch(jobId!),
+    mutationFn: () => {
+      const warning = job.data?.retranscription_warning;
+      return warning ? retryBatch(jobId!, warning.confirmation) : retryBatch(jobId!);
+    },
     onSuccess: (result) => {
       const id = result.job_id ?? result.id;
       queryClient.setQueryData(["jobs", id], result);
@@ -126,10 +135,13 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
       onJob?.(id);
       setStopping(false);
       setError(null);
-      setNotice("已提交未完成视频，已有字幕将直接复用");
+      setNotice("已提交未完成视频");
       void queryClient.invalidateQueries({ queryKey: ["batch-latest"] });
     },
-    onError: (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
+    onError: (reason) => {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      void job.refetch();
+    },
   });
 
   const isBusy = mutation.isPending || resumeMutation.isPending || retryMutation.isPending || Boolean(job.data && !isTerminal(job.data));
@@ -191,7 +203,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
           <div>
             <p className="eyebrow">批量处理</p>
             <h1 tabIndex={-1}>导入文件夹</h1>
-            <p>每个课程目录分别归档，已有字幕在重试时保留。</p>
+          <p>每个课程目录分别归档。</p>
           </div>
           {embedded ? <button className="secondary-button panel-return" onClick={onClose}>返回视频库</button>
             : <Link className="secondary-button" to="/"><ArrowLeft size={16} /> 返回视频库</Link>}
@@ -270,12 +282,18 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
             }} />
           </div>
           <div className="process-primary-actions">
+          {currentJob?.retranscription_warning && <p className="field-error" role="status">
+            {currentJob.retranscription_warning.message}
+            {currentJob.status === "resource_paused" && (currentJob.skip_retranscription_warning
+              ? ` 跳过当前文件后，${currentJob.skip_retranscription_warning.message}`
+              : " 跳过当前文件可继续处理其余视频。")}
+          </p>}
           {currentJob?.status === "resource_paused" && <div className="process-actions">
-            <button className="primary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(false)}><RotateCcw size={16} />继续队列</button>
-            <button className="secondary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(true)}><SkipForward size={16} />跳过当前文件</button>
+            <button className="primary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(false)}><RotateCcw size={16} />{currentJob.retranscription_warning ? "确认并继续队列" : "继续队列"}</button>
+            <button className="secondary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(true)}><SkipForward size={16} />{currentJob.skip_retranscription_warning ? "确认并跳过当前文件" : "跳过当前文件"}</button>
           </div>}
           {retryable && <div className="process-actions">
-            <button className="primary-button" type="button" disabled={isBusy} onClick={() => retryMutation.mutate()}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : "重试未完成视频"}</button>
+            <button className="primary-button" type="button" disabled={isBusy} onClick={() => retryMutation.mutate()}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : currentJob?.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
             {currentJob?.status === "awaiting_api" && <Link className="secondary-button" to="/settings?section=ai"><Settings2 size={15} /> AI 服务设置</Link>}
           </div>}
           <div className="process-actions batch-import-actions">

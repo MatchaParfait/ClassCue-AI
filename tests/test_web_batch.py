@@ -1,10 +1,15 @@
 import faulthandler
+import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import api.main as api_main
 from classcue.video_transcription import execution as transcription_execution
@@ -13,6 +18,7 @@ from classcue.ai_provider import ProviderProfile
 from classcue.api_failure import ApiUnavailable, api_failure
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.question_captures import QuestionCaptures
 import classcue.video_pipeline as video_pipeline
 from classcue.video_library import register_managed_video
 from classcue.video_store import VideoStore
@@ -722,6 +728,256 @@ def test_forced_batch_retry_only_runs_ai_after_saving_new_subtitles(batch, monke
     assert batch.store.get_segments(video_id) == saved
     assert batch.asr == [path.name]
     assert batch.ai == [video_id, video_id]
+
+
+def force_batch_crash(root, point):
+    """Subprocess entry. Exit between SQL writes or immediately after commit."""
+    root = Path(root)
+    store = VideoStore(root / "workspace" / "project.db")
+    api_main.DIRECTORY_PROJECT_ROOT = root / "app"
+    api_main.selected_model_id = lambda: "whisper-turbo"
+    api_main.require_selectable_model = lambda _: None
+    api_main.require_prepared_asr_model = lambda _: None
+    transcription_media.transcribe_video_audio = lambda *_a, **_k: (
+        [TranscriptSegment(1, 0, 1000, "首次重转字幕")], 1000,
+    )
+    path = root / "crash-video.mp4"
+    path.write_bytes(b"synthetic source")
+    video_id = store.create_video("crash-digest", path.name, str(path), str(path.with_suffix(".wav")), 1000)
+    store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    store.set_analysis_run(video_id, "medium_recall", "completed", 0)
+    store.set_status(video_id, "review_ready")
+
+    if point == "before":
+        connect = store.connect
+
+        def connect_with_exit():
+            db = connect()
+            db.set_trace_callback(lambda sql: os._exit(73) if sql.startswith("INSERT INTO batch_transcript_publications") else None)
+            return db
+
+        store.connect = connect_with_exit
+    else:
+        replace = store.replace_transcript_for_reanalysis
+
+        def replace_then_exit(*args, **kwargs):
+            replace(*args, **kwargs)
+            os._exit(73)
+
+        store.replace_transcript_for_reanalysis = replace_then_exit
+    app = api_main.create_app(store)
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        response = client.post("/api/batch/process", json={"video_ids": [video_id], "force_retranscribe": True})
+        assert response.status_code == 202, response.text
+        app.state.jobs.executor.submit(lambda: None).result(timeout=25)
+    raise AssertionError("worker did not reach the crash point")
+
+
+@pytest.mark.parametrize("point", ["before", "after"])
+def test_forced_batch_crash_retries_only_uncommitted_subtitle_publication(batch, monkeypatch, point):
+    root = batch.root / f"crash-{point}"
+    root.mkdir()
+    child = subprocess.run(
+        [sys.executable, "-c", "from tests.test_web_batch import force_batch_crash; import sys; "
+         "force_batch_crash(sys.argv[1], sys.argv[2])", str(root), point],
+        timeout=40,
+    )
+    assert child.returncode == 73
+    store = VideoStore(root / "workspace" / "project.db")
+    origin = store.latest_batch_job()
+    entry, = json.loads(origin["request_json"])["entries"]
+    assert not entry.get("retranscribed")
+    video_id = entry["video_id"]
+    committed = point == "after"
+    first_result = store.get_segments(video_id)[0].text
+    assert first_result == ("首次重转字幕" if committed else "旧字幕")
+    assert (store.get_analysis_run(video_id, "medium_recall") is None) == committed
+    assert bool(store.batch_transcript_publications(origin["id"])) == committed
+    if committed:
+        monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda *_: pytest.fail("AI-only retry checked ASR"))
+
+    app = api_main.create_app(store)
+    with TestClient(app) as client:
+        restarted = SimpleNamespace(store=store, application=app, client=client)
+        interrupted = client.get(f"/api/jobs/{origin['id']}").json()
+        assert interrupted["status"] == "interrupted"
+        assert "retranscription_warning" not in interrupted
+        batch.outcomes.extend([ConnectionError("unavailable"), ConnectionError("still unavailable")])
+        for _ in range(2):
+            response = client.post(f"/api/jobs/{origin['id']}/retry")
+            assert response.status_code == 202, response.text
+            previous = response.json()["id"]
+            assert wait(restarted, previous)["status"] == "awaiting_api"
+        response = client.post(f"/api/jobs/{previous}/retry")
+        assert response.status_code == 202, response.text
+        assert wait(restarted, response.json()["id"])["batch_summary"]["completed"] == 1
+        assert client.post(f"/api/jobs/{origin['id']}/retry").status_code == 409
+    assert batch.asr == ([] if committed else ["crash-video.mp4"])
+    assert store.get_segments(video_id)[0].text == ("首次重转字幕" if committed else "会考，必须掌握")
+    assert (root / "crash-video.mp4").read_bytes() == b"synthetic source"
+
+
+def test_old_forced_batch_resume_without_warning_if_only_ambiguous_item_is_skipped(batch):
+    paths = sorted(folder(batch, count=2).glob("*.mp4"))
+    current, remaining = [
+        batch.store.create_video(path.stem, path.name, str(path), str(path.with_suffix(".wav")), 1000)
+        for path in paths
+    ]
+    batch.store.mark_transcribed(current, [TranscriptSegment(1, 0, 1000, "保留的字幕")])
+    state = {"kind": "batch", "version": 2, "options": {"force_retranscribe": True}, "current_index": 0, "folders": [],
+             "entries": [{"video_id": video_id, "status": "pending_asr"} for video_id in (current, remaining)]}
+    batch.store.create_job("old-paused", "batch_video_process")
+    batch.store.update_job("old-paused", status="resource_paused", request_json=json.dumps(state))
+    job = batch.client.get("/api/jobs/old-paused").json()
+    assert job["retranscription_warning"]["confirmation"]
+    assert "skip_retranscription_warning" not in job
+    assert batch.client.post("/api/jobs/old-paused/resume").status_code == 409
+    response = batch.client.post("/api/jobs/old-paused/resume", json={"skip_current": True})
+    assert response.status_code == 202, response.text
+    assert wait(batch, response.json()["job_id"])["batch_summary"]["skipped"] == 1
+    assert batch.asr == [paths[1].name]
+    assert batch.store.get_segments(current)[0].text == "保留的字幕"
+
+
+def test_legacy_retry_warns_for_registered_copy_before_recording_its_video_id(batch):
+    root = folder(batch, count=1)
+    source, = root.glob("*.mp4")
+    state = make_batch(preview_directories([str(root)]), {"force_retranscribe": True})
+    digest = batch.store.file_hash(source)
+    library_root = Path(batch.client.get("/api/settings/directories").json()["video_library_dir"])
+    video_id, copy, _, _ = register_managed_video(batch.store, source, batch.root / "audio", library_root)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "要保留的字幕")])
+    state["entries"][0]["content_hash"] = digest
+    assert not source.exists()
+    batch.store.create_job("old-import", "batch_video_process")
+    batch.store.update_job("old-import", status="interrupted", request_json=json.dumps(state))
+    warning = batch.client.get("/api/jobs/old-import").json()["retranscription_warning"]
+    assert batch.client.post("/api/jobs/old-import/retry").status_code == 409
+    assert batch.store.get_segments(video_id)[0].text == "要保留的字幕"
+
+    response = batch.client.post("/api/jobs/old-import/retry", json={
+        "retranscription_confirmation": warning["confirmation"],
+    })
+    assert response.status_code == 202, response.text
+    outcome = wait(batch, response.json()["id"])
+    assert outcome["batch_summary"]["completed"] == 1, outcome["batch_entries"]
+    assert batch.asr == [Path(batch.store.get_video(video_id)["video_path"]).name]
+
+
+@pytest.mark.parametrize("during_asr", [False, True])
+def test_capture_added_after_warning_is_preserved(batch, monkeypatch, during_asr):
+    path, = folder(batch, count=1).glob("*.mp4")
+    video_id = batch.store.create_video("digest", path.name, str(path), str(path.with_suffix(".wav")), 1000)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    marker_id = batch.store.create_manual_question(video_id, 500)["id"]
+    job_id = "old-capture"
+    state = {"kind": "batch", "version": 2, "options": {"force_retranscribe": True}, "folders": [],
+             "entries": [{"video_id": video_id, "status": "pending_asr"}]}
+    batch.store.create_job(job_id, "batch_video_process")
+    batch.store.update_job(job_id, status="interrupted", request_json=json.dumps(state))
+    warning = batch.client.get(f"/api/jobs/{job_id}").json()["retranscription_warning"]
+    capture_ids = []
+
+    def capture_png():
+        image = io.BytesIO()
+        Image.new("RGB", (12, 12)).save(image, format="PNG")
+        return image.getvalue()
+
+    if during_asr:
+        def transcribe(*_args, **_kwargs):
+            # The HTTP route already rejects edits during ASR. Exercise the
+            # database guard against a write from another store instance.
+            capture = QuestionCaptures(VideoStore(batch.store.path)).add(marker_id, 500, capture_png())
+            capture_ids.append(capture["id"])
+            return [TranscriptSegment(1, 0, 1000, "将冲突的字幕")], 1000
+
+        monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    else:
+        capture = batch.client.post(f"/api/markers/{marker_id}/question/captures?captured_at_ms=500",
+                                    headers={"Content-Type": "image/png"}, content=capture_png())
+        assert capture.status_code == 201, capture.text
+        capture_ids.append(capture.json()["id"])
+        current = batch.client.get(f"/api/jobs/{job_id}").json()["retranscription_warning"]
+        assert current["confirmation"] != warning["confirmation"]
+    response = batch.client.post(f"/api/jobs/{job_id}/retry", json={
+        "retranscription_confirmation": warning["confirmation"],
+    })
+    if during_asr:
+        assert response.status_code == 202, response.text
+        result = wait(batch, response.json()["id"])
+        assert result["batch_summary"]["failed"] == 1
+        assert "保留当前结果" in result["batch_entries"][0]["error"]
+    else:
+        assert response.status_code == 409
+    capture_id, = capture_ids
+    assert batch.client.get(f"/api/markers/{marker_id}/question/captures/{capture_id}").status_code == 200
+    assert batch.store.get_segments(video_id)[0].text == "旧字幕"
+    assert not batch.store.batch_transcript_publications(job_id)
+
+
+def test_legacy_retry_protects_duplicate_discovered_after_confirmation(batch):
+    root = folder(batch, count=2)
+    source = root / "lesson-0.mp4"
+    state = make_batch(preview_directories([str(root)]), {"force_retranscribe": True})
+    duplicate = batch.root / "duplicate.mp4"
+    duplicate.write_bytes(source.read_bytes())
+    library_root = Path(batch.client.get("/api/settings/directories").json()["video_library_dir"])
+    video_id, copy, _, _ = register_managed_video(batch.store, duplicate, batch.root / "audio", library_root)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "提示前字幕")])
+    job_id = "old-unhashed"
+    batch.store.create_job(job_id, "batch_video_process")
+    batch.store.update_job(job_id, status="interrupted", request_json=json.dumps(state))
+    warning = batch.client.get(f"/api/jobs/{job_id}").json()["retranscription_warning"]
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "提示后修订")])
+
+    response = batch.client.post(f"/api/jobs/{job_id}/retry", json={
+        "retranscription_confirmation": warning["confirmation"],
+    })
+    assert response.status_code == 202, response.text
+    result = wait(batch, response.json()["id"])
+    assert result["batch_summary"]["completed"] == 1
+    assert result["batch_summary"]["failed"] == 1
+    blocked, = [entry for entry in result["batch_entries"] if entry["video_id"] == video_id]
+    assert "单独发起重新转写" in blocked["error"]
+    assert not result["can_retry"]
+    assert batch.client.post(f"/api/jobs/{result['id']}/retry").status_code == 409
+    assert source.is_file() and copy.is_file()
+    assert batch.store.get_segments(video_id)[0].text == "提示后修订"
+    assert batch.asr == ["lesson-1.mp4"]
+
+
+@pytest.mark.parametrize("changed", ["media", "transcript", "manual_marker"])
+def test_forced_batch_retry_preserves_results_changed_after_job_submission(batch, monkeypatch, changed):
+    path, = folder(batch, count=1).glob("*.mp4")
+    video_id = batch.store.create_video("digest", path.name, str(path), str(path.with_suffix(".wav")), 1000)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    if changed == "manual_marker":
+        transcribe = transcription_media.transcribe_video_audio
+
+        def fail_decode(*_args, **_kwargs):
+            raise ValueError("fixture decode failure")
+
+        monkeypatch.setattr(transcription_media, "transcribe_video_audio", fail_decode)
+    batch.outcomes.append(ConnectionError("fixture unavailable"))
+    response = batch.client.post("/api/batch/process", json={"video_ids": [video_id], "force_retranscribe": True})
+    job_id = response.json()["job_id"]
+    wait(batch, job_id)
+
+    if changed == "media":
+        path.write_bytes(b"replacement media of a different size")
+    elif changed == "transcript":
+        batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "后续修订版")])
+    else:
+        monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+        batch.store.add_marker(video_id, 0, 900, "手动添加的题目", "", "", "MANUAL-fixture", 1.0)
+
+    segments = batch.store.get_segments(video_id)
+    job = batch.client.get(f"/api/jobs/{job_id}").json()
+    assert not job["can_retry"]
+    assert "保留当前结果" in job["batch_entries"][0]["error"]
+    assert batch.client.post(f"/api/jobs/{job_id}/retry").status_code == 409
+    assert batch.store.get_segments(video_id) == segments
+    assert batch.asr == ([] if changed == "manual_marker" else [path.name])
 
 
 @pytest.mark.parametrize("nested", [False, True])

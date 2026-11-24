@@ -44,6 +44,8 @@ def _transcribe_and_save(
     empty_error: str,
     replace: bool = False,
     keep_completed_on_stop: bool = False,
+    batch_origin: str | None = None,
+    expected_input: dict | None = None,
 ) -> TranscriptResult:
     started = time.perf_counter()
     segments, _duration = media.transcribe_video_audio(
@@ -57,7 +59,12 @@ def _transcribe_and_save(
         raise ValueError(empty_error)
     elapsed = time.perf_counter() - started
     if replace:
-        store.replace_transcript_for_reanalysis(video["id"], segments, model_id)
+        if batch_origin is None:
+            store.replace_transcript_for_reanalysis(video["id"], segments, model_id)
+        else:
+            store.replace_transcript_for_reanalysis(
+                video["id"], segments, model_id, batch_origin=batch_origin, expected_input=expected_input,
+            )
     else:
         store.mark_transcribed(video["id"], segments, model_id)
     try:
@@ -99,6 +106,9 @@ def retranscribe_video(
     progress: Callable[[float, str], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     qwen_options=None,
+    *,
+    batch_origin: str | None = None,
+    expected_input: dict | None = None,
 ) -> TranscriptResult:
     """Replace old results atomically only after a new transcription succeeds."""
     model_id = get_model(asr_model_id).id
@@ -107,16 +117,22 @@ def retranscribe_video(
         raise ValueError("视频记录不存在")
     if not Path(video["video_path"]).is_file():
         raise ValueError("找不到原视频")
+    if batch_origin is not None and store.transcript_input(video_id, replacing=True) != expected_input:
+        raise ValueError("视频或字幕在批次提交后已改变，保留当前结果")
     if not store.claim_retranscription(video_id):
         raise ValueError("该视频正在处理中，不能重新转写")
     try:
         return _transcribe_and_save(
             store, video, model_id, progress=progress, should_stop=should_stop, qwen_options=qwen_options,
             empty_error="新模型没有识别到字幕，原字幕和复习状态已保留。", replace=True,
+            batch_origin=batch_origin, expected_input=expected_input,
         )
     except ResourcePaused:
         store.set_status(video_id, "resource_paused")
         raise
     except Exception:
-        store.set_status(video_id, video["status"])
+        if batch_origin is None:
+            store.set_status(video_id, video["status"])
+        else:
+            store.set_status_if_processing(video_id, video["status"])
         raise

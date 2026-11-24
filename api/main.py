@@ -87,6 +87,7 @@ from classcue.video_pipeline import (
     process_video_once, process_saved_analysis_once,
 )
 from classcue.video_processing.recovery import (
+    batch_recovery_warnings,
     batch_retry_block_reason, prepare_batch_resume, prepare_batch_retry, release_paused_video,
 )
 from classcue.video_processing.transcription import run_transcription_task
@@ -120,7 +121,8 @@ from classcue.video_import.upload import UploadTooLarge, stage_upload, upload_io
 from classcue.video_thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
 from classcue.api_failure import ApiUnavailable
 from classcue.video_processing.batch import (
-    batch_entry_needs_transcription, batch_summary, make_batch, normalize_batch, preview_directories, run_web_batch,
+    batch_entry_needs_transcription, batch_summary, initialize_batch_retranscription, make_batch,
+    normalize_batch, preview_directories, run_web_batch,
 )
 from classcue.llm_experiments import (
     LabConfig, execute_run, prepare_snapshot, register_run, require_approval,
@@ -407,7 +409,11 @@ class QwenSettingsPayload(BaseModel):
     audio_profile: Literal["general", "mostly-silent"] = "general"
 
 
-class ResumePayload(BaseModel):
+class RetryBatchPayload(BaseModel):
+    retranscription_confirmation: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+class ResumePayload(RetryBatchPayload):
     skip_current: bool = False
 
 
@@ -675,10 +681,13 @@ class JobManager:
             if store is None or (state.get("kind") != "batch" and "items" not in state):
                 return {"can_retry": False}
             state = normalize_batch(state, store)
-        summary = batch_summary(state, store)
+        summary = batch_summary(state, store, source_job_id=row["id"])
+        can_retry = not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0)
         return {
             "batch_summary": summary,
-            "can_retry": not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0),
+            "can_retry": can_retry,
+            **(batch_recovery_warnings(store, state, status=row["status"], job_id=row["id"], can_retry=can_retry)
+               if store is not None else {}),
             "import_only": bool(state.get("import_only", False)),
             "batch_entries": [
                 {key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")}
@@ -3161,7 +3170,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     def submit_batch_state(state: dict, options: VideoProcessPayload, *, restore=False,
                            resume_from: str | None = None, mcp_request: dict | None = None,
-                           asr_confirmation: str | None = None) -> str:
+                           asr_confirmation: str | None = None, source_job_id: str | None = None) -> str:
         options = freeze_processing_options(options, restore=restore)
         selection = state.get("asr_selection") or selection_snapshot(options.asr_model_id or selected_model_id())
         options = options.model_copy(update={"asr_model_id": selection["model_id"]})
@@ -3192,6 +3201,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if mcp_request is not None:
             state["mcp_request"] = mcp_request
         job_id = uuid.uuid4().hex
+        initialize_batch_retranscription(store, state, source_job_id or job_id)
         try:
             return jobs.submit(
                 "batch_video_process", None, batch_operation(state, options, job_id),
@@ -3492,10 +3502,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         return {"status": "stopping"}
 
     @api.post("/api/jobs/{job_id}/retry", status_code=202)
-    def retry_batch(job_id: str) -> dict:
-        return retry_batch_task(job_id)
+    def retry_batch(job_id: str, payload: RetryBatchPayload | None = None) -> dict:
+        return retry_batch_task(job_id, retranscription_confirmation=payload.retranscription_confirmation if payload else None)
 
-    def retry_batch_task(job_id: str, *, mcp_request=None, asr_confirmation=None) -> dict:
+    def retry_batch_task(job_id: str, *, mcp_request=None, asr_confirmation=None, retranscription_confirmation=None) -> dict:
         with jobs._lock:
             ensure_file_changes_allowed()
             store = provider.get()
@@ -3507,11 +3517,14 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             state = normalize_batch(json.loads(row["request_json"] or "{}"), store)
             options = VideoProcessPayload.model_validate(state.get("options", {}))
             try:
-                prepare_batch_retry(store, state, status=row["status"], force_retranscribe=options.force_retranscribe)
+                prepare_batch_retry(
+                    store, state, status=row["status"], force_retranscribe=options.force_retranscribe,
+                    source_job_id=job_id, confirmation=retranscription_confirmation,
+                )
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             new_id = submit_batch_state(state, options, restore=True, mcp_request=mcp_request,
-                                        asr_confirmation=asr_confirmation)
+                                        asr_confirmation=asr_confirmation, source_job_id=job_id)
             return JobManager._row_payload(store.get_job(new_id), store)
 
     @api.post("/api/jobs/{job_id}/resume", status_code=202)
@@ -3535,11 +3548,18 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             skip = bool(payload and payload.skip_current)
             if request_data.get("kind") == "batch":
                 state = normalize_batch(request_data, provider.get())
-                if prepare_batch_resume(state, skip_current=skip):
+                try:
+                    has_work = prepare_batch_resume(
+                        provider.get(), state, skip_current=skip, source_job_id=job_id,
+                        confirmation=payload.retranscription_confirmation if payload else None,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                if has_work:
                     options = VideoProcessPayload.model_validate(stored_options)
                     new_id = submit_batch_state(state, options,
                                                 restore=True, resume_from=job_id, mcp_request=mcp_request,
-                                                asr_confirmation=asr_confirmation)
+                                                asr_confirmation=asr_confirmation, source_job_id=job_id)
                     result = {"job_id": new_id, "status": "queued"}
                 else:
                     jobs.cancel(job_id)
@@ -4345,10 +4365,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
              for scheme in provider.get().list_recall_schemes() if not scheme["archived"]],
         "start": lambda payload, marker, confirmation: start_batch(
             BatchProcessPayload.model_validate(payload), mcp_request=marker, asr_confirmation=confirmation),
-        "retry": lambda job_id, marker, confirmation: retry_batch_task(
-            job_id, mcp_request=marker, asr_confirmation=confirmation),
-        "resume": lambda job_id, marker, confirmation: resume_job_task(
-            job_id, mcp_request=marker, asr_confirmation=confirmation),
+        "retry": lambda job_id, marker, confirmation, **extra: retry_batch_task(
+            job_id, mcp_request=marker, asr_confirmation=confirmation, **extra),
+        "resume": lambda job_id, marker, confirmation, **extra: resume_job_task(
+            job_id, ResumePayload(**extra) if extra else None, mcp_request=marker, asr_confirmation=confirmation),
     }
     api.state.course_batch_tools = batch_tools
     api.include_router(course_tools_router(provider, jobs, ensure_file_changes_allowed, batch=batch_tools))

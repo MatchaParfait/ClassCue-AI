@@ -15,6 +15,7 @@ from classcue.video_transcription import media as transcription_media
 from classcue.api_failure import ApiUnavailable
 from classcue.course_connection import connection_token
 from classcue.course_tools import CourseTools
+from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from tests.test_web_batch import batch, folder, register_library_videos, wait
 
@@ -27,6 +28,43 @@ def invoke(batch, name, **arguments):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_legacy_retranscription_confirmation_is_shared_scoped_and_idempotent(batch):
+    path, = folder(batch, count=1).glob("*.mp4")
+    video_id = batch.store.create_video("digest", path.name, str(path), str(path.with_suffix(".wav")), 1000)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    state = {"kind": "batch", "version": 2, "options": {"force_retranscribe": True}, "folders": [],
+             "entries": [{"video_id": video_id, "status": "pending_asr"}]}
+    for job_id in ("old-1", "old-2"):
+        batch.store.create_job(job_id, "batch_video_process")
+        batch.store.update_job(job_id, status="interrupted", request_json=json.dumps(state))
+
+    warning = invoke(batch, "get_job", job_id="old-1")["retranscription_warning"]
+    assert warning == batch.client.get("/api/jobs/old-1").json()["retranscription_warning"]
+    assert batch.client.post("/api/jobs/old-1/retry").status_code == 409
+    assert batch.client.post("/api/jobs/old-2/retry", json={
+        "retranscription_confirmation": warning["confirmation"],
+    }).status_code == 409
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "后续修订")])
+    rejected = batch.client.post("/api/course-tools/retry_batch",
+        headers={"Authorization": f"Bearer {connection_token()}"},
+        json={"library_id": batch.application.state.jobs.provider.library_id(), "arguments": {
+            "job_id": "old-1", "request_id": "force-retry-request", "retranscription_confirmation": warning["confirmation"],
+        }},
+    )
+    assert rejected.status_code == 409
+    assert batch.asr == []
+
+    current = invoke(batch, "get_job", job_id="old-1")["retranscription_warning"]
+    assert current["confirmation"] != warning["confirmation"]
+    args = {"job_id": "old-1", "request_id": "force-retry-request", "retranscription_confirmation": current["confirmation"]}
+    started = invoke(batch, "retry_batch", **args)
+    assert wait(batch, started["job_id"])["batch_summary"]["completed"] == 1
+    replayed = invoke(batch, "retry_batch", **args)
+    assert replayed["reused"] and replayed["job_id"] == started["job_id"]
+    assert batch.asr == [path.name]
+    assert batch.client.post("/api/jobs/old-1/retry").status_code == 409
 
 
 def test_preview_is_read_only_recursive_and_discloses_existing_effects(batch):

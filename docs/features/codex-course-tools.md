@@ -354,6 +354,10 @@ Agent 先预览范围与影响，再调用应用已有完整批处理；也可�
 校验成功后删除来源文件；内容重复时复用已有视频并保留来源。
 `import_only=true` 只导入，不执行 ASR 或 AI 分析。
 `force_retranscribe=true` 会按原流程替换字幕和复习结果，只用于明确的重新转写请求。
+重试或续跑仍沿用原要求。已提交的新字幕会被复用。如果旧批次的 `get_job` 返回
+`retranscription_warning`，先告知用户当前字幕和复习结果可能被覆盖。用户明确同意后，
+再将其中的 `confirmation` 作为 `retranscription_confirmation` 提交。若任务或资料发生变化，
+重新查询并确认。
 
 ## 工具与范围
 
@@ -372,8 +376,8 @@ Agent 先预览范围与影响，再调用应用已有完整批处理；也可�
 | `start_processing_sequence` | 课程或视频集合、可选 `steps`、必填 `request_id` | 仅本地的顺序任务，默认 ASR → PPT；逐视频、逐步骤保存状态，失败即停止 |
 | `preview_batch` | `course_id`、`video_ids`、`folders` 三选一，可附处理选项 | 范围、字幕覆盖、可用分析方案、导入与 AI 影响；不创建任务或调用模型 |
 | `start_batch_processing` | 同预览参数，另需 `request_id` | 提交已有完整批处理；返回持久任务 ID、模型、方案、统计及结果 |
-| `retry_batch` | 完整批次 `job_id`、新动作的 `request_id` | 重试失败、中断或等待 AI 的未完成项，复用字幕和已完成方案 |
-| `resume_batch` | 资源暂停的完整批次 `job_id`、新动作的 `request_id` | 使用已有恢复流程创建续跑任务，资源问题需先解除 |
+| `retry_batch` | 完整批次 `job_id`、新动作的 `request_id`、有重转提示时的 `retranscription_confirmation` | 重试未完成项，复用已保存的结果，继续原批次要求的未完成重转 |
+| `resume_batch` | 资源暂停的完整批次 `job_id`、新动作的 `request_id`、有重转提示时的 `retranscription_confirmation` | 创建续跑任务，资源问题需先解除 |
 | `get_job` | `job_id`，顺序任务或完整批次明细可分页 | 状态、进度、统计、逐项结果及后续动作 |
 | `cancel_job` | `job_id` | 请求停止纯转写、顺序任务或完整批次；保留已保存结果，不开放其他类型任务取消 |
 | `list_slides` | 视频 ID、起止秒数、分页 | 时段内已提取的 PPT 状态、可见区间和图片 ID，不启动提取 |

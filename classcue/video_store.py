@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import os
+import stat
 import uuid
 from pathlib import Path
 from typing import Callable
@@ -226,6 +227,12 @@ class VideoStore:
                     started_at TEXT,
                     finished_at TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS batch_transcript_publications (
+                    origin_job_id TEXT NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE,
+                    video_id INTEGER NOT NULL,
+                    input_json TEXT NOT NULL,
+                    PRIMARY KEY(origin_job_id, video_id)
                 );
                 CREATE TABLE IF NOT EXISTS recycle_bin (
                     operation_id TEXT PRIMARY KEY,
@@ -1219,13 +1226,88 @@ class VideoStore:
             )
             return updated.rowcount == 1
 
+    @staticmethod
+    def _replaced_review_snapshot(connection: sqlite3.Connection, video_id: int) -> tuple[str, bool]:
+        # Match the durable review data touched by the replacement and by marker
+        # cascades. Derived search, keyword, and model caches are rebuilt.
+        video_tables = {
+            "video_markers": "id",
+            "video_analysis_runs": "analysis_mode",
+            "video_share_imports": "package_hash",
+        }
+        marker_tables = {
+            "question_captures": "id",
+            "question_visuals": "marker_id",
+            "question_materials": "marker_id",
+            "question_analyses": "id",
+            "bili_marker_context": "marker_id",
+            "bili_study_runs": "id",
+            "bili_frames": "id",
+        }
+        digest = hashlib.sha256()
+        has_results = False
+        for table, key in (video_tables | marker_tables).items():
+            scope = ("marker_id IN (SELECT id FROM video_markers WHERE video_id = ?)"
+                     if table in marker_tables else "video_id = ?")
+            digest.update(table.encode())
+            for row in connection.execute(f"SELECT * FROM {table} WHERE {scope} ORDER BY {key}", (video_id,)):
+                digest.update(json.dumps(dict(row), sort_keys=True).encode())
+                digest.update(b"\n")
+                has_results = True
+        return digest.hexdigest(), has_results
+
+    @staticmethod
+    def _transcript_input(connection: sqlite3.Connection, video_id: int, *, replacing: bool = False) -> dict:
+        video = connection.execute(
+            "SELECT content_hash, video_path FROM videos WHERE id = ?", (video_id,),
+        ).fetchone()
+        if video is None:
+            raise ValueError("视频记录已删除")
+        path = Path(video["video_path"])
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("视频文件已被移动或删除")
+        # Supported subtitle writers replace the rows. The increasing row ID
+        # distinguishes a later replacement even when it produces identical text.
+        revision = connection.execute(
+            "SELECT MAX(row_id) FROM video_transcript_segments WHERE video_id = ?", (video_id,),
+        ).fetchone()[0]
+        snapshot = {"hash": video["content_hash"], "media": [info.st_size, info.st_mtime_ns], "revision": revision}
+        if replacing:
+            snapshot["review"], snapshot["has_review"] = VideoStore._replaced_review_snapshot(connection, video_id)
+        return snapshot
+
+    def set_status_if_processing(self, video_id: int, status: str) -> None:
+        with self.connect() as connection:
+            connection.execute("UPDATE videos SET status = ? WHERE id = ? AND status = 'processing'",
+                               (status, video_id))
+
+    def transcript_input(self, video_id: int, *, replacing: bool = False) -> dict:
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            return self._transcript_input(connection, video_id, replacing=replacing)
+
+    def batch_transcript_publications(self, origin_job_id: str) -> dict[int, dict]:
+        with self.connect() as connection:
+            return {
+                row["video_id"]: json.loads(row["input_json"])
+                for row in connection.execute(
+                    "SELECT video_id, input_json FROM batch_transcript_publications WHERE origin_job_id = ?",
+                    (origin_job_id,),
+                )
+            }
+
     def replace_transcript_for_reanalysis(
-        self, video_id: int, segments: list[TranscriptSegment], model_id: str
+        self, video_id: int, segments: list[TranscriptSegment], model_id: str, *,
+        batch_origin: str | None = None, expected_input: dict | None = None,
     ) -> None:
         with self.connect() as connection:
             from classcue.study_sync import require_unlinked
             connection.execute("BEGIN IMMEDIATE")
             require_unlinked(connection, video_id)
+            if batch_origin is not None:
+                if expected_input != self._transcript_input(connection, video_id, replacing=True):
+                    raise ValueError("视频或字幕在重新转写时已改变，保留当前结果")
             for table in (
                 "video_transcript_segments", "video_keyword_hits", "video_markers",
                 "video_analysis_runs", "video_ai_chunks", "video_processing_metrics",
@@ -1242,6 +1324,14 @@ class VideoStore:
                 "UPDATE videos SET status = 'transcribed', transcription_model = ? WHERE id = ?",
                 (model_id, video_id),
             )
+            if batch_origin is not None:
+                published = self._transcript_input(connection, video_id)
+                if any(published[key] != expected_input[key] for key in ("hash", "media")):
+                    raise ValueError("视频在重新转写时已改变，保留当前结果")
+                connection.execute(
+                    "INSERT INTO batch_transcript_publications(origin_job_id, video_id, input_json) VALUES (?, ?, ?)",
+                    (batch_origin, video_id, json.dumps(published)),
+                )
         from classcue.cache_cleanup import cleanup_saved_transcript
         cleanup_saved_transcript(self, video_id)
 

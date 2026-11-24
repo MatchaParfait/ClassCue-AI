@@ -37,3 +37,4 @@ description: 统一检索 ClassCue 视频库，定位忘记的讲解，按学习
 - 按 APP 设置分析时，省略 `options.analysis_modes`，读取预览的实际方案及来源，并将 `recall_selection_revision` 作为 `expected_recall_revision` 提交；设置变化需重新预览。显式方案只覆盖本次任务，不修改 APP 偏好；不要把首次默认或未保存的页面输入当作已同步设置。
 - 启动、重试和恢复完整批次使用唯一 `request_id`；调用结果未知时保留同一标识与参数重试。新操作使用新标识；查询进度仍只用 `get_job`。
 - `retry_batch` 用于失败、中断或等待 AI 的完整批次；`resume_batch` 用于资源恢复后的暂停批次。取消回执显示正在停止时继续查询，不宣称任务已经终止。
+- 完整批次沿用原有重转要求。先用 `get_job` 核对。若返回 `retranscription_warning`，向用户说明覆盖当前字幕及复习结果的风险。得到明确同意后，将返回的 `confirmation` 作为 `retranscription_confirmation` 传给重试或续跑工具。遇到资料变化导致确认失效时，重新查询并确认。

@@ -504,6 +504,28 @@ describe("directory checks and persistent retries", () => {
     } finally { await success.dispose(); }
   });
 
+  it("uses the narrower confirmation when skipping the first paused item", async () => {
+    const paused = { id: "legacy", status: "resource_paused",
+      retranscription_warning: { message: "继续可能覆盖现有字幕。", confirmation: "a".repeat(64) },
+      skip_retranscription_warning: { message: "其余视频仍可能覆盖现有字幕。", confirmation: "b".repeat(64) },
+    };
+    vi.mocked(api.getLatestBatch).mockResolvedValue(paused);
+    vi.mocked(api.getJob).mockResolvedValue(paused);
+    vi.mocked(api.getPausedJobs).mockResolvedValue([paused]);
+    vi.mocked(api.resumeJob).mockResolvedValue({ id: "next", status: "queued" });
+    const view = await mountBatch();
+    try {
+      await pause(50);
+      expect(view.container.textContent).toContain(paused.retranscription_warning.message);
+      expect(api.resumeJob).not.toHaveBeenCalled();
+      const skip = [...view.container.querySelectorAll("button")].find(
+        (button) => button.textContent?.includes("确认并跳过当前文件"),
+      )!;
+      await act(async () => skip.click());
+      expect(api.resumeJob).toHaveBeenCalledWith("legacy", true, paused.skip_retranscription_warning.confirmation);
+    } finally { await view.dispose(); }
+  });
+
   it("hides a stale retry action when the backend confirms no retryable entries remain", async () => {
     const repaired = {
       id: "repaired", status: "completed", message: "批处理结束：24 个完成，4 个失败", can_retry: false,

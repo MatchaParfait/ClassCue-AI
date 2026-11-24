@@ -17,6 +17,9 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
   const command = useMutation({
     mutationFn: async (action: "stop" | "resume" | "retry") => {
       const id = job!.job_id ?? job!.id;
+      const confirmation = job!.retranscription_warning?.confirmation;
+      if (confirmation && action === "retry") return retryBatch(id, confirmation);
+      if (confirmation && action === "resume") return resumeJob(id, false, confirmation);
       return action === "stop" ? cancelJob(id) : action === "resume" ? resumeJob(id) : retryBatch(id);
     },
     onSuccess: (saved) => {
@@ -28,6 +31,10 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       void client.invalidateQueries({ queryKey: ["recent-jobs"] });
       void client.invalidateQueries({ queryKey: ["videos"] });
       void client.invalidateQueries({ queryKey: ["library"] });
+    },
+    onError: () => {
+      void client.invalidateQueries({ queryKey: ["jobs", job?.job_id ?? job?.id] });
+      void client.invalidateQueries({ queryKey: ["recent-jobs"] });
     },
   });
   if (error) return <div className="task-load-error" role="alert"><AlertCircle size={18} /><span>任务状态读取失败</span>
@@ -67,11 +74,12 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
     <FireRedResourceStatus resource={job.resource} />
     {job.error_message && <p className="field-error" role="alert">{job.error_message}</p>}
     {command.isError && <p className="field-error" role="alert">{command.error.message}</p>}
+    {job.retranscription_warning && <p className="field-error" role="status">{job.retranscription_warning.message}</p>}
     {["asr_prepare", "asr_download_cleanup"].includes(job.job_type ?? "") && <TaskModelDownloadControls job={job} onJob={onJob} />}
     <div className="task-commands">
-      {job.status === "resource_paused" ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("resume")}>{commandIcon}继续任务</button>
+      {job.status === "resource_paused" ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("resume")}>{commandIcon}{job.retranscription_warning ? "确认并继续任务" : "继续任务"}</button>
         : job.can_retry
-          ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("retry")}>{commandIcon}重试未完成视频</button>
+          ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("retry")}>{commandIcon}{job.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
           : <button className="secondary-button" onClick={() => onOpen(job)}>{pptResources ? "打开 PPT 设置" : migrating ? "打开存储设置" : ["course_transcribe", "course_sequence"].includes(job.job_type ?? "") ? "打开视频库" : "打开处理详情"}</button>}
       {job.status === "awaiting_api" && <button className="secondary-button" onClick={onSettings}><Settings2 size={16} />AI 服务设置</button>}
     </div>

@@ -111,6 +111,22 @@ it("retries an ended batch flagged by the backend", async () => {
   expect(dialog.textContent).not.toContain("重试未完成视频");
 });
 
+it("shows the old batch warning before submitting the confirmed retry", async () => {
+  const ended = { id: "legacy", status: "interrupted", job_type: "batch_video_process", can_retry: true,
+    retranscription_warning: { message: "继续可能覆盖现有字幕及关联复习结果。", confirmation: "a".repeat(64) } };
+  vi.mocked(api.getRecentJobs).mockResolvedValue([ended]);
+  vi.mocked(api.getJob).mockResolvedValue(ended);
+  vi.mocked(api.retryBatch).mockResolvedValue({ id: "successor", status: "queued" });
+  await mount();
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="查看任务详情"]')!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await settle(() => expect(dialog.textContent).toContain(ended.retranscription_warning.message));
+  expect(api.retryBatch).not.toHaveBeenCalled();
+  const retry = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("确认并重试"))!;
+  await act(async () => retry.click());
+  expect(api.retryBatch).toHaveBeenCalledWith(ended.id, ended.retranscription_warning.confirmation);
+});
+
 it("retains failed batch details when the backend says the batch cannot be retried", async () => {
   const ended = { id: "repaired", status: "failed", job_type: "batch_video_process", can_retry: false,
     error_message: "原批次分析失败",

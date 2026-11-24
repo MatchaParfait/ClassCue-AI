@@ -232,6 +232,7 @@ class BatchStart(BatchTarget):
 class BatchCommand(Job):
     request_id: RequestId
     asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
+    retranscription_confirmation: str | None = Field(default=None, min_length=64, max_length=64)
 
 
 class SequenceStart(Start):
@@ -1048,9 +1049,9 @@ class CourseTools:
 
     def _batch_job(self, row, *, offset=0, limit=50):
         from classcue.video_processing.batch import batch_summary, normalize_batch
-        from classcue.video_processing.recovery import batch_retry_block_reason
+        from classcue.video_processing.recovery import batch_recovery_warnings, batch_retry_block_reason
         state = normalize_batch(json.loads(row["request_json"] or "{}"), self.store)
-        summary = batch_summary(state, self.store)
+        summary = batch_summary(state, self.store, source_job_id=row["id"])
         can_retry = not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0)
         entries = state.get("entries", [])
         index = state.get("current_index")
@@ -1064,6 +1065,7 @@ class CourseTools:
             "model_id": state.get("options", {}).get("asr_model_id"),
             "analysis_modes": state.get("options", {}).get("analysis_modes", []),
             "import_only": bool(state.get("import_only")), "summary": summary, "can_retry": can_retry,
+            **batch_recovery_warnings(self.store, state, status=row["status"], job_id=row["id"], can_retry=can_retry),
             "current_video_id": current, "total_entries": len(entries),
             "entries": [{key: (entry.get(key)[:1000] if isinstance(entry.get(key), str) else entry.get(key)) for key in
                          ("video_id", "label", "status", "error", "warning", "completed_modes")}
@@ -1134,6 +1136,8 @@ class CourseTools:
         body = args.model_dump(exclude={"request_id"})
         if body.get("asr_preparation_confirmation") is None:
             body.pop("asr_preparation_confirmation", None)
+        if body.get("retranscription_confirmation") is None:
+            body.pop("retranscription_confirmation", None)
         legacy_body = {key: value for key, value in body.items()
                        if key != "expected_recall_revision" or value is not None}
         legacy_digest = hashlib.sha256(json.dumps(legacy_body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -1182,7 +1186,9 @@ class CourseTools:
                 if not any(entry["status"] not in {"completed", "skipped", "failed"}
                            for entry in state["entries"]):
                     raise ValueError("没有需要恢复的视频，请查询任务结果")
-            return self.batch[name](args.job_id, marker, args.asr_preparation_confirmation)
+            confirmation = ({"retranscription_confirmation": args.retranscription_confirmation}
+                            if args.retranscription_confirmation is not None else {})
+            return self.batch[name](args.job_id, marker, args.asr_preparation_confirmation, **confirmation)
         return self._batch_request(name, args, operation)
 
     def retry_batch(self, args):

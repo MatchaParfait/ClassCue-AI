@@ -2,7 +2,14 @@
 根据视频任务已记录的进度准备续跑或重试。
 """
 
-from classcue.video_processing.batch import DONE, batch_entry_needs_transcription, batch_pending_entries
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+
+from classcue.video_processing.batch import (
+    DONE, batch_entry_needs_transcription, batch_pending_entries, batch_transcript_input,
+)
 from classcue.video_store import VideoStore
 
 
@@ -28,11 +35,86 @@ def batch_retry_block_reason(status: str, state: dict, *, has_work: bool) -> str
     return "" if has_work else "没有需要重试的视频"
 
 
-def prepare_batch_retry(store: VideoStore, state: dict, *, status: str, force_retranscribe: bool) -> None:
+def _legacy_retranscription_warning(store, state, pending, source_job_id, *, freeze=False):
+    if state.get("retranscription_origin") or not state.get("options", {}).get("force_retranscribe"):
+        return None
+    uncertain = {}
+    for entry, error in pending:
+        if error or entry.get("retranscribed"):
+            continue
+        if not entry.get("video_id"):
+            # The old import may have registered a duplicate before recording
+            # its video ID. It can still resolve to a video with subtitles.
+            source = entry.get("source_path", "")
+            try:
+                info = Path(source).stat()
+                media = [info.st_size, info.st_mtime_ns]
+            except OSError:
+                media = None  # Registered-copy recovery already has a saved digest.
+            digest = entry.get("content_hash") or ""
+            existing = store.get_video_by_hash(digest) if digest else None
+            snapshot = batch_transcript_input(store, existing["id"], replacing=True) if existing is not None else None
+            if freeze:
+                entry["legacy_import_confirmation"] = {"media": media, "video_id": existing["id"] if existing is not None else None,
+                                                       "input": snapshot}
+            uncertain[f"source:{source}"] = [digest, media, snapshot]
+            continue
+        video_id = entry["video_id"]
+        snapshot = batch_transcript_input(store, video_id, replacing=True)
+        if freeze:
+            entry["retranscription_input"] = snapshot
+        if snapshot and (snapshot["revision"] is not None or snapshot["has_review"]):
+            uncertain[f"video:{video_id}"] = snapshot
+    if not uncertain:
+        return None
+    scope = [str(store.path.resolve()), source_job_id, uncertain]
+    token = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+    return {
+        "message": f"旧批次有 {len(uncertain)} 项缺少重转完成记录。继续可能覆盖现有字幕及关联复习结果。",
+        "confirmation": token,
+    }
+
+
+def _require_retranscription_confirmation(warning, confirmation: str | None) -> None:
+    if warning and warning["confirmation"] != confirmation:
+        raise ValueError(warning["message"] + " 请重新读取任务详情并确认后再提交。")
+
+
+def batch_recovery_warnings(store: VideoStore, state: dict, *, status: str, job_id: str, can_retry: bool) -> dict:
+    if state.get("retranscription_origin") or not state.get("options", {}).get("force_retranscribe"):
+        return {}
+    if can_retry:
+        pending = batch_pending_entries(state, store, source_job_id=job_id)
+        if warning := _legacy_retranscription_warning(store, state, pending, job_id):
+            return {"retranscription_warning": warning}
+    if status == "resource_paused":
+        warnings = {}
+        pending = batch_pending_entries(state, store, source_job_id=job_id)
+        eligible = [(entry, error) for entry, error in pending if entry["status"] != "failed"]
+        if warning := _legacy_retranscription_warning(store, state, eligible, job_id):
+            warnings["retranscription_warning"] = warning
+            skipped = deepcopy(state)
+            _skip_current_batch_entry(skipped)
+            pending = batch_pending_entries(skipped, store, source_job_id=job_id)
+            if skip_warning := _legacy_retranscription_warning(
+                store, skipped, [(entry, error) for entry, error in pending if entry["status"] != "failed"], job_id,
+            ):
+                warnings["skip_retranscription_warning"] = skip_warning
+        return warnings
+    return {}
+
+
+def prepare_batch_retry(
+    store: VideoStore, state: dict, *, status: str, force_retranscribe: bool, source_job_id: str,
+    confirmation: str | None = None,
+) -> None:
     """Reopen unfinished entries at their next unfinished step."""
-    pending = batch_pending_entries(state, store)
+    pending = batch_pending_entries(state, store, source_job_id=source_job_id)
     if reason := batch_retry_block_reason(status, state, has_work=any(not error for _, error in pending)):
         raise ValueError(reason)
+    _require_retranscription_confirmation(
+        _legacy_retranscription_warning(store, state, pending, source_job_id, freeze=True), confirmation,
+    )
     for entry, error in pending:
         if error:
             if entry["status"] != "failed" or not entry.get("error"):
@@ -49,16 +131,32 @@ def prepare_batch_retry(store: VideoStore, state: dict, *, status: str, force_re
     _clear_previous_submission(state)
 
 
-def prepare_batch_resume(state: dict, *, skip_current: bool) -> bool:
+def _skip_current_batch_entry(state: dict) -> None:
+    index = state.get("current_index")
+    if index is None:
+        index = next((i for i, entry in enumerate(state["entries"]) if entry["status"] not in DONE | {"failed"}), None)
+    if index is not None:
+        state["entries"][index]["status"] = "skipped"
+
+
+def prepare_batch_resume(
+    store: VideoStore, state: dict, *, skip_current: bool, source_job_id: str, confirmation: str | None = None,
+) -> bool:
     """Apply the requested skip and report whether the batch has work left."""
     settled = DONE | {"failed"}
     if skip_current:
-        index = state.get("current_index")
-        if index is None:
-            index = next((i for i, entry in enumerate(state["entries"]) if entry["status"] not in settled), None)
-        if index is not None:
-            state["entries"][index]["status"] = "skipped"
+        _skip_current_batch_entry(state)
+    if not state.get("options", {}).get("force_retranscribe"):
+        _clear_previous_submission(state)
+        return any(entry["status"] not in settled for entry in state["entries"])
+    pending = batch_pending_entries(state, store, source_job_id=source_job_id)
+    eligible = [(entry, error) for entry, error in pending if entry["status"] != "failed"]
+    _require_retranscription_confirmation(
+        _legacy_retranscription_warning(store, state, eligible, source_job_id, freeze=True), confirmation,
+    )
     _clear_previous_submission(state)
+    # Missing sources are handed to the worker so their errors appear in the
+    # successor, even when all remaining sources have disappeared.
     return any(entry["status"] not in settled for entry in state["entries"])
 
 
