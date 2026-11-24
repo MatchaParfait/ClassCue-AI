@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,17 +19,6 @@ class DevicePayload(Payload):
 class SendPayload(DevicePayload):
     video_ids: list[int] = Field(default_factory=list, max_length=10000)
     folder_id: int | None = Field(default=None, gt=0)
-    library_id: str
-
-
-class ItemAction(Payload):
-    id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    action: str = Field(pattern=r"^(receive|overwrite|skip)$")
-
-
-class AcceptPayload(Payload):
-    items: list[ItemAction] = Field(max_length=10000)
-    target_folder_id: int | None = Field(default=None, gt=0)
     library_id: str
 
 
@@ -82,25 +73,15 @@ def device_transfer_router(manager, library_id):
             raise HTTPException(status_code=400, detail="请选择视频或一个课程文件夹")
         return call(lambda: manager().create_send(payload.device_id, video_ids=payload.video_ids, folder_id=payload.folder_id))
 
-    @router.post("/tasks/{identity}/accept")
-    def accept(identity: str, payload: AcceptPayload):
-        require_library(payload.library_id)
-        return call(lambda: manager().accept(identity, [item.model_dump() for item in payload.items], payload.target_folder_id))
-
     @router.post("/tasks/{identity}/retry")
     def retry(identity: str, payload: LibraryPayload):
         require_library(payload.library_id)
         return call(lambda: manager().retry_failed(identity))
 
     @router.post("/tasks/{identity}/{action}")
-    def control(identity: str, action: str, payload: LibraryPayload):
+    def control(identity: str, action: Literal["pause", "resume", "cancel"], payload: LibraryPayload):
         require_library(payload.library_id)
         return call(lambda: manager().control(identity, action))
-
-    @router.post("/snapshots/{identity}/restore")
-    def restore(identity: str, payload: LibraryPayload):
-        require_library(payload.library_id)
-        return {"video_id": call(lambda: manager().restore(identity))}
 
     @router.post("/sync")
     def sync(payload: SyncPayload):

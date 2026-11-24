@@ -10,14 +10,12 @@ vi.mock("../api/client", () => ({ getLibrary: vi.fn(), getVideos: vi.fn() }));
 vi.mock("../api/deviceTransfers", () => ({ transferPost: vi.fn(), transferStatus: vi.fn() }));
 let root: Root, container: HTMLDivElement, query: QueryClient;
 const onClose = vi.fn();
-const itemId = "a".repeat(64);
 const fixture: TransferStatus = {
-  devices: [], pairings: [], snapshots: [], error: "",
+  devices: [{ id: "synthetic-tablet", name: "Synthetic tablet", paired: true, root_available: true, foreground: true }],
+  pairings: [], error: "",
   tasks: [{
-    id: "synthetic-task", direction: "receive", title: "Synthetic course", state: "awaiting_confirmation",
+    id: "synthetic-send", direction: "send", title: "Synthetic course", state: "paused",
     peer_name: "Synthetic tablet", total_bytes: 100, transferred_bytes: 0, video_count: 1, error: "", results: [],
-    items: [{ id: itemId, name: "Synthetic lesson", need_video: false, conflict: true, same: false, blocked: "",
-      subtitle_count: 2, marker_count: 1 }],
   }],
 };
 beforeEach(() => {
@@ -40,35 +38,39 @@ afterEach(() => {
 });
 async function mount() {
   await act(async () => root.render(<QueryClientProvider client={query}>
-    <DeviceTransferDialog libraryId="synthetic-library" returnFocus={null} onClose={onClose} />
+    <DeviceTransferDialog libraryId="synthetic-library" selection={{ title: "Synthetic selection", videoIds: [42] }} returnFocus={null} onClose={onClose} />
   </QueryClientProvider>));
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Synthetic lesson"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Synthetic course"));
 }
 function button(text: string) {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === text)!;
 }
 
-it("keeps conflicting study data skipped unless the user explicitly selects overwrite", async () => {
+it("offers course sending and bidirectional study sync", async () => {
   await mount();
-  expect(document.querySelector<HTMLSelectElement>('[aria-label="Synthetic lesson的接收操作"]')?.value).toBe("skip");
-  await act(async () => button("确认接收").click());
-  expect(transferPost).toHaveBeenCalledWith("/tasks/synthetic-task/accept", {
-    library_id: "synthetic-library", items: [{ id: itemId, action: "skip" }], target_folder_id: null,
+  await act(async () => button("发送到平板").click());
+  expect(transferPost).toHaveBeenCalledWith("/send", {
+    device_id: "synthetic-tablet", library_id: "synthetic-library", video_ids: [42], folder_id: null,
   });
+  await act(async () => button("同步已关联视频").click());
+  expect(transferPost).toHaveBeenCalledWith("/sync", {
+    device_id: "synthetic-tablet", library_id: "synthetic-library", video_ids: [], folder_id: null,
+  });
+  await act(async () => button("继续").click());
+  expect(transferPost).toHaveBeenCalledWith("/tasks/synthetic-send/resume", { library_id: "synthetic-library" });
 });
 
-it("sends explicit overwrite consent and keeps the preview usable after a failed confirmation", async () => {
+it("keeps legacy course receives and backups out of the dialog", async () => {
+  const legacyStatus = {
+    ...fixture,
+    tasks: [...fixture.tasks, { ...fixture.tasks[0], id: "legacy-receive", direction: "receive", title: "Legacy incoming course" }],
+    snapshots: [{ id: "legacy-backup", video_id: 12, created: 0, restored: 0 }],
+  };
+  vi.mocked(transferStatus).mockResolvedValue(legacyStatus as unknown as TransferStatus);
   await mount();
-  const select = document.querySelector<HTMLSelectElement>('[aria-label="Synthetic lesson的接收操作"]')!;
-  await act(async () => { select.value = "overwrite"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  vi.mocked(transferPost).mockRejectedValueOnce(new Error("Study changed after preview"));
-  await act(async () => button("确认接收").click());
-  expect(transferPost).toHaveBeenCalledWith("/tasks/synthetic-task/accept", {
-    library_id: "synthetic-library", items: [{ id: itemId, action: "overwrite" }], target_folder_id: null,
-  });
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Study changed after preview");
-  expect(button("确认接收").disabled).toBe(false);
-  expect(select.value).toBe("overwrite");
+  expect(document.body.textContent).not.toContain("Legacy incoming course");
+  expect(document.body.textContent).not.toContain("覆盖前的备份");
+  expect(button("确认接收")).toBeUndefined();
 });
 
 it("lets the dialog keyboard handler close on Escape", async () => {

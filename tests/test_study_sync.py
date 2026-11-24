@@ -6,8 +6,7 @@ import pytest
 
 from classcue import device_protocol as wire, study_share
 from classcue.study_sync import StudySyncStore, digest, merge, validate, validate_request, anchor
-from classcue.device_study import current_state_digest, import_study
-from tests.test_device_transfers import synthetic_store, incoming_receiver
+from tests.test_device_transfers import synthetic_store, paired_transfer
 
 
 def baseline(tmp_path):
@@ -219,63 +218,8 @@ def test_pending_bootstrap_prevents_destructive_legacy_reset(tmp_path):
     assert store.export(video) == base
 
 
-@pytest.mark.parametrize("change", ["question", "removed"])
-def test_legacy_overwrite_rejects_edits_omitted_from_share_v1(tmp_path, change):
-    from classcue.device_study import current_digest
-    from classcue.device_transfer_store import TransferStore
-    library, video, store, _ = baseline(tmp_path)
-    incoming = json.loads(study_share.export_package(library, video))
-    incoming["markers"][0]["title"] = "Incoming legacy point"
-    marker = library.list_markers(video)[0]
-    if change == "removed":
-        library.set_marker_review_status(marker["id"], "excluded")
-    before = current_state_digest(library, video)
-    semantic = current_digest(library, video)
-    if change == "question":
-        library.create_manual_question(video, 500)
-    else:
-        with library.connect() as connection:
-            connection.execute("UPDATE video_markers SET note='New removed note' WHERE id=?", (marker["id"],))
-    assert current_digest(library, video) == semantic
-    edited = store.export(video)
-    with pytest.raises(ValueError, match="接收确认后资料已改变"):
-        import_study(library, TransferStore(tmp_path / "journal"), video, json.dumps(incoming).encode(),
-                     overwrite=True, expected_digest=before)
-    assert store.export(video) == edited
-
-
-def test_legacy_confirmation_requires_reconfirmation_after_new_question(tmp_path):
-    manager, library, video, _, _, identity, item = incoming_receiver(tmp_path)
-    from classcue.core import TranscriptSegment
-    library.mark_transcribed(video, [TranscriptSegment(1, 0, 1000, "Synthetic subtitle")])
-    library.add_marker(video, 0, 1000, "Local point", "", "Synthetic subtitle", "Important", .9, "medium_recall")
-    library.set_analysis_run(video, "medium_recall", "completed", 1)
-    library.set_status(video, "review_ready")
-    task = manager.journal.task(identity)
-    task.update(state="awaiting_confirmation", preview=manager._preview(task["offer"]))
-    manager.journal.save(task)
-    question = library.create_manual_question(video, 500)
-    with pytest.raises(ValueError, match="核对更新后的预览"):
-        manager.accept(identity, [{"id": item["id"], "action": "overwrite"}])
-    assert manager.journal.task(identity)["state"] == "awaiting_confirmation"
-    assert library.list_markers(video, "question_extraction")[0]["id"] == question["id"]
-    assert manager.accept(identity, [{"id": item["id"], "action": "overwrite"}])["state"] == "receiving"
-
-
-def test_equivalent_legacy_reuse_preserves_questions_even_with_an_old_preview(tmp_path):
-    from classcue.device_transfer_store import TransferStore
-    library, video, _, _ = baseline(tmp_path)
-    content = study_share.export_package(library, video)
-    before = current_state_digest(library, video)
-    question = library.create_manual_question(video, 500)
-    assert import_study(library, TransferStore(tmp_path / "journal"), video, content,
-                        overwrite=True, expected_digest=before) is None
-    assert library.list_markers(video, "question_extraction")[0]["id"] == question["id"]
-
-
-def test_reanalysis_and_legacy_overwrite_preserve_sync(tmp_path):
+def test_reanalysis_preserves_sync(tmp_path):
     library, video, store, base = baseline(tmp_path)
-    content = study_share.export_package(library, video)
     link(store, video, base)
     library.delete_markers_for_mode(video, "medium_recall")
     assert store.export(video) == base
@@ -283,12 +227,6 @@ def test_reanalysis_and_legacy_overwrite_preserve_sync(tmp_path):
     assert store.export(video) == base
     with pytest.raises(ValueError, match="关联"):
         library.replace_transcript_for_reanalysis(video, [], "synthetic")
-    changed = json.loads(content)
-    changed["markers"][0]["title"] = "Legacy replacement"
-    from classcue.device_transfer_store import TransferStore
-    with pytest.raises(ValueError, match="关联"):
-        import_study(library, TransferStore(tmp_path / "journal"), video, json.dumps(changed).encode(),
-                     overwrite=True, expected_digest=current_state_digest(library, video))
     library.delete_marker(library.list_markers(video)[0]["id"])
     assert store.export(video)["records"][0]["removed"]
 
@@ -303,16 +241,10 @@ def test_transfer_projects_questions_without_changing_share_v1(tmp_path):
 
 
 def test_signed_usb_journal_retry_and_ack_without_duplicate_records(tmp_path):
-    manager, library, video, transport, key, _, _ = incoming_receiver(tmp_path)
+    manager, library, video, transport, key = paired_transfer(tmp_path)
     # Establish a synthetic shared baseline using the actual Windows store.
     store = manager.sync.store()
-    base = store.export(video) if library.get_segments(video) else None
-    if base is None:
-        from classcue.core import TranscriptSegment
-        library.mark_transcribed(video, [TranscriptSegment(1, 0, 1000, "Synthetic subtitle")])
-        library.add_marker(video, 0, 1000, "Synthetic marker", "Note", "Synthetic subtitle", "Important", .9, "medium_recall")
-        library.set_status(video, "review_ready")
-        base = store.export(video)
+    base = store.export(video)
     peer = wire.peer_id(wire.public_key(key))
     initial = {"bootstrap": True, "base_digest": None, "document": base}
     store.accept(peer, "bootstrap", initial, digest(base), {}, base)
@@ -343,11 +275,7 @@ def test_signed_usb_journal_retry_and_ack_without_duplicate_records(tmp_path):
 
 
 def test_simultaneous_requests_yield_to_the_same_uuid_without_losing_edits(tmp_path):
-    manager, library, video, transport, key, _, _ = incoming_receiver(tmp_path)
-    from classcue.core import TranscriptSegment
-    library.mark_transcribed(video, [TranscriptSegment(1, 0, 1000, "Synthetic subtitle")])
-    library.add_marker(video, 0, 1000, "Synthetic marker", "Note", "Synthetic subtitle", "Important", .9, "medium_recall")
-    library.set_status(video, "review_ready")
+    manager, library, video, transport, key = paired_transfer(tmp_path)
     peer = wire.peer_id(wire.public_key(key))
     identity = json.loads(transport.read("synthetic", "identity.json"))
     identity["capabilities"] = ["study-sync-v1"]
@@ -372,10 +300,7 @@ def test_simultaneous_requests_yield_to_the_same_uuid_without_losing_edits(tmp_p
 
 
 def test_new_request_is_discovered_after_a_thousand_known_directories(tmp_path, monkeypatch):
-    manager, library, video, transport, key, _, _ = incoming_receiver(tmp_path)
-    from classcue.core import TranscriptSegment
-    library.mark_transcribed(video, [TranscriptSegment(1, 0, 1000, "Synthetic subtitle")])
-    library.add_marker(video, 0, 1000, "Synthetic marker", "", "Synthetic subtitle", "Important", .9, "medium_recall")
+    manager, library, video, transport, key = paired_transfer(tmp_path)
     peer = wire.peer_id(wire.public_key(key))
     store = manager.sync.store()
     base = store.export(video)

@@ -19,7 +19,7 @@ async function main() {
   const task = { id: "synthetic-sync", direction: "incoming", video_id: 1, name: "合成课程 A", peer_name: "合成测试平板",
     state: "awaiting_confirmation", error: "", preview: { bootstrap: false, added: 2, removed: 1, edited: 1, conflicts: [conflict] } };
   const status = { devices: [{ id: "synthetic-device", name: "合成测试平板", paired: true, foreground: true, root_available: true,
-      capabilities: ["study-sync-v1"] }], pairings: [], tasks: [], snapshots: [], error: "", sync_tasks: [task] };
+      capabilities: ["study-sync-v1"] }], pairings: [], tasks: [], error: "", sync_tasks: [task] };
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", async route => {
     const request = route.request(), p = new URL(request.url()).pathname;

@@ -1,27 +1,26 @@
-"""Foreground USB course exchange with a durable journal and receiver receipts."""
+"""Send Windows courses over USB and coordinate study-edit sync.
+
+将 Windows 课程发送到平板，并协调学习修改同步。
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import mimetypes
-import os
 from pathlib import Path
-import shutil
 from threading import Event, RLock, Thread
 import time
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from classcue import device_protocol as protocol, study_share
-from classcue.device_study import current_digest, current_state_digest, import_study, restore_study, save_transfer_commit, transfer_commit
 from classcue.device_transfer_store import TransferStore
 from classcue.device_study_sync import StudySyncLink
 from classcue.device_wpd import WpdTransport
-from classcue.video_library import hash_video_source, register_managed_video
 
 
 class TransferManager:
-    def __init__(self, get_store, directory: Path, video_directory, audio_directory,
+    def __init__(self, get_store, directory: Path,
                  *, block_reason=lambda _: None, operation_lock=None, transport=None, identity=None):
         self.get_store = get_store
         self.journal = TransferStore(directory)
@@ -29,8 +28,6 @@ class TransferManager:
         self.identity = identity or protocol.load_identity(directory)
         self.public_key = protocol.public_key(self.identity)
         self.peer_id = protocol.peer_id(self.public_key)
-        self.video_directory = video_directory
-        self.audio_directory = audio_directory
         self.block_reason = block_reason
         self.operation_lock = operation_lock or RLock()
         self.lock = RLock()
@@ -64,11 +61,11 @@ class TransferManager:
         except OSError:
             return None
 
-    def _message(self, device, task, filename, kind, *, public=None):
+    def _message(self, device, task, filename, kind):
         content = self._read(device, f"tasks/{task['id']}/{filename}")
         if content is None:
             return None
-        value, _ = protocol.open_envelope(content, key=public or task["public_key"],
+        value, _ = protocol.open_envelope(content, key=task["public_key"],
                                            recipient=self.peer_id, message_id=task["id"], message_type=kind)
         previous = task.setdefault("remote_sequences", {}).get(filename, -1)
         if value["sequence"] < previous:
@@ -172,11 +169,11 @@ class TransferManager:
             library_path = str(Path(self.get_store().path).resolve())
             return {
                 "devices": [{key: value for key, value in device.items() if key != "public_key"} for device in self.devices_cache],
-                "tasks": [self.public_task(task) for task in self.journal.tasks()
+                "tasks": [self.public_task(task) for task in self.journal.send_tasks()
                           if task.get("library_path") == library_path],
                 "pairings": [self._public_pair(pair) for pair in self.journal.pairs()
                              if not pair.get("trusted") and not pair.get("rejected")],
-                "snapshots": self.journal.snapshots(library_path), "error": self.discovery_error,
+                "error": self.discovery_error,
                 "sync_tasks": [self.sync.public(task) for task in self.sync.store().tasks()],
             }
 
@@ -186,8 +183,6 @@ class TransferManager:
         return {"id": task["id"], "direction": task["direction"], "title": offer["title"],
                 "state": task["state"], "peer_name": task.get("peer_name", ""), "total_bytes": offer["total_bytes"],
                 "transferred_bytes": task.get("transferred_bytes", 0),
-                "items": [{key: value for key, value in item.items() if key != "local_digest"}
-                          for item in task.get("preview", [])],
                 "video_count": len(offer["items"]),
                 "results": [{**result, "name": next((item["name"] for item in offer["items"] if item["id"] == result["id"]), "")}
                             for result in task.get("results", [])],
@@ -283,8 +278,8 @@ class TransferManager:
 
     def retry_failed(self, identity):
         with self.lock:
-            old = self.journal.task(identity)
-            if old["direction"] != "send" or old["state"] not in {"completed", "failed"}:
+            old = self.journal.send_task(identity)
+            if old["state"] not in {"completed", "failed"}:
                 raise ValueError("当前任务没有可重试的失败项")
             self._require_task_library(old)
             results = {result["id"]: result for result in old.get("results", [])}
@@ -302,104 +297,28 @@ class TransferManager:
                 raise ValueError("请先连接已配对的平板")
             return self.create_send(device["id"], video_ids=[row["id"] for row in rows], retry_task=old)
 
-    def _require_task_library(self, task, store=None):
-        if task.get("library_path") != str(Path((store or self.get_store()).path).resolve()):
+    def _require_task_library(self, task):
+        if task.get("library_path") != str(Path(self.get_store().path).resolve()):
             raise ValueError("传输任务属于另一个视频库，请切回原视频库")
-
-    def _preview(self, offer):
-        result = []
-        store = self.get_store()
-        for item in offer["items"]:
-            existing = store.get_video_by_hash(item["id"])
-            digest = None
-            state_digest = None
-            blocked = ""
-            if existing:
-                if not Path(existing["video_path"]).is_file():
-                    blocked = "已有视频文件不可访问，请先重新关联"
-                elif self.block_reason(existing["id"]):
-                    blocked = self.block_reason(existing["id"])
-                else:
-                    try:
-                        digest = current_digest(store, existing["id"])
-                        state_digest = current_state_digest(store, existing["id"])
-                    except Exception:
-                        blocked = "已有学习资料无法校验，请先检查视频"
-            incoming = item.get("study")
-            conflict = bool(incoming and digest is not None and digest != incoming["semantic_digest"])
-            same = bool(existing and (incoming is None or digest == incoming["semantic_digest"]))
-            result.append({"id": item["id"], "name": item["name"], "existing_video_id": existing["id"] if existing else None,
-                           "need_video": existing is None, "conflict": conflict, "same": same, "blocked": blocked,
-                           "subtitle_count": incoming["subtitle_count"] if incoming else 0,
-                           "marker_count": incoming["marker_count"] if incoming else 0,
-                           "local_digest": state_digest})
-        return result
-
-    def accept(self, identity, actions, target_folder=None):
-        with self.lock:
-            task = self.journal.task(identity)
-            self._require_task_library(task)
-            if task["direction"] != "receive" or task["state"] != "awaiting_confirmation":
-                raise ValueError("接收任务状态已改变")
-            if target_folder is not None and self.get_store().get_folder(target_folder) is None:
-                raise ValueError("目标分组不存在")
-            lookup = {entry["id"]: entry.get("action") for entry in actions}
-            decisions = []
-            preview = self._preview(task["offer"])
-            previous = {item["id"]: item for item in task["preview"]}
-            if any(lookup.get(item["id"], "skip" if item["conflict"] or item["blocked"] else "receive") != "skip"
-                   and any(item[key] != previous[item["id"]][key]
-                           for key in ("local_digest", "existing_video_id", "need_video")) for item in preview):
-                task.update(preview=preview, error="预览后本机资料已改变，请核对更新后的预览再确认")
-                self.journal.save(task)
-                raise ValueError(task["error"])
-            required = 0
-            for item in preview:
-                action = lookup.get(item["id"], "skip" if item["conflict"] or item["blocked"] else "receive")
-                if action not in {"receive", "overwrite", "skip"}:
-                    raise ValueError("接收操作无效")
-                if action != "skip" and (item["blocked"] or item["conflict"] and action != "overwrite"):
-                    raise ValueError(item["blocked"] or "冲突资料需要明确选择覆盖或跳过")
-                if action != "skip" and item["need_video"]:
-                    required += next(row["size"] for row in task["offer"]["items"] if row["id"] == item["id"])
-                decisions.append({"id": item["id"], "action": action, "need_video": item["need_video"] and action != "skip"})
-            video_dir = Path(self.video_directory())
-            video_dir.mkdir(parents=True, exist_ok=True)
-            if shutil.disk_usage(self.journal.directory).free < required + 64 * 1024**2 or shutil.disk_usage(video_dir).free < required + 64 * 1024**2:
-                raise ValueError("接收端空间不足")
-            task.update(decision={"accepted": True, "items": decisions, "target_folder_id": target_folder},
-                        preview=preview, state="receiving", acks=[], completed=[], errors=[], pending_publish=True)
-            self.journal.save(task)
-            self._publish(task, "decision.json", "decision", task["decision"])
-            task["pending_publish"] = False
-            self.journal.save(task)
-            return self.public_task(task)
 
     def control(self, identity, action):
         with self.lock:
-            task = self.journal.task(identity)
+            task = self.journal.send_task(identity)
             self._require_task_library(task)
             if action == "pause":
-                if task["state"] not in {"sending", "receiving", "verifying", "importing"}:
+                if task["state"] != "sending":
                     raise ValueError("当前任务不能暂停")
                 task["state"] = "paused"
                 task["manual_pause"] = True
-                task["pending_status"] = task["direction"] == "receive"
             elif action == "resume":
                 if task["state"] in {"completed", "cancelled"}:
                     raise ValueError("已结束的任务不能继续")
-                task["state"] = "receiving" if task["direction"] == "receive" else "sending"
+                task["state"] = "sending"
                 task["manual_pause"] = False
                 task["error"] = ""
-                if task["direction"] == "receive" and task.get("full_hash_failed"):
-                    failed_id = task.pop("full_hash_failed")
-                    (self.journal.directory / "tasks" / task["id"] / f"{failed_id}.mp4").unlink(missing_ok=True)
-                    task["acks"] = [entry for entry in task.get("acks", []) if entry["id"] != failed_id]
-                    task["pending_status"] = True
             elif action == "cancel":
                 if task["state"] in {"completed", "cancelled"}:
                     raise ValueError("任务已结束")
-                task["state"] = "cancelled"
                 task["pending_cancel"] = True
                 self._cancel_local(task)
             else:
@@ -408,32 +327,16 @@ class TransferManager:
             return self.public_task(task)
 
     def _cancel_local(self, task):
-        directory = self.journal.directory / "tasks" / task["id"]
-        for item in task["offer"]["items"]:
-            (directory / f"{item['id']}.mp4").unlink(missing_ok=True)
-        if task["direction"] == "receive":
-            task["receipt_state"] = "cancelled"
-            task["pending_receipt"] = True
         task["state"] = "cancelled"
         task["pending_cleanup"] = True
         self.journal.save(task)
-
-    def restore(self, identity):
-        with self.lock, self.operation_lock:
-            snapshot = self.journal.snapshot_value(identity)
-            if reason := self.block_reason(snapshot["video_id"]):
-                raise ValueError(reason)
-            return restore_study(self.get_store(), self.journal, identity)
 
     def tick(self):
         with self.lock:
             self.scan()
             self._pair_responses()
             self.sync.tick(self.devices_cache)
-            for device in self.devices_cache:
-                if device.get("paired") and device.get("foreground"):
-                    self._scan_incoming(device)
-            for task in self.journal.tasks():
+            for task in self.journal.send_tasks():
                 try:
                     self._require_task_library(task)
                 except ValueError:
@@ -450,19 +353,13 @@ class TransferManager:
                     except (OSError, TimeoutError):
                         continue
                 try:
-                    if task.get("pending_status"):
-                        self._status(task)
-                        task["pending_status"] = False
-                        self.journal.save(task)
                     if task["state"] in {"completed", "cancelled"}:
-                        if task.get("pending_receipt"):
-                            self._publish_receipt(task)
                         if task.get("pending_cleanup"):
                             self._cleanup_shared(task)
                         continue
                 except (OSError, TimeoutError):
                     continue
-                if task["state"] in {"cancelled", "failed"} or task.get("manual_pause"):
+                if task["state"] == "failed" or task.get("manual_pause"):
                     continue
                 if not device.get("foreground"):
                     task["error"] = "等待平板回到连接页面"
@@ -471,55 +368,14 @@ class TransferManager:
                 try:
                     if self._message(device["id"], task, "cancel.json", "cancel"):
                         self._cancel_local(task)
-                        if task.get("pending_receipt"):
-                            self._publish_receipt(task)
                         continue
-                    if task["direction"] == "send":
-                        self._send(task)
-                    elif task["state"] != "awaiting_confirmation":
-                        self._receive(task)
+                    self._send(task)
                 except (OSError, TimeoutError):
                     task["error"] = "连接暂时中断，等待重新连接"
                 except Exception as error:
                     task["error"] = str(error)[:500]
                     task["state"] = "failed"
                 self.journal.save(task)
-
-    def _scan_incoming(self, device):
-        try:
-            directories = self.transport.list(device["id"], "tasks")
-        except OSError:
-            return
-        known = {task["id"] for task in self.journal.tasks()}
-        for entry in directories[:1000]:
-            if not entry.get("folder"):
-                continue
-            try:
-                identity = str(UUID(entry["name"]))
-            except ValueError:
-                continue
-            if identity in known:
-                continue
-            content = self._read(device["id"], f"tasks/{identity}/offer.json")
-            if content is None:
-                continue
-            try:
-                value, _ = protocol.open_envelope(content, key=device["public_key"])
-            except Exception:
-                continue
-            if value["sender"] == self.peer_id:
-                continue
-            if value["recipient"] != self.peer_id or value["id"] != identity or value["type"] != "offer":
-                continue
-            try:
-                offer = protocol.validate_offer(value["data"])
-            except (ValueError, TypeError, KeyError):
-                continue
-            task = {"id": identity, "device_id": device["id"], "peer_id": device["peer_id"], "peer_name": device["name"],
-                    "public_key": device["public_key"], "direction": "receive", "state": "awaiting_confirmation",
-                    "offer": offer, "preview": self._preview(offer), "results": [], "sequence": 0,
-                    "library_path": str(Path(self.get_store().path).resolve())}
-            self.journal.save(task)
 
     def _send(self, task):
         device = task["device_id"]
@@ -607,198 +463,6 @@ class TransferManager:
                 task["last_block"] = stem
                 return
 
-    def _status(self, task, state=None):
-        self._publish(task, "status.json", "status",
-                      {"state": state or task["state"], "acks": task.get("acks", []),
-                       "completed": task.get("completed", []), "errors": task.get("errors", []),
-                       "updated_at": protocol.now()})
-
-    def _target_folder(self, task, source_id, store=None):
-        store = store or self.get_store()
-        folders = {folder["id"]: folder for folder in task["offer"]["folders"]}
-        if source_id is None and not task["offer"]["course_id"].startswith("folder-"):
-            return task["decision"]["target_folder_id"]
-        source_key = source_id if source_id is not None else "$root"
-        course_key = hashlib.sha256(str(Path(store.path).resolve()).encode()).hexdigest() + ":" + task["offer"]["course_id"]
-        existing = self.journal.folder(task["peer_id"], course_key, source_key)
-        if existing is not None and store.get_folder(existing) is not None:
-            return existing
-        if source_id is None:
-            parent = task["decision"]["target_folder_id"]
-            name = task["offer"]["title"]
-        else:
-            folder = folders[source_id]
-            parent = self._target_folder(task, folder["parent_id"], store)
-            name = folder["name"]
-        candidate = name
-        index = 1
-        while store.find_folder_by_name(candidate, parent):
-            candidate = f"{name[:180]} ({index})"
-            index += 1
-        identity = store.create_folder(candidate, parent)
-        self.journal.save_folder(task["peer_id"], course_key, source_key, identity)
-        return identity
-
-    def _receive(self, task):
-        active_store = self.get_store()
-        self._require_task_library(task, active_store)
-        if task.get("pending_publish"):
-            self._publish(task, "decision.json", "decision", task["decision"])
-            task["pending_publish"] = False
-        directory = self.journal.directory / "tasks" / task["id"]
-        directory.mkdir(parents=True, exist_ok=True)
-        choices = {entry["id"]: entry for entry in task["decision"]["items"]}
-        preview = {entry["id"]: entry for entry in task["preview"]}
-        existing_results = {entry["id"]: entry for entry in task.get("results", [])}
-        for item in task["offer"]["items"]:
-            identity = item["id"]
-            choice = choices[identity]
-            if identity in existing_results:
-                continue
-            committed = transfer_commit(active_store, task["id"], identity)
-            if committed is not None:
-                task["results"].append(committed)
-                task.setdefault("completed", []).append(identity)
-                self.journal.save(task)
-                (directory / f"{identity}.mp4").unlink(missing_ok=True)
-                self._status(task)
-                return
-            if choice["action"] == "skip":
-                task["results"].append({"id": identity, "state": "skipped", "video_id": None,
-                                        "subtitle_count": 0, "marker_count": 0, "message": "已跳过"})
-                self.journal.save(task)
-                continue
-            content = None
-            if item["study"] is not None:
-                ready = self._message(task["device_id"], task, f"studies/{identity}.ready.json", "study")
-                if ready is None:
-                    self._status(task)
-                    return
-                if ready["data"] != {"id": identity, "size": item["study"]["size"], "sha256": item["study"]["sha256"]}:
-                    self._item_failed(task, identity, "学习资料提交标记不匹配")
-                    return
-                content = self._read(task["device_id"], f"tasks/{task['id']}/studies/{identity}.studyshare", study_share.MAX_SHARE_BYTES)
-                if content is None or len(content) != item["study"]["size"] or hashlib.sha256(content).hexdigest() != item["study"]["sha256"]:
-                    self.transport.delete(task["device_id"], f"tasks/{task['id']}/studies/{identity}.ready.json")
-                    self.transport.delete(task["device_id"], f"tasks/{task['id']}/studies/{identity}.studyshare")
-                    self._status(task)
-                    return
-                try:
-                    if protocol.semantic_digest(content) != item["study"]["semantic_digest"]:
-                        raise ValueError("学习资料内容摘要不匹配")
-                except ValueError as error:
-                    self._item_failed(task, identity, str(error))
-                    return
-            stage = directory / f"{identity}.mp4"
-            verified_source = None
-            if choice["need_video"]:
-                acknowledged = {(entry["id"], entry["index"]) for entry in task["acks"]}
-                for block in item["blocks"]:
-                    if (identity, block["index"]) in acknowledged:
-                        if not stage.is_file() or stage.stat().st_size < block["index"] * protocol.BLOCK_BYTES + block["size"]:
-                            task["acks"] = [entry for entry in task["acks"] if entry["id"] != identity]
-                            self.journal.save(task)
-                            self._status(task)
-                            return
-                        continue
-                    stem = f"tasks/{task['id']}/chunks/{identity}.{block['index']:06d}"
-                    message = self._message(task["device_id"], task,
-                                            f"chunks/{identity}.{block['index']:06d}.ready.json", "block")
-                    if message is None:
-                        self._status(task)
-                        return
-                    if message["data"] != {"id": identity, **block}:
-                        raise ValueError("数据块清单不匹配")
-                    chunk = self._read(task["device_id"], stem + ".bin", protocol.BLOCK_BYTES)
-                    if chunk is None:
-                        return
-                    if len(chunk) != block["size"] or hashlib.sha256(chunk).hexdigest() != block["sha256"]:
-                        self.transport.delete(task["device_id"], stem + ".ready.json")
-                        self.transport.delete(task["device_id"], stem + ".bin")
-                        self._status(task)
-                        return
-                    if shutil.disk_usage(directory).free < len(chunk) + 32 * 1024**2:
-                        raise ValueError("接收端存储空间不足")
-                    with stage.open("r+b" if stage.exists() else "w+b") as output:
-                        output.seek(block["index"] * protocol.BLOCK_BYTES)
-                        output.write(chunk)
-                        output.flush()
-                        os.fsync(output.fileno())
-                    task["acks"].append({"id": identity, "index": block["index"]})
-                    task["transferred_bytes"] = task.get("transferred_bytes", 0) + block["size"]
-                    self.journal.save(task)
-                    self._status(task)
-                    return
-                verified_source = hash_video_source(self.get_store(), stage)
-                if verified_source[1].st_size != item["size"] or verified_source[0] != identity:
-                    task["full_hash_failed"] = identity
-                    raise ValueError("完整视频校验失败，请重试任务")
-            created_video = None
-            try:
-                with self.operation_lock:
-                    store = self.get_store()
-                    self._require_task_library(task, store)
-                    existing = store.get_video_by_hash(identity)
-                    if existing:
-                        video_id = existing["id"]
-                        if reason := self.block_reason(video_id):
-                            raise ValueError(reason)
-                    else:
-                        video_id, managed_path, registered_existing, _ = register_managed_video(
-                            store, stage, Path(self.audio_directory()), Path(self.video_directory()),
-                            delete_source_after_import=False, source_folder="", _verified_source=verified_source)
-                        if not registered_existing:
-                            created_video = (store, video_id, managed_path)
-                            store.update_video_display_name(video_id, item["name"])
-                            store.set_video_folder(video_id, self._target_folder(task, item.get("folder_id"), store))
-                        else:
-                            existing = store.get_video(video_id)
-                    result = {"id": identity, "state": "reused" if existing else "imported", "video_id": video_id,
-                              "subtitle_count": item["study"]["subtitle_count"] if item["study"] else 0,
-                              "marker_count": item["study"]["marker_count"] if item["study"] else 0,
-                              "message": "已入库", "snapshot_id": None}
-                    if content is not None:
-                        import_study(store, self.journal, video_id, content,
-                                     overwrite=choice["action"] == "overwrite",
-                                     expected_digest=preview[identity]["local_digest"],
-                                     commit_task=task["id"], commit_result=result)
-                    else:
-                        with store.connect() as connection:
-                            save_transfer_commit(connection, task["id"], identity, result)
-                    task["results"].append(result)
-                    task["completed"].append(identity)
-                    self.journal.save(task)
-                    stage.unlink(missing_ok=True)
-                    self._status(task)
-                    return
-            except Exception as error:
-                if created_video is not None:
-                    self._discard_uncommitted_video(*created_video, identity, task["id"])
-                if isinstance(error, ValueError):
-                    self._item_failed(task, identity, str(error))
-                    stage.unlink(missing_ok=True)
-                    return
-                raise
-        # Preserve empty groups only after all accepted items are processed.
-        if any(result["state"] == "imported" for result in task["results"]):
-            with self.operation_lock:
-                store = self.get_store()
-                self._require_task_library(task, store)
-                for folder in task["offer"]["folders"]:
-                    self._target_folder(task, folder["id"], store)
-        task["state"] = "completed"
-        task["receipt_state"] = "partial" if any(result["state"] == "failed" for result in task["results"]) else "completed"
-        task["pending_receipt"] = True
-        self.journal.save(task)
-        self._publish_receipt(task)
-
-    def _publish_receipt(self, task):
-        self._publish(task, "receipt.json", "receipt",
-                      {"state": task.get("receipt_state", "completed"), "items": task["results"], "completed_at": protocol.now()})
-        task["pending_receipt"] = False
-        task["pending_cleanup"] = True
-        self.journal.save(task)
-
     def _cleanup_shared(self, task):
         allowed = {
             "chunks": {f"{item['id']}.{block['index']:06d}{suffix}"
@@ -820,27 +484,3 @@ class TransferManager:
             (self.journal.directory / "tasks" / task["id"] / f"{item['id']}.studyshare").unlink(missing_ok=True)
         task["pending_cleanup"] = False
         self.journal.save(task)
-
-    def _item_failed(self, task, identity, message):
-        task["results"].append({"id": identity, "state": "failed", "video_id": None,
-                                "subtitle_count": 0, "marker_count": 0, "message": message[:500]})
-        task.setdefault("errors", []).append({"id": identity, "message": message[:500]})
-        task.setdefault("completed", []).append(identity)
-        self.journal.save(task)
-        self._status(task)
-
-    def _discard_uncommitted_video(self, store, video_id, managed_path, identity, task_id):
-        with self.operation_lock:
-            row = store.get_video(video_id)
-            if (row is None or row["content_hash"] != identity or Path(row["video_path"]) != Path(managed_path)
-                    or self.block_reason(video_id) or current_digest(store, video_id) is not None):
-                return
-            if transfer_commit(store, task_id, identity) is not None:
-                return
-            with store.connect() as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                if current_digest(store, video_id) is not None:
-                    return
-                connection.execute("DELETE FROM videos WHERE id=? AND content_hash=? AND video_path=?",
-                                   (video_id, identity, str(managed_path)))
-            Path(managed_path).unlink(missing_ok=True)

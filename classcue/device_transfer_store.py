@@ -1,4 +1,7 @@
-"""Durable transfer journal, separate from ASR/AI processing queues."""
+"""Persist USB pairing and outgoing course transfer jobs.
+
+保存 USB 配对与课程发送任务。
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,6 @@ import json
 from pathlib import Path
 import sqlite3
 import time
-from uuid import uuid4
 
 from classcue.sqlite_connection import ClosingConnection
 
@@ -24,12 +26,6 @@ class TransferStore:
                     id TEXT PRIMARY KEY, body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY, body TEXT NOT NULL, updated REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS snapshots (
-                    id TEXT PRIMARY KEY, video_id INTEGER NOT NULL, body TEXT NOT NULL,
-                    created REAL NOT NULL, restored INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE IF NOT EXISTS folders (
-                    peer TEXT NOT NULL, course TEXT NOT NULL, source TEXT NOT NULL, target INTEGER NOT NULL,
-                    PRIMARY KEY(peer,course,source));
             """)
 
     def connect(self):
@@ -64,13 +60,15 @@ class TransferStore:
         with self.connect() as connection:
             connection.execute("INSERT OR REPLACE INTO pairs VALUES(?,?)", (value["id"], json.dumps(value)))
 
-    def tasks(self):
+    def send_tasks(self):
         with self.connect() as connection:
-            return [json.loads(row[0]) for row in connection.execute("SELECT body FROM tasks ORDER BY updated DESC")]
+            return [json.loads(row[0]) for row in connection.execute(
+                "SELECT body FROM tasks WHERE json_extract(body, '$.direction')='send' ORDER BY updated DESC"
+            )]
 
-    def task(self, identity):
+    def send_task(self, identity):
         with self.connect() as connection:
-            row = connection.execute("SELECT body FROM tasks WHERE id=?", (identity,)).fetchone()
+            row = connection.execute("SELECT body FROM tasks WHERE id=? AND json_extract(body, '$.direction')='send'", (identity,)).fetchone()
             if not row:
                 raise ValueError("传输任务不存在")
             return json.loads(row[0])
@@ -80,43 +78,3 @@ class TransferStore:
         with self.connect() as connection:
             connection.execute("INSERT OR REPLACE INTO tasks VALUES(?,?,?)",
                                (task["id"], json.dumps(task, ensure_ascii=False), task["updated"]))
-
-    def snapshot(self, video_id, value):
-        identity = str(uuid4())
-        with self.connect() as connection:
-            connection.execute("INSERT INTO snapshots VALUES(?,?,?,?,0)",
-                               (identity, video_id, json.dumps(value, ensure_ascii=False), time.time()))
-        return identity
-
-    def snapshots(self, library_path=None):
-        with self.connect() as connection:
-            connection.execute("DELETE FROM snapshots WHERE created<?", (time.time() - 7 * 86400,))
-            result = []
-            for row in connection.execute(
-                    "SELECT * FROM snapshots WHERE created>? ORDER BY created DESC", (time.time() - 7 * 86400,)):
-                if library_path is not None and json.loads(row["body"]).get("library_path") != library_path:
-                    continue
-                result.append({key: row[key] for key in ("id", "video_id", "created", "restored")})
-            return result
-
-    def snapshot_value(self, identity):
-        with self.connect() as connection:
-            row = connection.execute("SELECT * FROM snapshots WHERE id=? AND created>?",
-                                     (identity, time.time() - 7 * 86400)).fetchone()
-            if row is None:
-                raise ValueError("覆盖备份不存在或已过期")
-            return dict(row)
-
-    def restored(self, identity):
-        with self.connect() as connection:
-            connection.execute("UPDATE snapshots SET restored=1 WHERE id=?", (identity,))
-
-    def folder(self, peer, course, source):
-        with self.connect() as connection:
-            row = connection.execute("SELECT target FROM folders WHERE peer=? AND course=? AND source=?",
-                                     (peer, course, source)).fetchone()
-            return row[0] if row else None
-
-    def save_folder(self, peer, course, source, target):
-        with self.connect() as connection:
-            connection.execute("INSERT OR REPLACE INTO folders VALUES(?,?,?,?)", (peer, course, source, target))

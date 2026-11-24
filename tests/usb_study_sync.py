@@ -59,8 +59,7 @@ def main():
         store, videos = seed(directory)
 
     def manager():
-        return TransferManager(lambda: store, directory / "transfers", lambda: directory / "videos",
-                               lambda: directory / "audio", transport=WpdTransport(qa=True))
+        return TransferManager(lambda: store, directory / "transfers", transport=WpdTransport(qa=True))
 
     local = manager()
     started = time.monotonic()
@@ -112,10 +111,10 @@ def main():
         wait("Both P-256 pairing confirmations received", lambda: local.journal.peer(device["peer_id"]))
         wait("Paired device discovery refreshed", lambda: any(d.get("paired") for d in local.devices_cache))
         local.transport.write(device["id"], "sync/00000000-0000-0000-0000-000000000002/request.json", b"{broken")
-        sent = next((task for task in local.journal.tasks() if task["direction"] == "send"), None) if args.resume else None
+        sent = next(iter(local.journal.send_tasks()), None) if args.resume else None
         sent = sent or local.create_send(device["id"], video_ids=videos)
-        wait("Two synthetic videos and v1 subtitles imported over MTP", lambda: local.journal.task(sent["id"])["state"] == "completed", timeout=300)
-        assert all(item["state"] in {"imported", "skipped"} for item in local.journal.task(sent["id"])["results"])
+        wait("Two synthetic videos and v1 subtitles imported over MTP", lambda: local.journal.send_task(sent["id"])["state"] == "completed", timeout=300)
+        assert all(item["state"] in {"imported", "skipped"} for item in local.journal.send_task(sent["id"])["results"])
         local.sync.start(device["id"], videos)
         wait("Initial points and questions linked on both peers", accept_pending)
         command("edit")

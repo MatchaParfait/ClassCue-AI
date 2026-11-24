@@ -3651,8 +3651,6 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 if getattr(api.state, "device_transfers", None) is None:
                     api.state.device_transfers = TransferManager(
                         provider.get, provider.data_root() / "device-transfers",
-                        lambda: asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
-                        lambda: asr_storage.audio_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
                         block_reason=share_block_reason, operation_lock=jobs._lock,
                     )
                     api.state.device_transfers.start()
