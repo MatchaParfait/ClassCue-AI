@@ -750,7 +750,11 @@ describe("secondary camera and primary timeline", () => {
     expect(api.setSecondaryViewOffset).toHaveBeenCalledWith(1, -3000);
     expect(videoRef.current!.currentTime).toBe(17);
     expect(timelineRef.current!.getCurrentTime()).toBe(20);
-    vi.spyOn(api, "removeSecondaryView").mockResolvedValue();
+    const load = vi.spyOn(videoRef.current!, "load").mockImplementation(() => {});
+    vi.spyOn(api, "removeSecondaryView").mockImplementation(async () => {
+      expect(videoRef.current!.getAttribute("src")).toContain("/1/stream");
+      expect(load).toHaveBeenCalledOnce();
+    });
     await act(async () => button("删除副视角").click());
     expect(api.removeSecondaryView).toHaveBeenCalledWith(1);
     loadMetadata();

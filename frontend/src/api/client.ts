@@ -320,6 +320,7 @@ export interface LibraryUndoEntry {
   videos?: number;
   folders?: number;
   parent_id?: number | null;
+  warnings?: string[];
   ordered_items?: Array<{ type: "folder" | "video"; id: number }>;
 }
 

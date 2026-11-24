@@ -990,13 +990,16 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         if (restored.parent_id == null) setSortMode("manual");
         else setFolderSortMode("manual");
       }
-      setNotice(redo ? restored.kind === "reorder" ? "已重做排序" : layoutEdit ? "已重做移动" : "已重做删除"
+      const label = redo ? restored.kind === "reorder" ? "已重做排序" : layoutEdit ? "已重做移动" : "已重做删除"
         : layoutEdit ? restored.kind === "reorder" ? "已撤销排序" : "已撤销移动"
-        : (restored.videos ?? 0) > 1 ? `已恢复 ${restored.videos} 个视频` : "已恢复到视频库");
+        : (restored.videos ?? 0) > 1 ? `已恢复 ${restored.videos} 个视频` : "已恢复到视频库";
+      setNotice([label, ...(restored.warnings ?? [])].join("。"));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["videos"] }),
         queryClient.invalidateQueries({ queryKey: ["library"] }),
         queryClient.invalidateQueries({ queryKey: ["library-status"] }),
+        queryClient.invalidateQueries({ queryKey: ["study-courses"] }),
+        queryClient.invalidateQueries({ queryKey: ["study-course-folders"] }),
         queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["recycle-bin-latest"] }),
@@ -1058,7 +1061,11 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
       setNotice(target.kind === "folder"
         ? result.videos ? `文件夹已移入 Windows 回收站（${result.videos} 个视频），清空前可按 Ctrl+Z 撤销` : "文件夹已移入 Windows 回收站，清空前可按 Ctrl+Z 撤销"
         : result.message || "视频已移入 Windows 回收站，清空前可按 Ctrl+Z 撤销");
-      if (target.kind === "folder" && folderId === target.folder.id) setFolderId(null);
+      if (target.kind === "folder") {
+        if (folderId === target.folder.id) setFolderId(null);
+        void queryClient.invalidateQueries({ queryKey: ["study-courses"] });
+        void queryClient.invalidateQueries({ queryKey: ["study-course-folders"] });
+      }
       void queryClient.invalidateQueries({ queryKey: ["videos"] });
       void queryClient.invalidateQueries({ queryKey: ["library"] });
       void queryClient.invalidateQueries({ queryKey: ["library-status"] });

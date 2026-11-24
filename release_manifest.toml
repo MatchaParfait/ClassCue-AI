@@ -86,6 +86,7 @@ files = [
     "classcue/windows_recycle.py",
     "classcue/library_edit/__init__.py",
     "classcue/library_edit/history.py",
+    "classcue/library_edit/recovery.py",
     "classcue/cache_cleanup.py",
     "api/cache_cleanup.py",
     "api/codex_bridge.py",

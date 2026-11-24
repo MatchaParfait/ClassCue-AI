@@ -8,6 +8,7 @@ import sqlite3
 import os
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from classcue.core import TranscriptSegment, TriggerMatch, format_time
 from classcue.sqlite_connection import ClosingConnection
@@ -231,6 +232,10 @@ class VideoStore:
                     payload_json TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     undone_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS library_recycle_commit (
+                    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+                    attempt_id TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS library_undo_history (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -961,6 +966,14 @@ class VideoStore:
     ) -> dict[str, object]:
         return self._library_edits.trash_folder(folder_id, trash_root, slide_root)
 
+    def trash_secondary_view(
+        self, video_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
+        *, before_recycle: Callable[[], None] | None = None,
+    ) -> dict[str, object]:
+        return self._library_edits.trash_secondary_view(
+            video_id, trash_root, slide_root, before_recycle=before_recycle,
+        )
+
     def undo_latest_recycle(
         self, trash_root: str | Path, slide_root: str | Path | None = None,
         *, expected_operation_id: str | None = None,
@@ -980,8 +993,11 @@ class VideoStore:
 
     def undo_latest_library_edit(
         self, trash_root: str | Path, slide_root: str | Path | None = None, *, redo: bool = False,
+        before_file_changes: Callable[[], None] | None = None,
     ) -> dict[str, object]:
-        return self._library_edits.undo_latest_library_edit(trash_root, slide_root, redo=redo)
+        return self._library_edits.undo_latest_library_edit(
+            trash_root, slide_root, redo=redo, before_file_changes=before_file_changes,
+        )
 
     def set_video_folder(
         self, video_id: int, folder_id: int | None, *, record_undo: bool = False,

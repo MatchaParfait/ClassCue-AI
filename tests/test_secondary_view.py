@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import asyncio
 from contextlib import contextmanager
@@ -590,18 +591,68 @@ def test_secondary_upload_stays_out_of_library_counts_search_and_folder_batches(
     assert client.get("/api/library/search", params={"q": "secondary-only-search"}).json()["total"] == 0
 
 
-def test_secondary_upload_reuses_binding_and_stays_hidden_after_unlink_and_restart(secondary_upload_library):
+def test_secondary_settings_recycles_the_dedicated_recording_and_records_undo(secondary_upload_library):
     client, store, ids = secondary_upload_library
-    first = upload_secondary(client, ids[0]).json()
-    second = upload_secondary(client, ids[0]).json()
-    assert first["secondary_view"] == second["secondary_view"]
-    assert second["existed"]
-    assert len(store.list_videos(include_secondary=True)) == 4
-    client.delete(f"/api/videos/{ids[0]}/secondary-view")
+    primary = ids[0]
+    first = upload_secondary(client, primary).json()
+    repeated = upload_secondary(client, primary).json()
+    assert first["secondary_view"] == repeated["secondary_view"]
+    assert repeated["existed"]
+    secondary = first["video"]["id"]
+    original = Path(first["video"]["video_path"])
+    expected = original.read_bytes()
+    store.set_secondary_view_offset(primary, 123, True)
+    response = client.delete(f"/api/videos/{primary}/secondary-view")
+    assert response.status_code == 200, response.text
     reopened = VideoStore(store.path)
-    assert {row["id"] for row in reopened.list_videos()} == set(ids)
-    assert reopened.get_video(first["video"]["id"])["is_secondary"] == 1
-    assert Path(reopened.get_video(first["video"]["id"])["video_path"]).is_file()
+    assert reopened.get_video(primary) is not None
+    assert reopened.get_video(secondary) is None
+    assert not original.exists()
+    assert client.get("/api/library/undo/latest").json()["operation_id"] == response.json()["operation_id"]
+    undo = client.post("/api/library/undo")
+    assert undo.status_code == 200, undo.text
+    assert original.read_bytes() == expected
+    view = reopened.get_secondary_view(primary)
+    assert (view["video_id"], view["offset_ms"], view["use_primary_audio"]) == (secondary, 123, 1)
+    redo = client.post("/api/library/redo")
+    assert redo.status_code == 200, redo.text
+    assert reopened.get_secondary_view(primary) is None
+    assert reopened.get_video(secondary) is None
+    assert not original.exists()
+
+
+@pytest.mark.parametrize("as_ordinary", [False, True])
+def test_secondary_settings_only_unlinks_shared_or_ordinary_recordings(secondary_upload_library, as_ordinary):
+    client, store, ids = secondary_upload_library
+    primary, other, normal = ids
+    if as_ordinary:
+        secondary = normal
+        store.set_secondary_view(primary, secondary)
+    else:
+        secondary = upload_secondary(client, primary).json()["video"]["id"]
+    store.set_secondary_view(other, secondary)
+    original = Path(store.get_video(secondary)["video_path"])
+    response = client.delete(f"/api/videos/{primary}/secondary-view")
+    assert response.json() == {"removed": True}
+    assert store.get_secondary_view(primary) is None
+    assert store.get_secondary_view(other)["video_id"] == secondary
+    assert store.get_video(secondary) is not None and original.is_file()
+    assert client.get("/api/library/undo/latest").json() is None
+
+
+def test_secondary_undo_keeps_new_owner_binding_and_redo_cannot_delete_it(secondary_upload_library):
+    client, store, ids = secondary_upload_library
+    primary, newer, _ = ids
+    old = upload_secondary(client, primary).json()["video"]["id"]
+    assert client.delete(f"/api/videos/{primary}/secondary-view").status_code == 200
+    store.set_secondary_view(primary, newer, 456)
+    assert client.post("/api/library/undo").status_code == 200
+    assert store.get_video(old) is not None
+    assert store.get_secondary_view(primary)["video_id"] == newer
+    latest = client.get("/api/library/redo/latest").json()
+    assert client.post("/api/library/redo").status_code == 409
+    assert client.get("/api/library/redo/latest").json() == latest
+    assert store.get_secondary_view(primary)["video_id"] == newer
 
 
 def test_secondary_upload_preserves_existing_primary_and_explicit_normal_import_promotes(secondary_upload_library):
@@ -646,3 +697,28 @@ def test_legacy_secondary_migration_hides_unused_uploads_and_keeps_study_data(se
         assert (ids[1] in {row["id"] for row in store.list_videos()}) is independent_study
         assert store.get_secondary_view(ids[0])["offset_ms"] == 123
         assert Path(store.get_video(ids[1])["video_path"]).is_file()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing semantics")
+def test_delete_secondary_with_open_stream_reports_retry_and_preserves_attachment(secondary_upload_library):
+    client, store, ids = secondary_upload_library
+    primary = ids[0]
+    secondary = upload_secondary(client, primary).json()["video"]["id"]
+    original = Path(store.get_video(secondary)["video_path"])
+    stream = api_main._iter_file(original, 0, original.stat().st_size - 1, chunk_size=1)
+    endpoint = f"/api/videos/{primary}/secondary-view"
+    try:
+        assert next(stream) == b"s"
+        blocked = client.delete(endpoint)
+        assert blocked.status_code == 409
+        assert "再点删除" in blocked.json()["detail"]
+        assert original.read_bytes() == b"synthetic secondary upload"
+        assert store.get_secondary_view(primary)["video_id"] == secondary
+        assert client.get("/api/library/undo/latest").json() is None
+    finally:
+        stream.close()
+    deleted = client.delete(endpoint)
+    assert deleted.status_code == 200, deleted.text
+    assert not original.exists()
+    assert client.post("/api/library/undo").status_code == 200
+    assert original.read_bytes() == b"synthetic secondary upload"

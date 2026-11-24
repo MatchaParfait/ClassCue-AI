@@ -1,6 +1,7 @@
 import { useShortcuts, matchesShortcut, shortcutTitle, shortcutAria } from "../shortcuts";
 import { AnimatePresence, AnimatedPopup, useEntryMotion } from "./Motion";
 import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Captions, Check, ChevronDown, Maximize, Minimize, Pause, Play, RotateCcw, Type, Volume2, VolumeX } from "lucide-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { SecondaryView, Subtitle, Video } from "../types";
@@ -22,6 +23,7 @@ export interface PlayerTimeline {
 
 interface VideoPanelProps {
   headingAction?: ReactNode;
+  onSecondaryRemoved?: () => void;
   video: Video;
   subtitles: Subtitle[];
   videoId: number;
@@ -68,7 +70,7 @@ function readSubtitlePreferences() {
 }
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
-  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange, headingAction }: VideoPanelProps) {
+  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange, headingAction, onSecondaryRemoved }: VideoPanelProps) {
   const shortcuts = useShortcuts();
   const headingRef = useRef<HTMLDivElement>(null);
   useEntryMotion(headingRef, { duration: .14 });
@@ -173,6 +175,15 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
     setSecondaryActive(active);
     setPlaybackError(null);
     publishTime(time);
+  };
+
+  const detachSecondaryBeforeRemoval = () => {
+    if (!mapping.current.active || !videoRef.current) return;
+    // Commit the primary URL before sending DELETE, then cancel the browser's
+    // old media fetch so Windows can release the secondary file handle.
+    const element = videoRef.current;
+    flushSync(() => switchSource(false));
+    element.load();
   };
 
   const seek = (seconds: number, play = false) => {
@@ -894,7 +905,8 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           </div>
         </details>
         <SecondaryViewControl videoId={videoId} demo={demo} secondary={secondary} active={secondaryActive}
-          switching={switching || duration <= 0} onChange={changeSecondary} onSwitch={() => switchSource(!secondaryActive)} />
+          switching={switching || duration <= 0} onChange={changeSecondary} onBeforeRemove={detachSecondaryBeforeRemoval}
+          onRemoved={onSecondaryRemoved} onSwitch={() => switchSource(!secondaryActive)} />
       </div>
     </section>
   );

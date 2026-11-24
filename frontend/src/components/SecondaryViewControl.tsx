@@ -20,9 +20,11 @@ interface Props {
   switching: boolean;
   onChange: (view: SecondaryView | null) => void;
   onSwitch: () => void;
+  onBeforeRemove?: () => void;
+  onRemoved?: () => void;
 }
 
-export function SecondaryViewControl({ videoId, demo, secondary, active, switching, onChange, onSwitch }: Props) {
+export function SecondaryViewControl({ videoId, demo, secondary, active, switching, onChange, onSwitch, onBeforeRemove, onRemoved }: Props) {
   const id = useId();
   const desktop = useDesktopAPI();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -287,9 +289,11 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
             }} />
           <span>使用主视频音频</span>
         </label>
-        <button className="secondary-view-remove" type="button" aria-label="删除副视角" title="删除副视角关联，保留视频文件"
+        <button className="secondary-view-remove" type="button" aria-label="删除副视角" title="回收专属副视角，共享或普通视频仅解除关联"
           disabled={busy || switching} onClick={() => void run(async () => {
+            onBeforeRemove?.();
             await removeSecondaryView(videoId);
+            onRemoved?.();
             if (alive.current) { onChangeRef.current(null); setOpen(false); }
           })}><Trash2 size={15} />删除副视角</button>
       </>}

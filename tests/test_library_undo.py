@@ -404,3 +404,145 @@ def test_delete_redo_keeps_files_and_history_on_failure_and_checks_changed_bytes
     assert not path.exists()
     store.undo_latest_library_edit(trash)
     assert path.read_bytes() == original
+
+
+def test_folder_undo_restores_nested_course_binding_unless_course_was_rebound(library):
+    from classcue.study_courses import StudyCourseStore
+
+    store, client, folder, videos, _ = library
+    child = store.create_folder("Nested course", folder)
+    newer = store.create_folder("Newer course")
+    store.set_video_folder(videos[0], child)
+    courses = StudyCourseStore(store)
+    course = courses.create(folder_id=child)["id"]
+    assert client.delete(f"/api/folders/{folder}").status_code == 200
+    assert courses.course(course)["folder_id"] is None
+    assert not undo(client, "folder").get("warnings")
+    assert courses.course(course)["folder_id"] == child
+    redo(client, "folder")
+    courses.bind(course, newer)
+    assert undo(client, "folder")["warnings"] == ["部分原课程绑定未恢复，已保留现有绑定"]
+    assert courses.course(course)["folder_id"] == newer
+    assert store.get_folder(child) is not None and store.get_video(videos[0]) is not None
+    redo(client, "folder")
+    assert courses.course(course)["folder_id"] == newer
+
+
+@pytest.mark.parametrize("use_folder", [False, True])
+def test_root_and_dedicated_secondary_recycle_together_and_stale_redo_keeps_new_reference(tmp_path, use_folder):
+    store = VideoStore(tmp_path / "project.db")
+    media = tmp_path / "videos"
+    media.mkdir()
+    trash = media / ".recycle_bin"
+    primary_path, secondary_path = media / "primary.mp4", media / "secondary.mp4"
+    primary_path.write_bytes(b"primary bytes")
+    secondary_path.write_bytes(b"secondary bytes")
+    primary = store.create_video("primary", primary_path.name, str(primary_path), "", 1000)
+    secondary = store.create_video("secondary", secondary_path.name, str(secondary_path), "", 1000, secondary_only=True)
+    outsider = store.create_video("outside", "outside.mp4", str(media / "outside.mp4"), "", 1000)
+    folder = store.create_folder("Root")
+    other_folder = store.create_folder("Outside tree")
+    store.set_video_folder(primary, folder)
+    store.set_video_folder(secondary, other_folder)
+    store.set_secondary_view(primary, secondary, 1234)
+    store.set_secondary_view_offset(primary, None, True)
+    result = store.trash_folder(folder, trash) if use_folder else store.trash_video(primary, trash)
+    assert result["videos"] == 2
+    assert all(not path.exists() for path in (primary_path, secondary_path))
+    assert store.get_video(primary) is None and store.get_video(secondary) is None
+    store.undo_latest_library_edit(trash)
+    assert primary_path.read_bytes() == b"primary bytes" and secondary_path.read_bytes() == b"secondary bytes"
+    view = store.get_secondary_view(primary)
+    assert (view["video_id"], view["offset_ms"], view["use_primary_audio"]) == (secondary, 1234, 1)
+    store.undo_latest_library_edit(trash, redo=True)
+    assert not secondary_path.exists()
+    store.undo_latest_library_edit(trash)
+    store.set_secondary_view(outsider, secondary)
+    redo_entry = store.latest_library_redo()
+    with pytest.raises(ValueError, match="副视角或文件夹归属已变化"):
+        store.undo_latest_library_edit(trash, redo=True)
+    assert store.latest_library_redo() == redo_entry
+    assert store.get_secondary_view(outsider)["video_id"] == secondary
+    assert secondary_path.read_bytes() == b"secondary bytes"
+
+
+def test_folder_delete_never_recycles_a_secondary_shared_by_two_selected_videos(tmp_path):
+    store = VideoStore(tmp_path / "project.db")
+    media = tmp_path / "videos"
+    media.mkdir()
+    trash = media / ".recycle_bin"
+    folder = store.create_folder("Folder")
+    first = store.create_video("a", "a.mp4", str(media / "a.mp4"), "", 1000)
+    second = store.create_video("b", "b.mp4", str(media / "b.mp4"), "", 1000)
+    shared_path = media / "shared.mp4"
+    shared_path.write_bytes(b"shared synthetic media")
+    shared = store.create_video("c", shared_path.name, str(shared_path), "", 1000, secondary_only=True)
+    for video in (first, second, shared):
+        store.set_video_folder(video, folder)
+    store.set_secondary_view(first, shared, 10)
+    store.set_secondary_view(second, shared, 20)
+    assert store.trash_folder(folder, trash)["videos"] == 2
+    assert store.get_video(shared) is not None
+    assert shared_path.read_bytes() == b"shared synthetic media"
+    store.undo_latest_library_edit(trash)
+    assert all(store.get_secondary_view(video)["video_id"] == shared for video in (first, second))
+    assert store.undo_latest_library_edit(trash, redo=True)["videos"] == 2
+    assert store.get_video(shared) is not None
+    assert shared_path.read_bytes() == b"shared synthetic media"
+
+
+def test_legacy_folder_redo_cannot_recycle_a_shared_secondary(tmp_path):
+    import json
+
+    store = VideoStore(tmp_path / "project.db")
+    trash = tmp_path / ".recycle_bin"
+    folder = store.create_folder("Folder")
+    first = store.create_video("a", "a.mp4", str(tmp_path / "a.mp4"), "", 1000)
+    second = store.create_video("b", "b.mp4", str(tmp_path / "b.mp4"), "", 1000)
+    shared_path = tmp_path / "shared.mp4"
+    shared_path.write_bytes(b"shared synthetic media")
+    shared = store.create_video("c", shared_path.name, str(shared_path), "", 1000)
+    for video in (first, second, shared):
+        store.set_video_folder(video, folder)
+    store.set_secondary_view(first, shared)
+    store.set_secondary_view(second, shared)
+    assert store.trash_folder(folder, trash)["videos"] == 3
+    with store.connect() as connection:
+        record = connection.execute("SELECT operation_id, payload_json FROM recycle_bin").fetchone()
+        payload = json.loads(record["payload_json"])
+        payload.pop("selection")
+        next(row for row in payload["videos"] if row["id"] == shared)["is_secondary"] = 1
+        connection.execute("UPDATE recycle_bin SET payload_json = ? WHERE operation_id = ?",
+                           (json.dumps(payload), record["operation_id"]))
+    store.undo_latest_library_edit(trash)
+    redo_entry = store.latest_library_redo()
+    with pytest.raises(ValueError, match="副视角仍被其他视频使用"):
+        store.undo_latest_library_edit(trash, redo=True)
+    assert store.latest_library_redo() == redo_entry
+    assert shared_path.read_bytes() == b"shared synthetic media"
+    assert all(store.get_secondary_view(video)["video_id"] == shared for video in (first, second))
+
+
+@pytest.mark.parametrize("redo", [False, True])
+@pytest.mark.parametrize("reference", ["video", "audio"])
+def test_delete_or_redo_keeps_a_file_referenced_by_a_surviving_record(tmp_path, redo, reference):
+    store = VideoStore(tmp_path / "project.db")
+    trash = tmp_path / ".recycle_bin"
+    path = tmp_path / "shared.mp4"
+    path.write_bytes(b"shared managed file")
+    first = store.create_video("a", path.name, str(path), "", 1000)
+    if redo:
+        store.trash_video(first, trash)
+        store.undo_latest_library_edit(trash)
+    video_path = path if reference == "video" else tmp_path / "other.mp4"
+    audio_path = str(path) if reference == "audio" else ""
+    survivor = store.create_video("b", "second.mp4", str(video_path), audio_path, 1000)
+    histories = (store.latest_library_undo(), store.latest_library_redo())
+    with pytest.raises(ValueError, match="其他视频仍使用文件"):
+        if redo:
+            store.undo_latest_library_edit(trash, redo=True)
+        else:
+            store.trash_video(first, trash)
+    assert histories == (store.latest_library_undo(), store.latest_library_redo())
+    assert store.get_video(first) is not None and store.get_video(survivor) is not None
+    assert path.read_bytes() == b"shared managed file"

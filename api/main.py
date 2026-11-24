@@ -2546,13 +2546,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def undo_library_edit() -> dict[str, object]:
         with jobs._lock:
             store = provider.get()
-            latest = store.latest_library_undo()
-            if latest and latest["kind"] in {"video", "folder"}:
-                ensure_file_changes_allowed()
             try:
                 return store.undo_latest_library_edit(
                     asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
                     asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    before_file_changes=ensure_file_changes_allowed,
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2565,13 +2563,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def redo_library_edit() -> dict[str, object]:
         with jobs._lock:
             store = provider.get()
-            latest = store.latest_library_redo()
-            if latest and latest["kind"] in {"video", "folder"}:
-                ensure_file_changes_allowed()
             try:
                 return store.undo_latest_library_edit(
                     asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
                     asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()), redo=True,
+                    before_file_changes=ensure_file_changes_allowed,
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2878,12 +2874,23 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             return secondary_view_response(store, video_id)
 
     @api.delete("/api/videos/{video_id}/secondary-view")
-    def delete_secondary_view(video_id: int) -> dict[str, bool]:
+    def delete_secondary_view(video_id: int) -> dict[str, object]:
         with jobs._lock:
             store = provider.get()
             _video_or_404(store, video_id)
-            store.remove_secondary_view(video_id)
-            return {"removed": True}
+            try:
+                return store.trash_secondary_view(
+                    video_id,
+                    asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
+                    asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    before_recycle=ensure_file_changes_allowed,
+                )
+            except OSError as exc:
+                if getattr(exc, "winerror", None) in {32, 33}:
+                    raise HTTPException(status_code=409, detail="副视角文件仍在播放或被占用。请关闭其他正在播放它的窗口，再点删除。") from exc
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def video_import_directories() -> tuple[Path, Path]:
         root = provider.data_root()

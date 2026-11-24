@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import shutil
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +15,7 @@ from classcue.question_captures import QuestionCaptures
 from classcue.question_analysis import QuestionMaterial
 from classcue.question_store import QuestionStore
 import classcue.video_store as video_store
+from classcue.library_edit.recovery import FileRecovery
 from classcue.video_store import VideoStore
 from tests.bilibili_visual_fakes import synthetic_frame
 from tests.test_question_analysis import png
@@ -202,15 +202,15 @@ def test_undo_of_legacy_payload_without_new_tables_still_restores_video(library)
 def test_failed_move_with_original_conflict_keeps_recycled_video_bytes(library, monkeypatch):
     store = library.store
     video, video_file, audio_file = add_video(library, "lesson.mp4", b"video fixture")
-    real_move = shutil.move
+    real_move = FileRecovery._move_without_overwrite
 
-    def conflicting_move(source, destination):
+    def conflicting_move(recovery, source, destination, record):
         if Path(str(source)) == audio_file:
             video_file.write_bytes(b"external replacement")
             raise OSError("simulated move failure")
-        return real_move(source, destination)
+        return real_move(recovery, source, destination, record)
 
-    monkeypatch.setattr("classcue.library_edit.history.shutil.move", conflicting_move)
+    monkeypatch.setattr(FileRecovery, "_move_without_overwrite", conflicting_move)
     with pytest.raises(OSError, match="保留"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -228,15 +228,15 @@ def test_failed_capture_restore_keeps_unrestorable_screenshots(library, monkeypa
     evidence = add_evidence(store, video)
     capture_path = QuestionCaptures(store).path(evidence.capture["id"])
     frame_path = FrameStore(store).path(evidence.frame["id"])
-    real_move = shutil.move
+    real_move = FileRecovery._move_without_overwrite
 
-    def conflicting_move(source, destination):
+    def conflicting_move(recovery, source, destination, record):
         if Path(str(source)) == frame_path:
             capture_path.write_bytes(b"external capture")
             raise OSError("simulated move failure")
-        return real_move(source, destination)
+        return real_move(recovery, source, destination, record)
 
-    monkeypatch.setattr("classcue.library_edit.history.shutil.move", conflicting_move)
+    monkeypatch.setattr(FileRecovery, "_move_without_overwrite", conflicting_move)
     with pytest.raises(OSError, match="保留"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -259,14 +259,14 @@ def test_failed_move_without_conflict_restores_everything_and_clears_trash(libra
     evidence = add_evidence(store, video)
     capture_path = QuestionCaptures(store).path(evidence.capture["id"])
     frame_path = FrameStore(store).path(evidence.frame["id"])
-    real_move = shutil.move
+    real_move = FileRecovery._move_without_overwrite
 
-    def failing_move(source, destination):
+    def failing_move(recovery, source, destination, record):
         if Path(str(source)) == frame_path:
             raise OSError("simulated move failure")
-        return real_move(source, destination)
+        return real_move(recovery, source, destination, record)
 
-    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
+    monkeypatch.setattr(FileRecovery, "_move_without_overwrite", failing_move)
     with pytest.raises(OSError, match="simulated move failure"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -359,16 +359,16 @@ def test_failed_undo_compensation_keeps_original_and_allows_retry(library, monke
     files = json.loads(row["payload_json"])["files"]
     video_trash = Path(next(item["trash"] for item in files if item.get("role") == "video"))
     audio_trash = Path(next(item["trash"] for item in files if item.get("role") == "audio"))
-    real_move = shutil.move
+    real_move = FileRecovery._move_without_overwrite
 
-    def failing_move(source, destination):
+    def failing_move(recovery, source, destination, record):
         if Path(str(source)) == audio_trash:
             raise OSError("simulated restore failure")
         if Path(str(source)) == video_file:
             raise OSError("simulated compensation failure")
-        return real_move(source, destination)
+        return real_move(recovery, source, destination, record)
 
-    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
+    monkeypatch.setattr(FileRecovery, "_move_without_overwrite", failing_move)
     with pytest.raises(OSError, match="保留"):
         store.undo_latest_recycle(library.trash)
     monkeypatch.undo()
@@ -461,16 +461,16 @@ def test_legacy_payload_double_failure_retry_uses_backfilled_identity(library, m
     payload = active_recycle_payload(store)
     video_trash = Path(next(item["trash"] for item in payload["files"] if item.get("role") == "video"))
     audio_trash = Path(next(item["trash"] for item in payload["files"] if item.get("role") == "audio"))
-    real_move = shutil.move
+    real_move = FileRecovery._move_without_overwrite
 
-    def failing_move(source, destination):
+    def failing_move(recovery, source, destination, record):
         if Path(str(source)) == audio_trash:
             raise OSError("simulated restore failure")
         if Path(str(source)) == video_file:
             raise OSError("simulated compensation failure")
-        return real_move(source, destination)
+        return real_move(recovery, source, destination, record)
 
-    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
+    monkeypatch.setattr(FileRecovery, "_move_without_overwrite", failing_move)
     with pytest.raises(OSError, match="保留"):
         store.undo_latest_recycle(library.trash)
     monkeypatch.undo()

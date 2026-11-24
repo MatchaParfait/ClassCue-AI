@@ -8,16 +8,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 import uuid
 
-from filelock import FileLock
-
-from classcue.windows_recycle import (
-    recycle_directory, recycle_receipt_path, restore_directory, write_recycle_record,
-)
+from classcue.library_edit import recovery
 
 if TYPE_CHECKING:
     from classcue.video_store import VideoStore
@@ -26,8 +21,10 @@ if TYPE_CHECKING:
 class LibraryEdits:
     def __init__(self, store: VideoStore) -> None:
         self.store = store
-        self.path = store.path
-        self.connect = store.connect
+        self.recovery = recovery.FileRecovery(store)
+
+    def connect(self) -> sqlite3.Connection:
+        return self.store.connect()
 
     _RECYCLE_CHILD_TABLES = (
         "study_sync_bases",
@@ -143,75 +140,6 @@ class LibraryEdits:
             """, (int(folder_id),),
         ).fetchall()]
 
-    @staticmethod
-    def _remove_empty_recycle_directories(directory: Path) -> None:
-        if not directory.exists() or getattr(directory.lstat(), "st_file_attributes", 0) & 0x400:
-            return
-        empty_candidates = []
-        for root, directories, _files in os.walk(directory, topdown=True, followlinks=False):
-            directories[:] = [name for name in directories
-                              if not getattr((Path(root) / name).lstat(), "st_file_attributes", 0) & 0x400
-                              and not (Path(root) / name).is_symlink()]
-            empty_candidates.append(Path(root))
-        for path in reversed(empty_candidates):
-            try:
-                path.rmdir()
-            except OSError:
-                pass
-
-    def _rollback_moved_files(self, moved: list[dict[str, object]], trash_directory: Path) -> list[str]:
-        """Move trashed files back after a failed delete.
-
-        Files whose original location is occupied by a new conflict, or whose
-        move-back fails, stay in the trash directory: recovery material is
-        never deleted and conflicts are never overwritten.  Returns the trash
-        paths that had to be retained.
-        """
-        retained: list[str] = []
-        for record in reversed(moved):
-            if not record.get("moved"):
-                continue
-            source = Path(str(record["trash"]))
-            destination = Path(str(record["original"]))
-            if not source.exists():
-                if not self._matches_trash_record(record, destination):
-                    retained.append(str(source))
-                continue
-            if not self._matches_trash_record(record, source):
-                retained.append(str(source))
-                continue
-            if destination.exists():
-                retained.append(str(source))
-                continue
-            try:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(source), str(destination))
-            except OSError:
-                retained.append(str(source))
-        if not retained:
-            LibraryEdits._remove_empty_recycle_directories(trash_directory)
-        return retained
-
-    def _move_file_into_trash(self, source: Path, destination: Path) -> dict[str, object]:
-        """Move one managed file into the trash, recording its byte identity.
-
-        The size and SHA-256 of the preserved bytes let a later undo decide
-        whether a same-name file at the original location really is the
-        recycle material rather than an unrelated external file.
-        """
-        # Read identity before moving: a failed read must not leave an
-        # unrecorded moved file outside the caller's rollback list.
-        identity = {
-            "size": source.stat().st_size,
-            "sha256": self.store.file_hash(source),
-        }
-        shutil.move(str(source), str(destination))
-        return {
-            "trash": str(destination),
-            "moved": True,
-            **identity,
-        }
-
     def _folder_course_bindings(
         self, connection: sqlite3.Connection, folder_ids: list[int],
     ) -> list[dict[str, object]]:
@@ -223,74 +151,89 @@ class LibraryEdits:
             tuple(folder_ids),
         )
 
-    def _recycle_journal(self) -> Path:
-        return self.path.parent / "video-library-recycle.json"
-
-    def _clear_recycle_journal(self, record: dict) -> None:
-        journal = self._recycle_journal()
-        try:
-            journal.unlink(missing_ok=True)
-        except OSError:
-            write_recycle_record(journal, {"completed": True})
-        try:
-            recycle_receipt_path(Path(record["directory"])).unlink(missing_ok=True)
-        except OSError:
-            pass
-
-    def _recover_pending_recycle(self) -> None:
-        journal = self._recycle_journal()
-        if not journal.is_file():
-            return
-        record = json.loads(journal.read_text(encoding="utf-8"))
-        if not isinstance(record, dict):
-            raise ValueError("删除恢复记录格式无效，原件与记录已保留")
-        if record.get("completed"):
-            journal.unlink(missing_ok=True)
-            return
-        directory, files = Path(record["directory"]), record["files"]
-        if not isinstance(files, list) or any(not isinstance(item, dict) for item in files):
-            raise ValueError("删除恢复文件清单无效，原件与记录已保留")
-        if not directory.is_absolute() or directory.resolve() != directory:
-            raise ValueError("删除恢复目录位置已变化，原件与恢复记录已保留")
-        for item in files:
-            if item.get("moved") and not Path(item["trash"]).is_relative_to(directory):
-                raise ValueError("删除恢复记录位置无效，未移动任何文件")
-        with self.connect() as connection:
-            row = connection.execute(
-                "SELECT payload_json FROM recycle_bin WHERE operation_id = ?",
-                (record["operation_id"],),
-            ).fetchone()
-        if row is not None and json.loads(row["payload_json"]).get("files") == files:
-            self._clear_recycle_journal(record)
-            return
-        moved = [item for item in files if item.get("moved")]
-        if (moved and not directory.exists()
-                and not all(self._matches_trash_record(item, Path(item["original"])) for item in moved)):
-            restore_directory(record.get("windows_recycle") or {"original": str(directory)})
-        retained = self._rollback_moved_files(files, directory)
-        if retained:
-            raise OSError("上次删除尚未恢复，原件和恢复记录已保留；请排除文件冲突后重试")
-        self._clear_recycle_journal(record)
-
     def recover_pending_recycle(self) -> None:
-        with FileLock(str(self.path.parent / "video-library-recycle.lock"), timeout=30):
-            self._recover_pending_recycle()
+        with self.recovery.lock():
+            self.recovery.recover_locked()
 
-    def _move_to_recycle_bin(
-        self, kind: str, video_ids: list[int], folder_ids: list[int], trash_root: str | Path,
-        slide_root: str | Path | None = None, *, redo_operation_id: str | None = None,
-    ) -> dict[str, object]:
-        with FileLock(str(self.path.parent / "video-library-recycle.lock"), timeout=30):
-            self._recover_pending_recycle()
-            return self._move_to_recycle_bin_locked(
-                kind, video_ids, folder_ids, trash_root, slide_root,
-                redo_operation_id=redo_operation_id,
-            )
+    @staticmethod
+    def _tree_video_ids(connection: sqlite3.Connection, folder_ids: list[int]) -> list[int]:
+        slots = ",".join("?" for _ in folder_ids)
+        return [row["id"] for row in connection.execute(
+            f"SELECT id FROM videos WHERE library_folder_id IN ({slots}) ORDER BY id", tuple(folder_ids),
+        )] if folder_ids else []
+
+    @staticmethod
+    def _owned_secondary_ids(
+        connection: sqlite3.Connection, roots: set[int], *, folder_members: set[int] | None = None,
+    ) -> set[int]:
+        # Begin with visible roots. Removing a candidate with an outside owner
+        # can in turn make another candidate shared, so close that set first.
+        candidates = set(folder_members or ()) - roots
+        if roots:
+            slots = ",".join("?" for _ in roots)
+            candidates.update(row["id"] for row in connection.execute(
+                f"SELECT v.id FROM video_secondary_views s JOIN videos v ON v.id = s.secondary_video_id "
+                f"WHERE v.is_secondary = 1 AND s.video_id IN ({slots})", tuple(roots),
+            ))
+        candidates -= roots
+        if not candidates:
+            return set()
+        owners = {candidate: set() for candidate in candidates}
+        slots = ",".join("?" for _ in candidates)
+        for row in connection.execute(
+            f"SELECT video_id, secondary_video_id FROM video_secondary_views WHERE secondary_video_id IN ({slots})",
+            tuple(candidates),
+        ):
+            owners[row["secondary_video_id"]].add(row["video_id"])
+        while True:
+            kept = {
+                candidate for candidate in candidates
+                if len(owners[candidate]) <= 1 and owners[candidate] <= roots | candidates
+            }
+            if kept == candidates:
+                return kept
+            candidates = kept
+
+    def _select_delete_videos(
+        self, connection: sqlite3.Connection, roots: list[int], folder_ids: list[int],
+        secondary_owner_id: int | None,
+    ) -> list[int]:
+        if secondary_owner_id is not None:
+            return sorted(self._owned_secondary_ids(connection, {secondary_owner_id}))
+        if folder_ids:
+            members = set(self._tree_video_ids(connection, folder_ids))
+            slots = ",".join("?" for _ in members)
+            visible = {row["id"] for row in connection.execute(
+                f"SELECT id FROM videos WHERE is_secondary = 0 AND id IN ({slots})", tuple(members),
+            )} if members else set()
+            return sorted(visible | self._owned_secondary_ids(connection, visible, folder_members=members))
+        return sorted(set(roots) | self._owned_secondary_ids(connection, set(roots)))
+
+    @staticmethod
+    def _check_secondary_owners(
+        connection: sqlite3.Connection, video_ids: list[int], secondary_owner_id: int | None,
+    ) -> None:
+        if not video_ids:
+            return
+        deleting = set(video_ids)
+        allowed = deleting | ({secondary_owner_id} if secondary_owner_id is not None else set())
+        slots = ",".join("?" for _ in video_ids)
+        owners: dict[int, set[int]] = {}
+        for row in connection.execute(
+            "SELECT s.video_id, s.secondary_video_id FROM video_secondary_views s "
+            "JOIN videos v ON v.id = s.secondary_video_id "
+            f"WHERE v.is_secondary = 1 AND v.id IN ({slots})", tuple(video_ids),
+        ):
+            owners.setdefault(row["secondary_video_id"], set()).add(row["video_id"])
+        if any(len(linked) > 1 or not linked <= allowed for linked in owners.values()):
+            raise ValueError("副视角仍被其他视频使用，已保留视频和历史记录")
 
     def _move_to_recycle_bin_locked(
         self, kind: str, video_ids: list[int], folder_ids: list[int], trash_root: str | Path,
         slide_root: str | Path | None = None,
-        *, redo_operation_id: str | None = None,
+        *, redo_operation_id: str | None = None, folder_id: int | None = None,
+        secondary_owner_id: int | None = None, selection: dict | None = None,
+        before_recycle: Callable[[], None] | None = None,
     ) -> dict[str, object]:
         operation_id = redo_operation_id or uuid.uuid4().hex
         trash_directory = Path(trash_root).expanduser().resolve() / (uuid.uuid4().hex if redo_operation_id else operation_id)
@@ -300,10 +243,46 @@ class LibraryEdits:
         try:
             with self.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
-                if folder_ids:
-                    snapshot = self._recycle_snapshot(connection, video_ids, folder_ids)
-                else:
-                    snapshot = self._recycle_snapshot(connection, video_ids, [])
+                if folder_id is not None:
+                    folder_ids = [row["id"] for row in self._folder_tree(connection, folder_id)]
+                    if not folder_ids:
+                        raise ValueError("文件夹不存在")
+                expected = None
+                if redo_operation_id:
+                    latest = connection.execute(
+                        "SELECT * FROM library_redo_history ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone()
+                    if latest is None or latest["operation_id"] != redo_operation_id:
+                        raise ValueError("重做记录已更新，请刷新后重试")
+                    expected = json.loads(latest["payload_json"])
+                    if folder_ids:
+                        expected_ids = set(folder_ids)
+                        current_ids = {item["id"] for folder_id in folder_ids
+                                       for item in self._folder_tree(connection, folder_id)}
+                        current_members = self._tree_video_ids(connection, folder_ids)
+                        if current_ids != expected_ids or current_members != expected.get("tree_video_ids", sorted(video_ids)):
+                            raise ValueError("文件夹内已有新增内容，无法重做删除；原记录已保留")
+                if redo_operation_id is None:
+                    selection = {"roots": video_ids, "secondary_owner_id": secondary_owner_id}
+                if selection is not None:
+                    actual = self._select_delete_videos(
+                        connection, selection["roots"], folder_ids, selection["secondary_owner_id"],
+                    )
+                    if redo_operation_id and set(actual) != set(video_ids):
+                        raise ValueError("视频的副视角或文件夹归属已变化，无法重做删除；原记录已保留")
+                    video_ids = actual
+                if secondary_owner_id is not None and not video_ids:
+                    # A shared or ordinary video stays where it is. Keep other
+                    # owners and the redo stack intact for an unlink-only edit.
+                    connection.execute("DELETE FROM video_secondary_views WHERE video_id = ?", (secondary_owner_id,))
+                    return {"removed": True}
+                if before_recycle is not None:
+                    before_recycle()
+                self._check_secondary_owners(
+                    connection, video_ids, selection.get("secondary_owner_id") if selection else None,
+                )
+                snapshot = self._recycle_snapshot(connection, video_ids, folder_ids)
+                course_bindings = self._folder_course_bindings(connection, folder_ids)
                 if not snapshot["videos"] and not snapshot["folders"]:
                     raise ValueError("要删除的内容不存在")
                 label = (snapshot["folders"][-1]["name"] if snapshot["folders"]
@@ -312,14 +291,8 @@ class LibraryEdits:
                                 for char in label).strip(" .")[:60]
                 trash_directory = trash_directory.with_name(
                     f"ClassCue - {label or 'video'} - {trash_directory.name}")
-                if redo_operation_id:
-                    latest = connection.execute(
-                        "SELECT * FROM library_redo_history ORDER BY sequence DESC LIMIT 1"
-                    ).fetchone()
-                    if latest is None or latest["operation_id"] != redo_operation_id:
-                        raise ValueError("重做记录已更新，请刷新后重试")
-                    expected = json.loads(latest["payload_json"])
-                    if self._folder_course_bindings(connection, folder_ids) != expected.get("course_bindings", []):
+                if expected is not None:
+                    if course_bindings != expected.get("course_bindings", []):
                         raise ValueError("文件夹的课程绑定已变化，无法重做删除；原记录已保留")
                     # Reopening a legacy library fills previously absent stat
                     # metadata. File byte identities are checked separately.
@@ -330,18 +303,8 @@ class LibraryEdits:
                                 item[field] = current_videos[item["id"]].get(field)
                     if snapshot != expected["snapshot"]:
                         raise ValueError("恢复后的内容已被修改，无法重做删除；原记录已保留")
-                    if folder_ids:
-                        expected_ids = set(folder_ids)
-                        current_ids = {item["id"] for folder_id in folder_ids
-                                       for item in self._folder_tree(connection, folder_id)}
-                        current_videos = {row["id"] for row in connection.execute(
-                            f"SELECT id FROM videos WHERE library_folder_id IN ({','.join('?' for _ in folder_ids)})",
-                            tuple(folder_ids),
-                        )}
-                        if current_ids != expected_ids or current_videos != set(video_ids):
-                            raise ValueError("文件夹内已有新增内容，无法重做删除；原记录已保留")
                     for record in expected["files"]:
-                        if not self._matches_trash_record(record, Path(record["original"])):
+                        if not self.recovery.matches_trash_record(record, Path(record["original"])):
                             raise ValueError("恢复后的文件已被修改或移走，无法重做删除；原记录已保留")
 
                 seen_paths: set[str] = set()
@@ -360,8 +323,7 @@ class LibraryEdits:
                         is_external_source = role == "video" and not source.resolve().is_relative_to(managed_root)
                         if source.is_file() and not is_external_source:
                             destination = trash_directory / role / f'{video["id"]}-{source.name}'
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            record.update(self._move_file_into_trash(source, destination))
+                            self.recovery.plan_recycle_file(record, source, destination, trash_directory)
                         moved.append(record)
                     if slide_root is not None:
                         for slide in snapshot["related"].get("video_slides", []):
@@ -387,8 +349,7 @@ class LibraryEdits:
                             }
                             if source.is_file():
                                 destination = trash_directory / "slides" / f'{video["id"]}-{source.name}'
-                                destination.parent.mkdir(parents=True, exist_ok=True)
-                                record.update(self._move_file_into_trash(source, destination))
+                                self.recovery.plan_recycle_file(record, source, destination, trash_directory)
                             moved.append(record)
 
                 # Marker-owned screenshots join the same recycle record so undo
@@ -408,11 +369,23 @@ class LibraryEdits:
                         record = {"role": role, "original": str(source), "moved": False}
                         if source.is_file():
                             destination = trash_directory / f"{role}s" / f'{row["video_id"]}-{source.name}'
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            record.update(self._move_file_into_trash(source, destination))
+                            self.recovery.plan_recycle_file(record, source, destination, trash_directory)
                         moved.append(record)
 
-                payload = {**snapshot, "files": moved}
+                planned = [item for item in moved if item.get("moved")]
+                self.recovery.check_surviving_file_references(connection, video_ids, planned, slide_root)
+                destinations = {item["trash"].casefold() for item in planned}
+                if len(destinations) != len(planned) or os.path.lexists(trash_directory):
+                    raise ValueError("回收文件路径冲突，未移动任何原件")
+                pending = {"attempt_id": uuid.uuid4().hex, "direction": "recycle", "operation_id": operation_id,
+                           "directory": str(trash_directory), "files": planned}
+                self.recovery.save_attempt(pending)
+                for item in planned:
+                    self.recovery.move(item, Path(item["original"]), Path(item["trash"]))
+
+                payload = {**snapshot, "files": moved, "course_bindings": course_bindings}
+                if selection is not None:
+                    payload["selection"] = selection
                 if redo_operation_id:
                     connection.execute(
                         "UPDATE recycle_bin SET payload_json = ?, undone_at = NULL WHERE operation_id = ?",
@@ -440,40 +413,26 @@ class LibraryEdits:
                 # The local folder is transactional staging, not a second bin.
                 # Recycle before committing so a Shell failure rolls back the
                 # library deletion and returns every staged file to its owner.
-                pending = {"operation_id": operation_id, "directory": str(trash_directory), "files": moved}
-                write_recycle_record(self._recycle_journal(), pending)
-                windows_recycle = recycle_directory(trash_directory)
-                if (windows_recycle is None and any(item.get("moved") for item in moved)
-                        and not trash_directory.exists()):
-                    raise OSError("Windows 未返回回收凭据，正在恢复原件")
-                if windows_recycle is not None:
-                    pending["windows_recycle"] = windows_recycle
-                    write_recycle_record(self._recycle_journal(), pending)
-                    payload["windows_recycle"] = windows_recycle
-                    connection.execute(
-                        "UPDATE recycle_bin SET payload_json = ? WHERE operation_id = ?",
-                        (json.dumps(payload, ensure_ascii=False), operation_id),
-                    )
-        except Exception as error:
-            if (pending is not None and any(item.get("moved") for item in moved)
-                    and not trash_directory.exists()):
-                try:
-                    restore_directory(windows_recycle or {"original": str(trash_directory)})
-                except (OSError, ValueError) as restore_error:
-                    raise OSError(
-                        "删除未完成，原件和恢复记录已保留；"
-                        "可先在 Windows 回收站还原对应的 ClassCue 文件夹，再重试删除"
-                    ) from restore_error
-            retained = self._rollback_moved_files(moved, trash_directory)
-            if retained:
-                raise OSError(
-                    f"删除失败，{len(retained)} 个未能还原的原件已保留在 {trash_directory}"
-                ) from error
-            if pending is not None:
-                self._clear_recycle_journal(pending)
+                if planned:
+                    pending["shell_started"] = True
+                    self.recovery.save_attempt(pending)
+                    windows_recycle = recovery.recycle_directory(trash_directory)
+                    if windows_recycle is None and not trash_directory.exists():
+                        raise OSError("Windows 未返回回收凭据，正在恢复原件")
+                    if windows_recycle is not None:
+                        pending["windows_recycle"] = windows_recycle
+                        self.recovery.save_attempt(pending)
+                        payload["windows_recycle"] = windows_recycle
+                        connection.execute(
+                            "UPDATE recycle_bin SET payload_json = ? WHERE operation_id = ?",
+                            (json.dumps(payload, ensure_ascii=False), operation_id),
+                        )
+                self.recovery.mark_attempt_committed(connection, pending)
+                connection.commit()
+        except Exception:
+            self.recovery.recover_locked()
             raise
-        if pending is not None:
-            self._clear_recycle_journal(pending)
+        self.recovery.finish_attempt(pending)
         from classcue.question_captures import QuestionCaptures
         QuestionCaptures(self.store).collect()
         from classcue.bilibili_frames import FrameStore
@@ -488,38 +447,27 @@ class LibraryEdits:
     def trash_video(
         self, video_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
     ) -> dict[str, object]:
-        return self._move_to_recycle_bin("video", [int(video_id)], [], trash_root, slide_root)
+        with self.recovery.lock():
+            self.recovery.recover_locked()
+            return self._move_to_recycle_bin_locked("video", [int(video_id)], [], trash_root, slide_root)
 
     def trash_folder(
         self, folder_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
     ) -> dict[str, object]:
-        with self.connect() as connection:
-            folders = self._folder_tree(connection, int(folder_id))
-            if not folders:
-                raise ValueError("文件夹不存在")
-            ids = [int(folder["id"]) for folder in folders]
-            placeholders = ",".join("?" for _ in ids)
-            videos = connection.execute(
-                f"SELECT id FROM videos WHERE library_folder_id IN ({placeholders})", tuple(ids),
-            ).fetchall()
-            video_ids = [int(row["id"]) for row in videos]
-        return self._move_to_recycle_bin("folder", video_ids, ids, trash_root, slide_root)
+        with self.recovery.lock():
+            self.recovery.recover_locked()
+            return self._move_to_recycle_bin_locked("folder", [], [], trash_root, slide_root, folder_id=int(folder_id))
 
-    def _matches_trash_record(self, record: dict[str, object], destination: Path) -> bool:
-        """Only a same-name file with the exact bytes preserved at delete time
-        counts as recycle material that a failed undo left in place."""
-        expected_size = record.get("size")
-        expected_hash = record.get("sha256")
-        if type(expected_size) is not int or not expected_hash:
-            return False
-        try:
-            if (not destination.is_file() or destination.is_symlink()
-                    or getattr(destination.lstat(), "st_file_attributes", 0) & 0x400
-                    or destination.stat().st_size != expected_size):
-                return False
-            return self.store.file_hash(destination) == expected_hash
-        except OSError:
-            return False
+    def trash_secondary_view(
+        self, video_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
+        *, before_recycle: Callable[[], None] | None = None,
+    ) -> dict[str, object]:
+        with self.recovery.lock():
+            self.recovery.recover_locked(before_file_changes=before_recycle)
+            result = self._move_to_recycle_bin_locked(
+                "video", [], [], trash_root, slide_root, secondary_owner_id=int(video_id), before_recycle=before_recycle,
+            )
+            return {"removed": True, **result}
 
     @staticmethod
     def _slide_restore_destination(
@@ -563,203 +511,202 @@ class LibraryEdits:
         self, trash_root: str | Path, slide_root: str | Path | None = None,
         *, expected_operation_id: str | None = None,
     ) -> dict[str, object]:
-        self.recover_pending_recycle()
-        moved_back: list[dict[str, object]] = []
-        with self.connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM recycle_bin WHERE undone_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1"
-            ).fetchone()
-            if row is None:
-                raise ValueError("没有可撤销的删除操作")
-            if expected_operation_id is not None and row["operation_id"] != expected_operation_id:
-                raise ValueError("撤销记录已更新，请刷新后重试")
-            payload = json.loads(row["payload_json"])
-            files = payload.get("files", [])
-            windows_recycle = payload.get("windows_recycle")
-            if windows_recycle is not None:
-                staging = Path(windows_recycle["original"])
-                # Also accept a bundle the user restored in Windows already.
-                if not staging.exists():
-                    for record in files:
-                        if not record.get("moved"):
-                            continue
-                        destination = Path(record["original"])
-                        if slide_root is not None and record.get("role") == "slide":
-                            destination = self._slide_restore_destination(
-                                record, Path(slide_root), payload) or destination
-                        if destination.exists():
-                            raise ValueError(f"原位置已有同名文件：{destination.name}")
-                    restore_directory(windows_recycle)
-                for record in files:
-                    if not record.get("moved"):
-                        continue
-                    source = Path(record["trash"])
-                    if source.is_file() and not self._matches_trash_record(record, source):
-                        raise ValueError("回收文件内容已变化，未恢复学习记录；原件已保留")
-            # Legacy payloads predate per-file byte identities; their trash
-            # copies are the only identity basis left.  All fallible stat/hash
-            # work and its commit happen before any move so a restore that
-            # later fails (and rolls back its own transaction) cannot lose the
-            # evidence that recognizes bytes a failed compensation left in place.
-            backfilled = False
-            for record in files:
-                if not record.get("moved"):
-                    continue
-                if type(record.get("size")) is int and record.get("sha256"):
-                    continue
-                source = Path(str(record["trash"]))
-                if not source.is_file():
-                    continue
-                record["size"] = source.stat().st_size
-                record["sha256"] = self.store.file_hash(source)
-                backfilled = True
-            if backfilled:
-                connection.execute(
-                    "UPDATE recycle_bin SET payload_json = ? WHERE operation_id = ?",
-                    (json.dumps(payload, ensure_ascii=False), row["operation_id"]),
-                )
-                connection.commit()
-            try:
-                for record in files:
-                    if not record.get("moved"):
-                        continue
-                    source = Path(str(record["trash"]))
-                    destination = Path(str(record["original"]))
-                    if slide_root is not None and record.get("role") == "slide":
-                        relocated = self._slide_restore_destination(
-                            record, Path(slide_root), payload)
-                        if relocated is not None:
-                            destination = relocated
-                    if not source.is_file():
-                        if self._matches_trash_record(record, destination):
-                            # A previous undo restored this file in place and
-                            # then failed to return it; accept it and continue.
-                            continue
-                        if destination.exists():
-                            if record.get("sha256"):
-                                raise ValueError(
-                                    f"回收站文件不存在：{source.name}；"
-                                    "原位置同名文件与删除时的字节记录不一致，未覆盖")
-                            raise ValueError(
-                                f"回收站文件不存在：{source.name}；"
-                                "原位置已有同名文件且缺少删除时的字节记录，未覆盖")
-                        raise ValueError(f"回收站文件不存在：{source.name}")
-                    if destination.exists():
-                        raise ValueError(f"原位置已有同名文件：{destination.name}")
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(source), str(destination))
-                    moved_back.append({"source": str(destination), "destination": str(source)})
+        with self.recovery.lock():
+            self.recovery.recover_locked()
+            return self._undo_latest_recycle_locked(slide_root, expected_operation_id=expected_operation_id)
 
-                folder_rows = payload.get("folders", [])
-                folder_map = {int(item["id"]): item for item in folder_rows}
-                def folder_depth(item: dict[str, object]) -> int:
-                    depth = 0
-                    parent = item.get("parent_id")
-                    seen: set[int] = set()
-                    while parent is not None and int(parent) in folder_map and int(parent) not in seen:
-                        seen.add(int(parent))
-                        depth += 1
-                        parent = folder_map[int(parent)].get("parent_id")
-                    return depth
-                folders = sorted(folder_rows, key=lambda item: (folder_depth(item), int(item["id"])))
-                self._insert_rows(connection, "video_folders", folders)
-                self._insert_rows(connection, "videos", payload.get("videos", []))
-                related = payload.get("related", {})
-                for table in (
-                    "video_transcript_segments", "video_keyword_hits", "video_markers",
-                    "study_sync_bases", "study_sync_receipts", "study_sync_schemes",
-                    "video_slides",
-                    "video_analysis_runs", "video_ai_chunks", "video_processing_metrics",
-                    "video_experiments", "llm_experiment_calls", "llm_experiment_steps",
-                    "llm_experiment_results",
-                    "video_share_imports",
-                    "video_study_progress", "video_bookmarks",
-                    "question_materials", "question_analyses", "question_captures", "question_visuals",
-                    "bili_marker_context", "bili_study_runs", "bili_run_trace",
-                    "bili_frames", "bili_read_cache",
-                ):
-                    self._insert_rows(connection, table, related.get(table, []))
-                # Restore links only when both recordings still exist, preserving later choices.
-                for view in related.get("video_secondary_views", []):
+    def _plan_undo(self, payload: dict, slide_root: str | Path | None) -> tuple[Path | None, list[dict], bool, bool]:
+        files = [item for item in payload.get("files", []) if item.get("moved")]
+        if not files:
+            return None, [], False, False
+        ticket = payload.get("windows_recycle")
+        if ticket:
+            directory = Path(ticket["original"])
+        else:
+            # Local-only legacy payloads use <bundle>/<role>/<filename>.
+            directory = Path(files[0]["trash"]).parent.parent
+        self.recovery.validate_path(directory)
+        shell_pending = bool(ticket and not os.path.lexists(directory))
+        if shell_pending and ticket.get("path") and not Path(ticket["path"]).is_dir():
+            raise ValueError("Windows 回收站中的文件已被清空或移走，无法撤销删除")
+        backfilled = False
+        planned = []
+        for item in files:
+            self.recovery.validate_file_pair(item, directory)
+            destination = Path(item["original"])
+            if slide_root is not None and item.get("role") == "slide":
+                destination = self._slide_restore_destination(item, Path(slide_root), payload) or destination
+            record = {**item, "original": str(destination)}
+            destination, source = self.recovery.validate_file_pair(record, directory)
+            identity_source = source
+            if shell_pending and ticket.get("path"):
+                identity_source = Path(ticket["path"]) / source.relative_to(directory)
+            if not self.recovery.has_identity(item) and identity_source.is_file():
+                identity = self.recovery.identity(identity_source)
+                item.update(identity)
+                record.update(identity)
+                backfilled = True
+            if os.path.lexists(destination):
+                if shell_pending or os.path.lexists(source):
+                    raise ValueError(f"原位置已有同名文件：{destination.name}")
+                if self.recovery.matches_trash_record(record, destination):
+                    record["already_restored"] = True
+                elif self.recovery.has_identity(record):
+                    raise ValueError(f"回收站文件不存在：{source.name}；原位置同名文件与删除时的字节记录不一致，未覆盖")
+                else:
+                    raise ValueError(f"回收站文件不存在：{source.name}；原位置已有同名文件且缺少删除时的字节记录，未覆盖")
+            elif not self.recovery.has_identity(record) or not (shell_pending or source.is_file()):
+                raise ValueError(f"回收站文件不存在：{source.name}")
+            elif not shell_pending and not self.recovery.matches_trash_record(record, source):
+                raise ValueError("回收文件内容已变化，未恢复学习记录；原件已保留")
+            planned.append(record)
+        if len({Path(item["original"]) for item in planned}) != len(planned):
+            raise ValueError("恢复文件路径冲突，未移动任何原件")
+        return directory, planned, shell_pending, backfilled
+
+    def _undo_latest_recycle_locked(
+        self, slide_root: str | Path | None, *, expected_operation_id: str | None,
+    ) -> dict[str, object]:
+        pending = None
+        try:
+            with self.connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute(
+                    "SELECT * FROM recycle_bin WHERE undone_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    raise ValueError("没有可撤销的删除操作")
+                if expected_operation_id is not None and row["operation_id"] != expected_operation_id:
+                    raise ValueError("撤销记录已更新，请刷新后重试")
+                payload = json.loads(row["payload_json"])
+                directory, planned, shell_pending, backfilled = self._plan_undo(payload, slide_root)
+                if backfilled:
+                    # Keep legacy identity evidence even when a later restore fails.
                     connection.execute(
-                        "INSERT OR IGNORE INTO video_secondary_views(video_id, secondary_video_id, offset_ms, use_primary_audio) "
-                        "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM videos WHERE id = ?) "
-                        "AND EXISTS (SELECT 1 FROM videos WHERE id = ?)",
-                        (view["video_id"], view["secondary_video_id"], view["offset_ms"], view.get("use_primary_audio", 0),
-                         view["video_id"], view["secondary_video_id"]),
+                        "UPDATE recycle_bin SET payload_json = ? WHERE operation_id = ?",
+                        (json.dumps(payload, ensure_ascii=False), row["operation_id"]),
                     )
-                # Undo recreates these rows and their files; keeping the queued
-                # cleanup entries would let the next collect() delete the
-                # restored screenshots, so remove exactly the restored ids here.
-                for table, garbage_table in (
-                    ("question_captures", "question_capture_garbage"),
-                    ("bili_frames", "bili_frame_garbage"),
-                ):
-                    restored_ids = [str(item["id"]) for item in related.get(table, [])]
-                    if restored_ids:
-                        connection.executemany(
-                            f"DELETE FROM {garbage_table} WHERE id = ?",
-                            [(value,) for value in restored_ids],
-                        )
-                connection.execute(
-                    "UPDATE recycle_bin SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?",
-                    (row["operation_id"],),
-                )
-                connection.execute(
-                    "UPDATE library_undo_history SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?",
-                    (row["operation_id"],),
-                )
-                restored_files = []
-                for record in files:
-                    if not record.get("moved"):
-                        continue
-                    original = Path(record["original"])
-                    if slide_root is not None and record.get("role") == "slide":
-                        original = self._slide_restore_destination(record, Path(slide_root), payload) or original
-                    restored_files.append({**record, "original": str(original)})
-                connection.execute(
-                    "INSERT OR REPLACE INTO library_redo_history(operation_id, payload_json) VALUES (?, ?)",
-                    (row["operation_id"], json.dumps({
-                        "snapshot": self._recycle_snapshot(
-                            connection, [item["id"] for item in payload.get("videos", [])],
-                            [item["id"] for item in payload.get("folders", [])]),
-                        "course_bindings": self._folder_course_bindings(
-                            connection, [item["id"] for item in payload.get("folders", [])]),
-                        "files": restored_files,
-                    }, ensure_ascii=False)),
-                )
-                # Commit failures must use the same file rollback as failed inserts.
+                    connection.commit()
+                    connection.execute("BEGIN IMMEDIATE")
+                pending = {"attempt_id": uuid.uuid4().hex, "direction": "undo", "operation_id": row["operation_id"],
+                           "directory": str(directory) if directory is not None else None,
+                           "files": planned, "shell_pending": shell_pending,
+                           "slide_root": str(Path(slide_root).expanduser().resolve()) if slide_root is not None else None}
+                if shell_pending:
+                    pending["windows_recycle"] = payload["windows_recycle"]
+                self.recovery.save_attempt(pending)
+                if shell_pending:
+                    recovery.restore_directory(pending["windows_recycle"])
+                    pending["shell_pending"] = False
+                    self.recovery.save_attempt(pending)
+                for item in planned:
+                    if not item.get("already_restored"):
+                        self.recovery.move(item, Path(item["trash"]), Path(item["original"]))
+                warnings = self._restore_snapshot(connection, row["operation_id"], payload, planned)
+                self.recovery.mark_attempt_committed(connection, pending)
+                # Keep this explicit: the commit boundary is shared with the file attempt.
                 connection.commit()
-            except Exception as error:
-                retained: list[str] = []
-                for record in reversed(moved_back):
-                    source = Path(record["source"])
-                    destination = Path(record["destination"])
-                    if not source.exists():
-                        continue
-                    if destination.exists():
-                        retained.append(str(source))
-                        continue
-                    try:
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(source), str(destination))
-                    except OSError:
-                        retained.append(str(source))
-                if retained:
-                    raise OSError(
-                        f"撤销失败，{len(retained)} 个未能退回回收站的原件已保留在原位置："
-                        f"{'、'.join(retained)}；排除故障后可重试撤销"
-                    ) from error
-                raise
-        if windows_recycle is not None:
-            # Remove only empty staging directories. Unexpected files must stay.
-            self._remove_empty_recycle_directories(Path(windows_recycle["original"]))
+        except Exception:
+            if pending is not None:
+                self.recovery.recover_locked()
+            raise
+        self.recovery.finish_attempt({**pending, "committed": True})
         return {
             "operation_id": row["operation_id"],
             "kind": row["kind"],
             "videos": len(payload.get("videos", [])),
             "folders": len(payload.get("folders", [])),
+            **({"warnings": warnings} if warnings else {}),
         }
+
+    def _restore_snapshot(
+        self, connection: sqlite3.Connection, operation_id: str, payload: dict, restored_files: list[dict],
+    ) -> list[str]:
+        folder_rows = payload.get("folders", [])
+        folder_map = {int(item["id"]): item for item in folder_rows}
+        def folder_depth(item: dict[str, object]) -> int:
+            depth = 0
+            parent = item.get("parent_id")
+            seen: set[int] = set()
+            while parent is not None and int(parent) in folder_map and int(parent) not in seen:
+                seen.add(int(parent))
+                depth += 1
+                parent = folder_map[int(parent)].get("parent_id")
+            return depth
+        folders = sorted(folder_rows, key=lambda item: (folder_depth(item), int(item["id"])))
+        self._insert_rows(connection, "video_folders", folders)
+        self._insert_rows(connection, "videos", payload.get("videos", []))
+        warnings = self._restore_course_bindings(connection, payload.get("course_bindings", []))
+        related = payload.get("related", {})
+        for table in (
+            "video_transcript_segments", "video_keyword_hits", "video_markers",
+            "study_sync_bases", "study_sync_receipts", "study_sync_schemes",
+            "video_slides",
+            "video_analysis_runs", "video_ai_chunks", "video_processing_metrics",
+            "video_experiments", "llm_experiment_calls", "llm_experiment_steps",
+            "llm_experiment_results",
+            "video_share_imports",
+            "video_study_progress", "video_bookmarks",
+            "question_materials", "question_analyses", "question_captures", "question_visuals",
+            "bili_marker_context", "bili_study_runs", "bili_run_trace",
+            "bili_frames", "bili_read_cache",
+        ):
+            self._insert_rows(connection, table, related.get(table, []))
+        # Restore links only when both recordings still exist, preserving later choices.
+        for view in related.get("video_secondary_views", []):
+            connection.execute(
+                "INSERT OR IGNORE INTO video_secondary_views(video_id, secondary_video_id, offset_ms, use_primary_audio) "
+                "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM videos WHERE id = ?) "
+                "AND EXISTS (SELECT 1 FROM videos WHERE id = ?)",
+                (view["video_id"], view["secondary_video_id"], view["offset_ms"], view.get("use_primary_audio", 0),
+                 view["video_id"], view["secondary_video_id"]),
+            )
+        # Undo recreates these rows and their files; keeping the queued
+        # cleanup entries would let the next collect() delete the
+        # restored screenshots, so remove exactly the restored ids here.
+        for table, garbage_table in (
+            ("question_captures", "question_capture_garbage"),
+            ("bili_frames", "bili_frame_garbage"),
+        ):
+            restored_ids = [str(item["id"]) for item in related.get(table, [])]
+            if restored_ids:
+                connection.executemany(
+                    f"DELETE FROM {garbage_table} WHERE id = ?",
+                    [(value,) for value in restored_ids],
+                )
+        connection.execute(
+            "UPDATE recycle_bin SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?",
+            (operation_id,),
+        )
+        connection.execute(
+            "UPDATE library_undo_history SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?",
+            (operation_id,),
+        )
+        connection.execute(
+            "INSERT OR REPLACE INTO library_redo_history(operation_id, payload_json) VALUES (?, ?)",
+            (operation_id, json.dumps({
+                "snapshot": self._recycle_snapshot(
+                    connection, [item["id"] for item in payload.get("videos", [])],
+                    [item["id"] for item in payload.get("folders", [])]),
+                "course_bindings": self._folder_course_bindings(
+                    connection, [item["id"] for item in payload.get("folders", [])]),
+                "tree_video_ids": self._tree_video_ids(connection, [item["id"] for item in folders]),
+                "files": restored_files,
+            }, ensure_ascii=False)),
+        )
+        return warnings
+
+    @staticmethod
+    def _restore_course_bindings(connection: sqlite3.Connection, bindings: list[dict]) -> list[str]:
+        skipped = False
+        for binding in bindings:
+            result = connection.execute(
+                "UPDATE study_courses SET folder_id = ? WHERE id = ? AND folder_id IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM study_courses WHERE folder_id = ?)",
+                (binding["folder_id"], binding["id"], binding["folder_id"]),
+            )
+            skipped = skipped or result.rowcount == 0
+        return ["部分原课程绑定未恢复，已保留现有绑定"] if skipped else []
 
     def latest_recycle(self) -> dict[str, object] | None:
         with self.connect() as connection:
@@ -858,9 +805,18 @@ class LibraryEdits:
 
     def undo_latest_library_edit(
         self, trash_root: str | Path, slide_root: str | Path | None = None,
-        *, redo: bool = False,
+        *, redo: bool = False, before_file_changes: Callable[[], None] | None = None,
     ) -> dict[str, object]:
-        self.recover_pending_recycle()
+        with self.recovery.lock():
+            self.recovery.recover_locked(before_file_changes=before_file_changes)
+            return self._undo_latest_library_edit_locked(
+                trash_root, slide_root, redo=redo, before_file_changes=before_file_changes,
+            )
+
+    def _undo_latest_library_edit_locked(
+        self, trash_root: str | Path, slide_root: str | Path | None, *, redo: bool,
+        before_file_changes: Callable[[], None] | None,
+    ) -> dict[str, object]:
         verb = "重做" if redo else "撤销"
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -925,15 +881,27 @@ class LibraryEdits:
             folder_ids = {item["id"] for item in folders}
             parent_id = next((item["parent_id"] for item in folders if item["parent_id"] not in folder_ids), None)
             if not folders:
-                parent_id = payload["videos"][0]["library_folder_id"]
-        # File restoration retains the recycle bin's compensation and retry handling.
+                selection = payload.get("selection", {})
+                root_ids = selection.get("roots", [])
+                root = next((item for item in payload["videos"] if item["id"] in root_ids), payload["videos"][0])
+                parent_id = root["library_folder_id"]
+                secondary_owner_id = selection.get("secondary_owner_id")
+                if secondary_owner_id is not None:
+                    owner = connection.execute("SELECT library_folder_id FROM videos WHERE id = ?",
+                                               (secondary_owner_id,)).fetchone()
+                    if owner is not None:
+                        parent_id = owner["library_folder_id"]
+        # Layout changes above are database-only. These edits may move files.
+        if before_file_changes is not None:
+            before_file_changes()
         if redo:
-            result = self._move_to_recycle_bin(
+            result = self._move_to_recycle_bin_locked(
                 row["kind"], [item["id"] for item in payload.get("videos", [])],
                 [item["id"] for item in folders], trash_root, slide_root, redo_operation_id=row["operation_id"],
+                selection=payload.get("selection"),
             )
         else:
-            result = self.undo_latest_recycle(trash_root, slide_root, expected_operation_id=row["operation_id"])
+            result = self._undo_latest_recycle_locked(slide_root, expected_operation_id=row["operation_id"])
         with self.connect() as connection:
             return {**result, "parent_id": parent_id,
                     "ordered_items": self.library_directory_order(connection, parent_id)}

@@ -547,6 +547,11 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               videoRef={videoRef}
               timelineRef={timelineRef}
               headingAction={sidebarCollapsed ? sidebarToggle : undefined}
+              onSecondaryRemoved={() => {
+                void queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] });
+                void queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] });
+                void queryClient.invalidateQueries({ queryKey: ["recycle-bin-latest"] });
+              }}
               studyProgressReady={savedStudy.ready}
               studyPositionMs={savedStudy.position}
               studyObservedAt={savedStudy.observedAt}
