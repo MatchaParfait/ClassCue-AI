@@ -23,6 +23,7 @@ import api.questions as api_questions
 from classcue.ai_provider import ProviderProfile, ProviderSettings
 from classcue.bilibili_store import BilibiliStore
 from classcue.core import TranscriptSegment
+from classcue import question_captures
 from classcue.slides import extraction
 from classcue.video_store import VideoStore
 from classcue.video_transcription.execution import TranscriptResult
@@ -506,14 +507,13 @@ def test_question_analysis_validates_and_submits_inside_the_job_lock(library, mo
     drain(lab.jobs)
 
 
-def park_marker_once(lab):
+def park_marker_once(lab, lookup=BilibiliStore.marker):
     """Park the next marker lookup after it succeeds, inside a locked write path."""
     entered, proceed = Event(), Event()
-    real_marker = BilibiliStore.marker
     armed = {"active": True}
 
-    def parked_marker(self, marker_id):
-        marker = real_marker(self, marker_id)
+    def parked_marker(store, marker_id):
+        marker = lookup(store, marker_id)
         if armed["active"] and int(marker_id) == lab.marker_id:
             armed["active"] = False
             entered.set()
@@ -525,8 +525,8 @@ def park_marker_once(lab):
 
 def test_capture_upload_wins_against_a_waiting_delete(library, monkeypatch):
     lab = library
-    parked_marker, entered, proceed = park_marker_once(lab)
-    monkeypatch.setattr(BilibiliStore, "marker", parked_marker)
+    parked_marker, entered, proceed = park_marker_once(lab, question_captures.lookup_marker)
+    monkeypatch.setattr(question_captures, "lookup_marker", parked_marker)
 
     upload_box, upload_worker = request_in_thread(
         lab.client.post, f"/api/markers/{lab.marker_id}/question/captures",

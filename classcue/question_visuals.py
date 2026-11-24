@@ -1,4 +1,7 @@
-"""Deterministic question images and retained, disabled LLM review."""
+"""Deterministic question images and retained, disabled LLM review.
+
+自动配图和手动绑定本地题图，保留已停用的 LLM 复审。
+"""
 
 from __future__ import annotations
 
@@ -13,12 +16,12 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from classcue.bilibili_store import BilibiliStore, digest, encode
 from classcue.api_failure import api_failure
 from classcue.openai_judge import OpenAICompatibleJudge
 from classcue.processing_control import ProcessingCancelled
-from classcue.question_analysis import MAX_IMAGE_BYTES, QuestionImage, QuestionMaterial
 from classcue.question_captures import QuestionCaptures
+from classcue.question_evidence.models import MAX_IMAGE_BYTES, MAX_IMAGES, QuestionImage, QuestionMaterial
+from classcue.question_evidence.storage import digest, encode, lookup_marker
 
 
 VERSION = "question-visual-v2"
@@ -122,7 +125,7 @@ def initialize_visuals(connection):
 
 
 def question_marker(store, marker_id):
-    marker = BilibiliStore(store).marker(marker_id)
+    marker = lookup_marker(store, marker_id)
     if marker["analysis_mode"] != "question_extraction":
         raise ValueError("仅题目提取条目支持题图核验")
     return marker
@@ -339,7 +342,7 @@ class QuestionVisualStore:
                 ids.remove(previous_id)
             else:
                 index = 0
-            if capture_id and capture_id not in ids and len(ids) + len(material.get("slide_ids", [])) < 4:
+            if capture_id and capture_id not in ids and len(ids) + len(material.get("slide_ids", [])) < MAX_IMAGES:
                 ids.insert(index, capture_id)
             material = QuestionMaterial.model_validate({**material, "capture_ids": ids}).model_dump()
             connection.execute("INSERT OR REPLACE INTO question_materials VALUES(?,?)", (marker_id, encode(material)))

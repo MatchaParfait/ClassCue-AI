@@ -1,4 +1,7 @@
-"""Local, marker-owned screenshots with bounded uploads and deferred file cleanup."""
+"""Local, marker-owned screenshots with bounded uploads and deferred file cleanup.
+
+按考点保存本地截图，限制上传并延迟清理级联删除的文件。
+"""
 
 from __future__ import annotations
 
@@ -7,10 +10,10 @@ import re
 import uuid
 from pathlib import Path
 
-from classcue.bilibili_store import BilibiliStore, encode
 from classcue.asr_storage import library_scope
 from classcue.paths import PROJECT_ROOT
-from classcue.question_analysis import QuestionImage
+from classcue.question_evidence.models import QuestionImage
+from classcue.question_evidence.storage import encode, lookup_marker
 
 
 def initialize_captures(connection):
@@ -60,7 +63,7 @@ class QuestionCaptures:
         return [dict(row) for row in rows]
 
     def add(self, marker_id: int, captured_at_ms: int, data: bytes) -> dict:
-        marker = BilibiliStore(self.store).marker(marker_id)
+        marker = lookup_marker(self.store, marker_id)
         video = self.store.get_video(marker["video_id"])
         if captured_at_ms < 0 or captured_at_ms > int(video["duration_ms"] or 0):
             raise ValueError("截图时间超出当前视频范围")

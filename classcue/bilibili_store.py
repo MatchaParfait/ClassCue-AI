@@ -1,8 +1,10 @@
-"""Durable, marker-scoped Bilibili study evidence in the existing library."""
+"""Durable, marker-scoped Bilibili study evidence in the existing library.
+
+在视频库中保存考点关联的 B 站检索证据。
+"""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 import uuid
@@ -10,19 +12,13 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from classcue.question_evidence.storage import digest, encode, lookup_marker
+
 if TYPE_CHECKING:
     from classcue.video_store import VideoStore
 
 
 VERSION = "bilibili-study-v1"
-
-
-def encode(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def digest(value: object) -> str:
-    return hashlib.sha256(encode(value).encode("utf-8")).hexdigest()
 
 
 class StudyContext(BaseModel):
@@ -81,11 +77,7 @@ class BilibiliStore:
         self.store = store
 
     def marker(self, marker_id: int) -> dict:
-        with self.store.connect() as connection:
-            row = connection.execute("SELECT * FROM video_markers WHERE id = ?", (marker_id,)).fetchone()
-        if row is None:
-            raise KeyError("考点不存在或已被重新分析替换")
-        return dict(row)
+        return lookup_marker(self.store, marker_id)
 
     def context(self, marker_id: int) -> dict:
         self.marker(marker_id)
