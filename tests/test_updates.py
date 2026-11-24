@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
-from threading import Event, RLock
+from threading import Event, RLock, Thread
 import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -130,6 +130,125 @@ def test_atomic_state_does_not_hide_other_permission_errors(tmp_path, monkeypatc
     with pytest.raises(PermissionError):
         write_json(tmp_path / "state.json", {"new": True})
     assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("failure", ["state_write", "worker_start"])
+def test_update_check_can_retry_after_startup_failure(distribution, monkeypatch, failure):
+    from api.updates import router
+    from classcue import app_updates
+
+    d = distribution
+    center = d.center
+    state_file = d.directory / "state.json"
+    previous_attempt = center.clock() - 2 * 86400
+    center.state["last_attempt"] = previous_attempt
+    center._save()
+    original_save = center._save
+    expected_feed = (d.directory / "feed.json").read_bytes()
+    fetched, finish_fetch = Event(), Event()
+    workers = []
+    requests = []
+    fail = True
+
+    def save():
+        nonlocal fail
+        if failure == "state_write" and fail:
+            fail = False
+            raise PermissionError("synthetic state write failure")
+        original_save()
+
+    class CheckThread(Thread):
+        def start(self):
+            nonlocal fail
+            if failure == "worker_start" and fail:
+                fail = False
+                raise RuntimeError("synthetic thread startup failure")
+            super().start()
+            workers.append(self)
+
+    def fetch(url):
+        requests.append(url)
+        fetched.set()
+        assert finish_fetch.wait(5)
+        return d.feed
+
+    monkeypatch.setattr(center, "_save", save)
+    monkeypatch.setattr(center, "fetch_json", fetch)
+    monkeypatch.setattr(app_updates, "Thread", CheckThread)
+    app = FastAPI()
+    jobs = SimpleNamespace(is_running=lambda: False)
+    provider = SimpleNamespace(get=lambda: SimpleNamespace(list_paused_jobs=lambda: []))
+    app.include_router(router(center, jobs, provider, Event(), Event()))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        try:
+            initial = client.post("/api/updates/check")
+            assert initial.status_code == 409
+            idle = client.get("/api/updates").json()
+            assert not idle["checking"] and idle["error"] and idle["announcements"]
+            assert not idle["last_checked"]
+            assert center.state["last_attempt"] == read_json(state_file)["last_attempt"] == previous_attempt
+            assert (d.directory / "feed.json").read_bytes() == expected_feed
+            for worker in workers:
+                worker.join(2)
+                assert not worker.is_alive()
+            assert not requests
+
+            assert client.post("/api/updates/check").json()["checking"]
+            assert fetched.wait(2)
+            assert client.post("/api/updates/check").json()["checking"]
+            assert center.start_check(automatic=True)["checking"]
+            assert len(requests) == 1
+        finally:
+            finish_fetch.set()
+            for worker in workers:
+                worker.join(5)
+                assert not worker.is_alive()
+        done = client.get("/api/updates").json()
+        assert not done["checking"] and not done["error"] and done["last_checked"]
+        assert center.state["last_attempt"] == read_json(state_file)["last_attempt"] > previous_attempt
+
+
+def test_background_scheduler_retries_after_check_registration_failure(distribution, monkeypatch):
+    from classcue import app_updates
+
+    d = distribution
+    center = d.center
+    original_save = center._save
+    waits, workers = [], []
+    fail = True
+
+    def save():
+        nonlocal fail
+        if fail:
+            fail = False
+            raise PermissionError("synthetic state write failure")
+        original_save()
+
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            center.stop_event.set()
+        return center.stop_event.is_set()
+
+    class UpdateThread(Thread):
+        def start(self):
+            super().start()
+            if self.name == "release-check":
+                workers.append(self)
+
+    monkeypatch.setattr(center, "_save", save)
+    monkeypatch.setattr(center.stop_event, "wait", wait)
+    monkeypatch.setattr(center, "fetch_json", lambda _: d.feed)
+    monkeypatch.setattr(app_updates, "Thread", UpdateThread)
+    center.start_background()
+    center.thread.join(5)
+    assert not center.thread.is_alive()
+    for worker in workers:
+        worker.join(5)
+        assert not worker.is_alive()
+    assert waits == [12, 3600, 3600]
+    assert center.status()["last_checked"]
+    assert not center.status()["checking"]
 
 
 def test_tampered_expired_and_replayed_feeds_are_not_accepted(distribution):

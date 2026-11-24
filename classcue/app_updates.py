@@ -170,11 +170,31 @@ class UpdateCenter:
             if not self.config["public_key"]:
                 self.state["error"] = self.configuration_error or "尚未配置发行签名公钥"
                 return self.status()
+            previous_attempt = self.state.get("last_attempt")
+            registered = False
+
+            def run_check():
+                # Wait until the caller has finished registering this attempt.
+                with self.guard:
+                    if not registered:
+                        return
+                self._check()
+
+            try:
+                self.directory.mkdir(parents=True, exist_ok=True)
+                Thread(target=run_check, name="release-check", daemon=True).start()
+                self.state["last_attempt"] = now
+                self._save()
+            except (OSError, RuntimeError) as exc:
+                if previous_attempt is None:
+                    self.state.pop("last_attempt", None)
+                else:
+                    self.state["last_attempt"] = previous_attempt
+                message = "无法开始检查更新，请稍后重试。"
+                self.state["error"] = message
+                raise OSError(message) from exc
             self.working = True
-            self.directory.mkdir(parents=True, exist_ok=True)
-            self.state["last_attempt"] = now
-            self._save()
-            Thread(target=self._check, name="release-check", daemon=True).start()
+            registered = True
         return self.status()
 
     def _check(self):
@@ -292,7 +312,11 @@ class UpdateCenter:
             if self.stop_event.wait(12):
                 return
             while not self.stop_event.is_set():
-                self.start_check(automatic=True)
+                try:
+                    self.start_check(automatic=True)
+                except OSError:
+                    # The check records the startup error and the next tick can retry.
+                    pass
                 self.stop_event.wait(3600)
         self.thread = Thread(target=run, name="release-scheduler", daemon=True)
         self.thread.start()
