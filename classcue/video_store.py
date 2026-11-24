@@ -1973,7 +1973,12 @@ class VideoStore:
                 values,
             )
 
-    def set_analysis_run(self, video_id: int, analysis_mode: str, status: str, candidate_count: int = 0) -> None:
+    def set_analysis_run(
+        self, video_id: int, analysis_mode: str, status: str, candidate_count: int = 0,
+        *, preserve_completed: bool = False,
+    ) -> None:
+        # Production attempts live in job and experiment records. The last
+        # completed publication stays readable until its replacement commits.
         with self.connect() as connection:
             connection.execute(
                 """
@@ -1983,8 +1988,9 @@ class VideoStore:
                     status = excluded.status,
                     candidate_count = excluded.candidate_count,
                     updated_at = CURRENT_TIMESTAMP
+                WHERE NOT ? OR video_analysis_runs.status != 'completed'
                 """,
-                (video_id, analysis_mode, status, candidate_count),
+                (video_id, analysis_mode, status, candidate_count, preserve_completed),
             )
 
     def confirm_analysis_revision(self, video_id: int, mode: str, signature: str, revision: int) -> None:

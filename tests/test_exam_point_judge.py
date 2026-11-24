@@ -320,10 +320,12 @@ def test_cancel_after_response_retains_previous_markers(saved):
     store, video_id, profile = saved
     adapter, _ = judge(profile, [{"candidates": [candidate()]}])
     run(saved, adapter)
+    published = dict(store.get_analysis_run(video_id, adapter.mode))
     adapter, client = judge(profile, [{"candidates": []}])
     with pytest.raises(ProcessingCancelled):
         run(saved, adapter, force=True, should_stop=lambda: bool(client.requests))
     assert len(store.list_markers(video_id, adapter.mode)) == 1
+    assert dict(store.get_analysis_run(video_id, adapter.mode)) == published
     assert any(row["status"] == "interrupted" for row in store.list_experiments(video_id))
 
 

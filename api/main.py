@@ -3400,7 +3400,6 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     raise ProcessingCancelled("用户已请求停止处理")
                 judge = create_processing_judge(profile, key, mode, options)
                 try:
-                    store.set_analysis_run(video_id, mode, "processing")
                     outcome, count = process_saved_analysis_once(
                         store, video_id, judge, mode,
                         progress=lambda value, message: update(value, message, "analyzing"),

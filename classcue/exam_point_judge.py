@@ -136,6 +136,7 @@ class ExamPointJudge:
             store, f"production:{self.mode}", snapshot, signature,
         )
         try:
+            store.set_analysis_run(video_id, self.mode, "processing", preserve_completed=True)
             report = execute_run(
                 store, run_id, snapshot, self._api_key, signature, client=self.client,
                 progress=(lambda value, _message: progress(
@@ -160,11 +161,11 @@ class ExamPointJudge:
                 raise ProcessingCancelled("用户已请求停止处理")
             store.publish_exam_results(video_id, self.mode, report["results"], signature, run_id,
                                        scheme_revision=self.scheme_revision)
-            self._assign_images(store, video_id, should_stop)
-            return "completed", report["candidate_count"]
         except Exception:
-            store.set_analysis_run(video_id, self.mode, "failed")
+            store.set_analysis_run(video_id, self.mode, "failed", preserve_completed=True)
             raise
+        self._assign_images(store, video_id, should_stop)
+        return "completed", report["candidate_count"]
 
     def _assign_images(self, store, video_id, should_stop):
         if self.mode == QUESTION_EXTRACTION_MODE:

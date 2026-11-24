@@ -454,6 +454,7 @@ def analyze_prepared_video_once(
             store.set_status(video_id, "review_ready")
             return outcome, count
         except Exception:
+            # Batch reconciliation uses this failure to keep the current options retryable.
             store.set_analysis_run(video_id, analysis_mode, "failed")
             store.set_status(video_id, "failed")
             raise

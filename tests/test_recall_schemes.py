@@ -174,6 +174,100 @@ def test_returning_to_identical_rules_reuses_results_and_updates_revision(saved)
     assert store.get_analysis_run(video_id, mode)["scheme_revision"] == 3
 
 
+def test_saved_analysis_reuses_published_run_when_rules_are_restored(scheme_api):
+    client, store, video_id, remote, application = scheme_api
+    mode = client.post("/api/settings/recall-schemes", json=config()).json()["id"]
+    scheme_url = f"/api/settings/recall-schemes/{mode}"
+    analysis_url = f"/api/videos/{video_id}/analysis"
+
+    def analyze():
+        job = wait(application, client, client.post(analysis_url, json={"analysis_mode": mode}))
+        assert job["status"] == "completed", job
+        return dict(store.get_analysis_run(video_id, mode))
+
+    original = analyze()
+    markers = [dict(row) for row in store.list_markers(video_id, mode)]
+    assert client.put(scheme_url, json=config(notes="临时规则")).json()["revision"] == 2
+    assert client.put(scheme_url, json=config()).json()["revision"] == 3
+    reused = analyze()
+    assert reused["scheme_revision"] == 3
+    assert reused["analysis_signature"] == original["analysis_signature"]
+    assert reused["experiment_id"] == original["experiment_id"]
+    assert [dict(row) for row in store.list_markers(video_id, mode)] == markers
+    assert len(remote.requests) == 1
+
+    assert client.put(scheme_url, json=config(notes="实际变更")).json()["revision"] == 4
+    replacement = analyze()
+    assert replacement["scheme_revision"] == 4
+    assert replacement["analysis_signature"] != original["analysis_signature"]
+    assert replacement["experiment_id"] != original["experiment_id"]
+    assert len(remote.requests) == 2
+
+
+def test_saved_analysis_keeps_published_run_while_replacement_fails(scheme_api, monkeypatch):
+    client, store, video_id, remote, application = scheme_api
+    mode = client.post("/api/settings/recall-schemes", json=config()).json()["id"]
+    scheme_url = f"/api/settings/recall-schemes/{mode}"
+    analysis_url = f"/api/videos/{video_id}/analysis"
+
+    def analyze():
+        return wait(application, client, client.post(analysis_url, json={"analysis_mode": mode}))
+
+    assert analyze()["status"] == "completed"
+    original = dict(store.get_analysis_run(video_id, mode))
+    markers = [dict(row) for row in store.list_markers(video_id, mode)]
+    assert client.put(scheme_url, json=config(notes="新规则")).json()["revision"] == 2
+
+    during_attempt = []
+
+    def offline(**request):
+        remote.requests.append(request)
+        during_attempt.append(dict(store.get_analysis_run(video_id, mode)))
+        raise ConnectionError("fixture offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remote.chat.completions, "create", offline)
+        assert analyze()["status"] == "failed"
+
+    assert during_attempt == [original]
+    assert dict(store.get_analysis_run(video_id, mode)) == original
+    assert [dict(row) for row in store.list_markers(video_id, mode)] == markers
+    assert client.put(scheme_url, json=config()).json()["revision"] == 3
+    assert analyze()["status"] == "completed"
+    assert store.get_analysis_run(video_id, mode)["experiment_id"] == original["experiment_id"]
+    assert len(remote.requests) == 2
+
+
+def test_batch_with_changed_filter_can_retry_after_provider_failure(scheme_api):
+    client, store, video_id, remote, application = scheme_api
+    client.headers["Host"] = "127.0.0.1"
+    mode = "medium_recall"
+    initial = client.post(f"/api/videos/{video_id}/analysis", json={"analysis_mode": mode})
+    assert wait(application, client, initial)["status"] == "completed"
+    original = dict(store.get_analysis_run(video_id, mode))
+    markers = [dict(row) for row in store.list_markers(video_id, mode)]
+    remote.outcomes.insert(0, ConnectionError("fixture offline"))
+
+    submitted = client.post("/api/batch/process", json={
+        "video_ids": [video_id], "analysis_mode": mode, "filter_formula": "排除速算公式",
+    })
+    waiting = wait(application, client, submitted)
+    assert waiting["status"] == "awaiting_api", waiting
+    assert waiting["can_retry"] is True
+    assert len(remote.requests) == 2
+    assert [dict(row) for row in store.list_markers(video_id, mode)] == markers
+
+    retried = client.post(f"/api/jobs/{waiting['id']}/retry")
+    assert retried.status_code == 202, retried.text
+    successor_id = retried.json()["id"]
+    application.state.jobs.executor.submit(lambda: None).result(timeout=10)
+    assert client.get(f"/api/jobs/{successor_id}").json()["status"] == "completed"
+    replacement = dict(store.get_analysis_run(video_id, mode))
+    assert replacement["status"] == "completed"
+    assert replacement["experiment_id"] != original["experiment_id"]
+    assert len(remote.requests) == 3
+
+
 @pytest.mark.parametrize("base_mode", ["high_recall", "medium_recall", "low_recall"])
 def test_plain_preferences_follow_base_rules_and_precede_examples_and_transcript(saved, base_mode):
     store, _, _ = saved
