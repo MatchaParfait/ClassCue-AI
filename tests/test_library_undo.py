@@ -110,7 +110,7 @@ def test_missing_parent_keeps_history_for_retry(library):
     assert positions(store) == before
     assert store.latest_library_undo() == latest
     with store.connect() as connection:
-        store._insert_rows(connection, "video_folders", [original_folder])
+        store._library_edits._insert_rows(connection, "video_folders", [original_folder])
     undo(client, "move_video")
     assert store.get_video(videos[0])["library_folder_id"] == folder
 

@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 
 from classcue import windows_recycle
+from classcue.library_edit import history
 import classcue.video_store as video_store
 from classcue.video_store import VideoStore
 
@@ -87,8 +88,8 @@ def library(tmp_path, monkeypatch):
         source.rename(original)
         return original
 
-    monkeypatch.setattr(video_store, "recycle_directory", recycle)
-    monkeypatch.setattr(video_store, "restore_directory", restore)
+    monkeypatch.setattr(history, "recycle_directory", recycle)
+    monkeypatch.setattr(history, "restore_directory", restore)
     return SimpleNamespace(
         store=store, video=video, audio=audio, video_id=video_id,
         trash=videos / ".recycle_bin", fake_bin=fake_bin, tickets=tickets,
@@ -139,7 +140,7 @@ def test_unavailable_windows_bin_rolls_back_files_and_library(library, monkeypat
     def unavailable(_directory):
         raise OSError("Windows recycle unavailable")
 
-    monkeypatch.setattr(video_store, "recycle_directory", unavailable)
+    monkeypatch.setattr(history, "recycle_directory", unavailable)
     with pytest.raises(OSError, match="recycle unavailable"):
         library.store.trash_video(library.video_id, library.trash)
     assert library.video.read_bytes() == b"synthetic video"
@@ -210,8 +211,8 @@ def test_undo_conflict_keeps_both_copies_and_allows_retry(library):
 @pytest.mark.parametrize("folder_delete", [False, True])
 def test_real_video_library_delete_undo_and_redo(library, monkeypatch, folder_delete):
     store = library.store
-    monkeypatch.setattr(video_store, "recycle_directory", windows_recycle.recycle_directory)
-    monkeypatch.setattr(video_store, "restore_directory", windows_recycle.restore_directory)
+    monkeypatch.setattr(history, "recycle_directory", windows_recycle.recycle_directory)
+    monkeypatch.setattr(history, "restore_directory", windows_recycle.restore_directory)
     if folder_delete:
         folder = store.create_folder("Synthetic course")
         child = store.create_folder("Empty child", folder)
@@ -252,11 +253,11 @@ def test_lost_worker_reply_uses_durable_receipt(library, monkeypatch):
         raise OSError("synthetic worker exited before stdout")
 
     monkeypatch.setattr(windows_recycle, "_worker", lost_reply)
-    monkeypatch.setattr(video_store, "recycle_directory", windows_recycle.recycle_directory)
+    monkeypatch.setattr(history, "recycle_directory", windows_recycle.recycle_directory)
     library.store.trash_video(library.video_id, library.trash)
     assert payload(library.store)["windows_recycle"] == library.tickets[-1]
     assert library.store.get_video(library.video_id) is None
-    assert not library.store._recycle_journal().exists()
+    assert not library.store._library_edits._recycle_journal().exists()
     assert not windows_recycle.recycle_receipt_path(Path(library.tickets[-1]["original"])).exists()
     library.store.undo_latest_library_edit(library.trash)
     assert library.video.read_bytes() == b"synthetic video"
@@ -267,13 +268,13 @@ def test_lost_receipt_rolls_back_via_original_shell_identity(library, monkeypatc
         library.recycle(directory)
         raise OSError("synthetic receipt lost")
 
-    monkeypatch.setattr(video_store, "recycle_directory", lost_receipt)
+    monkeypatch.setattr(history, "recycle_directory", lost_receipt)
     with pytest.raises(OSError, match="receipt lost"):
         library.store.trash_video(library.video_id, library.trash)
     assert library.store.get_video(library.video_id) is not None
     assert library.video.read_bytes() == b"synthetic video"
     assert library.audio.read_bytes() == b"synthetic audio"
-    assert not library.store._recycle_journal().exists()
+    assert not library.store._library_edits._recycle_journal().exists()
 
 
 def test_failed_compensation_recovers_before_retrying_delete(library, monkeypatch):
@@ -292,18 +293,18 @@ def test_failed_compensation_recovers_before_retrying_delete(library, monkeypatc
 
     with monkeypatch.context() as scoped:
         scoped.setattr(video_store, "ClosingConnection", RejectCommit)
-        scoped.setattr(video_store, "restore_directory", failed_restore)
+        scoped.setattr(history, "restore_directory", failed_restore)
         with pytest.raises(OSError, match="恢复记录已保留"):
             library.store.trash_video(library.video_id, library.trash)
     assert library.store.get_video(library.video_id) is not None
-    assert library.store._recycle_journal().is_file()
+    assert library.store._library_edits._recycle_journal().is_file()
     original_bundle = Path(library.tickets[-1]["original"])
     library.restore(library.tickets[-1])
     library.store.trash_video(library.video_id, library.trash)
     assert not original_bundle.exists()
     assert all(item.get("moved") for item in payload(library.store)["files"])
     assert payload(library.store)["windows_recycle"] == library.tickets[-1]
-    assert not library.store._recycle_journal().exists()
+    assert not library.store._library_edits._recycle_journal().exists()
     library.store.undo_latest_library_edit(library.trash)
     assert library.video.read_bytes() == b"synthetic video"
 
@@ -329,7 +330,7 @@ def test_committed_delete_journal_does_not_restore_deleted_files(library):
     store = library.store
     store.trash_video(library.video_id, library.trash)
     saved = payload(store)
-    windows_recycle.write_recycle_record(store._recycle_journal(), {
+    windows_recycle.write_recycle_record(store._library_edits._recycle_journal(), {
         "operation_id": store.latest_recycle()["operation_id"],
         "directory": saved["windows_recycle"]["original"], "files": saved["files"],
         "windows_recycle": saved["windows_recycle"],
@@ -337,7 +338,7 @@ def test_committed_delete_journal_does_not_restore_deleted_files(library):
     VideoStore(store.path).recover_pending_recycle()
     assert store.get_video(library.video_id) is None
     assert Path(saved["windows_recycle"]["path"]).is_dir()
-    assert not store._recycle_journal().exists()
+    assert not store._library_edits._recycle_journal().exists()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Shell integration")

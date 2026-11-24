@@ -50,4 +50,4 @@ def isolated_recycle_transport(monkeypatch):
     # Existing transaction/compensation tests inspect local staging directly.
     # Shell transport is exercised explicitly with disposable bundles in
     # test_windows_recycle.py, keeping ordinary unit tests out of the real bin.
-    monkeypatch.setattr("classcue.video_store.recycle_directory", lambda _directory: None)
+    monkeypatch.setattr("classcue.library_edit.history.recycle_directory", lambda _directory: None)

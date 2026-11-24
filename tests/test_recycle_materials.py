@@ -210,7 +210,7 @@ def test_failed_move_with_original_conflict_keeps_recycled_video_bytes(library, 
             raise OSError("simulated move failure")
         return real_move(source, destination)
 
-    monkeypatch.setattr("classcue.video_store.shutil.move", conflicting_move)
+    monkeypatch.setattr("classcue.library_edit.history.shutil.move", conflicting_move)
     with pytest.raises(OSError, match="保留"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -236,7 +236,7 @@ def test_failed_capture_restore_keeps_unrestorable_screenshots(library, monkeypa
             raise OSError("simulated move failure")
         return real_move(source, destination)
 
-    monkeypatch.setattr("classcue.video_store.shutil.move", conflicting_move)
+    monkeypatch.setattr("classcue.library_edit.history.shutil.move", conflicting_move)
     with pytest.raises(OSError, match="保留"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -266,7 +266,7 @@ def test_failed_move_without_conflict_restores_everything_and_clears_trash(libra
             raise OSError("simulated move failure")
         return real_move(source, destination)
 
-    monkeypatch.setattr("classcue.video_store.shutil.move", failing_move)
+    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
     with pytest.raises(OSError, match="simulated move failure"):
         store.trash_video(video, library.trash)
     monkeypatch.undo()
@@ -368,7 +368,7 @@ def test_failed_undo_compensation_keeps_original_and_allows_retry(library, monke
             raise OSError("simulated compensation failure")
         return real_move(source, destination)
 
-    monkeypatch.setattr("classcue.video_store.shutil.move", failing_move)
+    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
     with pytest.raises(OSError, match="保留"):
         store.undo_latest_recycle(library.trash)
     monkeypatch.undo()
@@ -470,7 +470,7 @@ def test_legacy_payload_double_failure_retry_uses_backfilled_identity(library, m
             raise OSError("simulated compensation failure")
         return real_move(source, destination)
 
-    monkeypatch.setattr("classcue.video_store.shutil.move", failing_move)
+    monkeypatch.setattr("classcue.library_edit.history.shutil.move", failing_move)
     with pytest.raises(OSError, match="保留"):
         store.undo_latest_recycle(library.trash)
     monkeypatch.undo()
