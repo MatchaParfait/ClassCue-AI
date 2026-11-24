@@ -1,4 +1,7 @@
-"""On-demand, local pronunciation candidates; never correct source subtitles."""
+"""Find local pronunciation candidates and build their derived index on demand.
+
+按需建立发音索引，查找待核实的字幕同音候选，保留原字幕。
+"""
 
 from __future__ import annotations
 

@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 from threading import Event
 
-from classcue import semantic_embeddings as embeddings
+from classcue.library_search import embedding_runtime as embeddings
 from classcue.core import TranscriptSegment
-from classcue.library_search import LibrarySearch
+from classcue.library_search.unified import LibrarySearch
 from classcue.processing_control import ProcessingCancelled
-from classcue.semantic_index import build_index, coverage, subtitle_chunks
+from classcue.library_search.semantic_index import build_index, coverage, subtitle_chunks
 from tests.test_course_tools import fixture, video, call, settle
 
 
@@ -143,6 +143,42 @@ def test_semantic_candidate_preserves_original_quote_and_literal_search_stays_in
     assert result["semantic_coverage"]["pending_videos"] == 1
 
 
+def test_semantic_search_reports_scope_coverage_before_checking_inference(fixture, encoder, monkeypatch):
+    f = fixture
+    folder = f.store.create_folder("合成课程")
+    indexed_elsewhere = video(f, "其他课程", text="减少冗余")
+    build_index(f.store, [indexed_elsewhere])
+    encoder.clear()
+    monkeypatch.setattr(f.app.state.jobs, "is_running", lambda: True)
+    args = {"semantic_query": "减少冗余", "sources": ["subtitles"], "course_id": f"folder:{folder}"}
+
+    empty = f.client.post("/api/semantic/search", json=args)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["empty_reason"] == "no_videos"
+    identity = video(f, "尚未转写", folder=folder)
+    missing = call(f, "search_library", **args)
+    assert missing["empty_reason"] == "no_subtitles"
+    assert missing["semantic_coverage"]["missing_subtitles"] == 1
+
+    f.store.mark_transcribed(identity, [TranscriptSegment(1, 10000, 20000, "减少冗余")])
+    pending = f.client.post("/api/semantic/search", json=args)
+    assert pending.status_code == 200, pending.text
+    assert pending.json()["empty_reason"] == "incomplete_search"
+    assert pending.json()["semantic_coverage"]["pending_videos"] == 1
+    assert encoder == []
+
+    build_index(f.store, [identity])
+    busy = f.client.post("/api/semantic/search", json=args)
+    assert busy.status_code == 409, busy.text
+    assert "后台任务" in busy.json()["detail"]
+    assert all(not query for _, query in encoder)
+
+    monkeypatch.setattr(f.app.state.jobs, "is_running", lambda: False)
+    no_match = call(f, "search_library", **args, start_seconds=30, end_seconds=40)
+    assert no_match["empty_reason"] == "no_matching_content"
+    assert no_match["search_complete"]
+
+
 def test_index_reuses_vectors_and_source_edits_invalidate_the_whole_video(fixture, encoder):
     identity = video(fixture, "索引复用", text="减少冗余。")
     first = build_index(fixture.store, [identity])
@@ -223,6 +259,20 @@ def test_long_sentences_are_fully_indexed_without_inventing_char_timestamps():
         (0, 500), (500, 1000), (1000, 1300)]
 
 
+def test_semantic_evidence_reads_same_millisecond_subtitle_at_chunk_boundary(fixture, encoder):
+    identity = video(fixture, "同毫秒字幕")
+    line = "规范化可以减少冗余。"
+    fixture.store.mark_transcribed(identity, [TranscriptSegment(1, 10000, 10000, line)])
+    build_index(fixture.store, [identity])
+
+    result = call(fixture, "search_library", semantic_query="重复保存", video_id=identity,
+                  sources=["subtitles"])
+
+    evidence, = result["items"][0]["evidence"]
+    assert (evidence["record_id"], evidence["start_seconds"], evidence["end_seconds"], evidence["text"]) == (
+        1, 10, 10, line)
+
+
 def test_time_range_inside_one_chunk_returns_only_overlapping_original_sentences(fixture, encoder):
     identity = video(fixture, "块内限定时间")
     fixture.store.mark_transcribed(identity, [
@@ -295,6 +345,28 @@ def test_hybrid_fuses_votes_and_snapshot_rejects_changed_index(fixture, encoder)
         db.execute("DELETE FROM semantic_videos")
     with pytest.raises(ValueError, match="资料或参数已变化"):
         call(fixture, "search_library", **args, offset=1, snapshot_id=result["snapshot_id"])
+
+
+@pytest.mark.parametrize(("context_seconds", "expected_start", "expected_end"), [(0, 10, 17), (2, 8, 19)])
+def test_hybrid_context_reads_all_returned_subtitles(fixture, encoder, context_seconds, expected_start, expected_end):
+    identity = video(fixture, "混合证据回读")
+    fixture.store.mark_transcribed(identity, [
+        TranscriptSegment(1, 10000, 12000, "第三范式的定义"),
+        TranscriptSegment(2, 15000, 17000, "规范化减少冗余"),
+    ])
+    build_index(fixture.store, [identity])
+
+    result = call(
+        fixture, "search_library", query="第三范式", semantic_query="重复保存",
+        sources=["subtitles"], context_seconds=context_seconds, phonetic_mode="off",
+    )["items"][0]
+    assert result["match_type"] == "mixed"
+    assert result["position_seconds"] == 10
+    assert result["context_range"] == {"start_seconds": expected_start, "end_seconds": expected_end}
+    transcript = call(fixture, "read_transcript", video_id=identity, format="detailed", **result["context_range"])
+    assert {row["segment_id"] for row in transcript["items"]} == {
+        evidence["record_id"] for evidence in result["evidence"]
+    } == {1, 2}
 
 
 @pytest.mark.parametrize("args", [

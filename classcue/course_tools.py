@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from classcue.asr_models import frozen_selection, selection_snapshot, get_model, require_firered_gpu
 from classcue.diagnostics import redact_text
-from classcue.library_search import LibrarySearch, search_library
+from classcue.library_search.unified import LibrarySearch, search_library
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
@@ -250,7 +250,12 @@ class JobQuery(Job):
     offset: int = Field(default=0, ge=0, le=MAX_INTEGER, strict=True)
 
 
-SCHEMAS = {"list_courses": Page, "list_videos": ScopedPage, "search_library": LibrarySearch, "search_subtitles": Search,
+class CourseLibrarySearch(LibrarySearch):
+    limit: int = Field(default=20, ge=1, le=60, strict=True)
+
+
+SCHEMAS = {"list_courses": Page, "list_videos": ScopedPage, "search_library": CourseLibrarySearch,
+           "search_subtitles": Search,
            "search_bookmarks": BookmarkSearch,
            "read_transcript": Read, "open_video": Open, "start_transcription": Start,
            "get_job": JobQuery, "cancel_job": Job, "preview_batch": BatchTarget,
@@ -425,22 +430,23 @@ class CourseTools:
             if expected_library_id is not None and library_id != expected_library_id:
                 raise ValueError("视频库身份已变化，请重新搜索")
             folder = self._folder(args.course_id)
-        semantic = {}
-        if args.semantic_query is not None:
-            from classcue.semantic_embeddings import encoder
-            from classcue.semantic_index import model_version
+        def encode_semantic_query(query, version):
+            from classcue.library_search.embedding_runtime import encoder
+            from classcue.library_search.semantic_index import model_version
             with encoder.lock:
                 if self.jobs.is_running():
                     raise RuntimeError("后台任务正在使用处理资源，请完成或停止任务后再做语义检索；原文搜索仍可使用")
-                version = model_version()
-                vector = encoder.encode([args.semantic_query], query=True)[0]
-            if model_version() != version:
-                raise RuntimeError("检索模型已变化，请重新搜索")
-            semantic = {"semantic_vector": vector, "semantic_version": version}
+                if model_version() != version:
+                    raise RuntimeError("检索模型已变化，请重新搜索")
+                vector = encoder.encode([query], query=True)[0]
+                if model_version() != version:
+                    raise RuntimeError("检索模型已变化，请重新搜索")
+                return vector
         with store.connect() as db:
             db.execute("BEGIN")
             result = search_library(db, args, folder_id=None if folder == "root" else folder,
-                                    root_only=folder == "root", url=self._url, **semantic)
+                                    root_only=folder == "root", url=self._url,
+                                    encode_semantic_query=encode_semantic_query)
         with self.jobs._lock:
             if library_id != self.provider.library_id() or store.path != self.store.path:
                 raise ValueError("视频库身份已变化，请重新搜索")
@@ -454,8 +460,8 @@ class CourseTools:
         return [row["id"] for row in videos]
 
     def get_semantic_status(self, args):
-        from classcue.semantic_embeddings import model_status
-        from classcue.semantic_index import coverage
+        from classcue.library_search.embedding_runtime import model_status
+        from classcue.library_search.semantic_index import coverage
         ids = self._semantic_videos(args)
         with self.store.connect() as db:
             indexed = coverage(db, ids)
@@ -467,8 +473,8 @@ class CourseTools:
                 "active_job_id": active}
 
     def _start_semantic(self, args, *, index):
-        from classcue.semantic_embeddings import model_status, prepare_model
-        from classcue.semantic_index import build_index
+        from classcue.library_search.embedding_runtime import model_status, prepare_model
+        from classcue.library_search.semantic_index import build_index
         kind = "semantic_setup" if index else "semantic_prepare"
 
         def operation(marker):
@@ -510,8 +516,8 @@ class CourseTools:
         return self._start_semantic(args, index=True)
 
     def start_semantic_index(self, args):
-        from classcue.semantic_embeddings import model_status
-        from classcue.semantic_index import build_index
+        from classcue.library_search.embedding_runtime import model_status
+        from classcue.library_search.semantic_index import build_index
         self.ensure_changes()
         if not model_status()["ready"]:
             raise RuntimeError("请先用 start_semantic_setup 准备该范围，或在设置 → 课程检索中准备模型")
@@ -526,7 +532,7 @@ class CourseTools:
                 "video_count": len(ids)}
 
     def search_subtitles(self, args):
-        from classcue.subtitle_search import validate_query
+        from classcue.library_search.literal import validate_query
         terms = list(dict.fromkeys(validate_query(term) for term in (args.queries or [args.query])))
         query = terms[0]
         rows = self._videos(args.course_id)
@@ -572,7 +578,7 @@ class CourseTools:
 
     def search_bookmarks(self, args):
         from classcue.study_bookmarks import StudyBookmarkStore
-        from classcue.subtitle_search import validate_query
+        from classcue.library_search.literal import validate_query
 
         candidates = args.queries or ([args.query] if args.query is not None else [])
         terms = list(dict.fromkeys(validate_query(term) for term in candidates))

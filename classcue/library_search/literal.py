@@ -1,14 +1,18 @@
-"""Local, literal subtitle lookup backed by SQLite's trigram index."""
+"""Look up literal subtitle matches with SQLite's trigram index.
+
+通过 SQLite 的三字符索引查找字幕原文，提供命中高亮和分页。
+"""
 
 from __future__ import annotations
 
 import re
 import sqlite3
 
+from classcue.sqlite_connection import MAX_SQLITE_INTEGER
+
 
 MAX_QUERY_LENGTH = 120
 MAX_PAGE_SIZE = 100
-MAX_SQLITE_INTEGER = (1 << 63) - 1
 SNIPPET_LENGTH = 200
 
 

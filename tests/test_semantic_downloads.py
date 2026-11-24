@@ -8,7 +8,7 @@ from threading import Event
 import httpx
 import pytest
 
-from classcue import semantic_embeddings as embeddings
+from classcue.library_search import embedding_runtime as embeddings
 from classcue.preparation_progress import DownloadProgress, preparation_events
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 

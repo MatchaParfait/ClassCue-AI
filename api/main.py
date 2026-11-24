@@ -98,7 +98,8 @@ from classcue.slides.read import (
 )
 from classcue.slides.runtime import SlideCudaError
 from classcue.recall_schemes import ModeId, RecallPromptInput, RecallSchemeInput, freeze_schemes, preview_recall_prompt
-from classcue.subtitle_search import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, MAX_SQLITE_INTEGER, validate_query
+from classcue.library_search.literal import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, validate_query
+from classcue.sqlite_connection import MAX_SQLITE_INTEGER
 from api.denoise import router as denoise_router
 from api.bilibili import router as bilibili_router
 from api.questions import router as question_router
@@ -812,7 +813,7 @@ class JobManager:
             from classcue.preparation_progress import preparation_events
             from classcue.slides.runtime import release_idle_worker
             release_idle_worker(job_type)
-            from classcue.semantic_embeddings import release_idle_worker as release_semantic_worker
+            from classcue.library_search.embedding_runtime import release_idle_worker as release_semantic_worker
             release_semantic_worker(job_type)
 
             def report_preparation(detail):
@@ -1303,7 +1304,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     try:
                         await asyncio.to_thread(close_workers)
                     finally:
-                        from classcue.semantic_embeddings import close_worker
+                        from classcue.library_search.embedding_runtime import close_worker
                         try:
                             await asyncio.to_thread(close_worker)
                         finally:

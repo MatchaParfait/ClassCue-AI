@@ -24,7 +24,12 @@ test("shipped MCP works without node_modules and rereads APP setup without resta
   assert.equal(client.getServerVersion().version, "0.14.0");
   const tools = (await client.listTools()).tools;
   assert.equal(tools.length, 27);
-  assert.equal(tools.find(tool => tool.name === "search_library").annotations.readOnlyHint, true);
+  const search = tools.find(tool => tool.name === "search_library");
+  assert.equal(search.annotations.readOnlyHint, true);
+  assert.equal(search.inputSchema.properties.limit.default, 20);
+  assert.equal(search.inputSchema.properties.limit.maximum, 60);
+  assert.equal(search.outputSchema.properties.items.maxItems, 60);
+  assert.ok(search.outputSchema.properties.empty_reason.enum.includes("no_subtitles"));
   for (const name of ["list_videos", "search_library", "read_analysis", "read_transcript", "open_video"]) {
     const { outputSchema } = tools.find(tool => tool.name === name);
     assert.deepEqual(outputSchema.properties.play_url_scope.enum, ["preferred", "temporary"]);

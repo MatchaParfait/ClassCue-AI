@@ -94,7 +94,7 @@ def test_verified_move_keeps_video_identity_content_and_metadata(library):
 
 @pytest.mark.parametrize("device,legacy", [("cpu", False), ("cuda", False), ("cuda", True)])
 def test_semantic_weights_and_device_move_but_environments_stay_for_rebuild(library, monkeypatch, device, legacy):
-    from classcue import semantic_embeddings as embeddings
+    from classcue.library_search import embedding_runtime as embeddings
 
     f = library
     assets = f.model.parents[3]

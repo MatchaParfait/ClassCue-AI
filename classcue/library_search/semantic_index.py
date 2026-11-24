@@ -1,4 +1,7 @@
-"""Regenerable subtitle vectors with exact source references and atomic publication."""
+"""Build reproducible subtitle vectors with exact references and atomic publication.
+
+构建可重建的字幕向量索引，记录原句引用并按视频一次性发布。
+"""
 
 import hashlib
 import json
@@ -8,7 +11,7 @@ import time
 import numpy as np
 
 from classcue.processing_control import ProcessingCancelled
-from classcue import semantic_embeddings as embeddings
+from classcue.library_search import embedding_runtime as embeddings
 
 
 CHUNK_VERSION = "subtitle-chunks-v1"

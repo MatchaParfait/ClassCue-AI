@@ -1,24 +1,31 @@
-"""Scoped cosine retrieval and rank fusion, retaining original source evidence."""
+"""Retrieve and fuse subtitle hits while retaining original source evidence.
+
+按范围召回语义候选并合并排名，按原字幕身份回读证据。
+"""
 
 import heapq
 import json
 
 import numpy as np
 
-from classcue.semantic_embeddings import DIMENSIONS
-from classcue.semantic_index import coverage
+from classcue.library_search.embedding_runtime import DIMENSIONS
 
 
 CANDIDATE_LIMIT = 100
 
 
 def _evidence(search, chunk):
+    references = json.loads(chunk["references_json"])
+    segment_ids = tuple(dict.fromkeys(ref["segment_id"] for ref in references))
+    placeholders = ",".join("?" for _ in segment_ids)
+    # Resolve source IDs directly: a zero-duration subtitle can sit on the chunk boundary.
+    # 按索引记录的字幕编号回读，避免落在块边界的同毫秒字幕被时间筛选丢弃。
     originals = {row["segment_id"]: row for row in search.db.execute(
         "SELECT segment_id,start_ms,end_ms,text FROM video_transcript_segments "
-        "WHERE video_id=? AND end_ms>? AND start_ms<?",
-        (chunk["video_id"], chunk["start_ms"], chunk["end_ms"]))}
+        f"WHERE video_id=? AND segment_id IN ({placeholders})",
+        (chunk["video_id"], *segment_ids))}
     evidence = []
-    for ref in json.loads(chunk["references_json"]):
+    for ref in references:
         row = originals.get(ref["segment_id"])
         if row is None:
             raise ValueError("语义索引来源已变化，请重新建立索引")
@@ -81,7 +88,7 @@ def retrieve(search, vector, version):
     result = search.finish(hits)
     result.sort(key=lambda item: (-item["semantic_similarity"], item["video_id"],
                                  item["position_seconds"], item["result_id"]))
-    return result, coverage(search.db, search.videos, version), checked > CANDIDATE_LIMIT
+    return result, checked > CANDIDATE_LIMIT
 
 
 def fuse(literal, semantic, *, diverse=True):
@@ -107,6 +114,16 @@ def fuse(literal, semantic, *, diverse=True):
         target["evidence_count"] = len(evidence)
         target["evidence_truncated"] = (
             len(evidence) > 6 or target["evidence_truncated"] or item["evidence_truncated"])
+        # The readback window must cover both branches of the fused result.
+        context = target["context_range"]
+        incoming_context = item["context_range"]
+        if context is None:
+            target["context_range"] = incoming_context
+        elif incoming_context is not None:
+            target["context_range"] = {
+                "start_seconds": min(context["start_seconds"], incoming_context["start_seconds"]),
+                "end_seconds": max(context["end_seconds"], incoming_context["end_seconds"]),
+            }
     merged.sort(key=lambda item: (-item["score"], item["result_id"]))
     if diverse:
         occurrences = {}

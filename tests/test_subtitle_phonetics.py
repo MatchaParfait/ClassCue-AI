@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from classcue.core import TranscriptSegment
-from classcue.subtitle_phonetics import find_matches, pronunciation, query_key
+from classcue.library_search.phonetics import find_matches, pronunciation, query_key
 from classcue.video_store import VideoStore
 from tests.test_course_tools import fixture, video, call
 
@@ -44,7 +44,7 @@ def test_literal_success_off_mode_and_explicit_wrong_word_do_not_build_index(fix
     wrong = video(f, "错词", text="B包能够访问外部变量")
     def no_conversion(*_a, **_k):
         pytest.fail("A literal search must not convert any pronunciation")
-    monkeypatch.setattr("classcue.library_search.query_key", no_conversion)
+    monkeypatch.setattr("classcue.library_search.unified.query_key", no_conversion)
     for arguments in [
         {"query": "闭包"},
         {"query": "闭包", "phonetic_mode": "off"},
@@ -182,7 +182,7 @@ def test_index_is_lazy_persistent_incremental_and_invalidated_by_sql_text_update
     def no_rebuild(*_a, **_k):
         pytest.fail("Unchanged subtitles must reuse the index")
     with monkeypatch.context() as patch:
-        patch.setattr("classcue.library_search.prepare_phonetic_index", no_rebuild)
+        patch.setattr("classcue.library_search.unified.prepare_phonetic_index", no_rebuild)
         assert search(f, query="闭包")["total"] == 1
     with f.store.connect() as db:
         db.execute("UPDATE video_transcript_segments SET text='线性代数' WHERE video_id=?", (identity,))
@@ -205,7 +205,7 @@ def test_pending_index_is_explicit_and_repeated_search_can_finish_it(fixture, mo
         TranscriptSegment(1, 1000, 2000, "线性代数"),
         TranscriptSegment(2, 50_000, 51_000, "B包"),
     ])
-    monkeypatch.setattr("classcue.subtitle_phonetics.INDEX_BUILD_LIMIT", 1)
+    monkeypatch.setattr("classcue.library_search.phonetics.INDEX_BUILD_LIMIT", 1)
     first = search(f, query="闭包")
     assert first["total"] == 0 and first["phonetic_index_pending"] == 1
     assert not first["search_complete"] and not first["total_is_exact"]
@@ -223,7 +223,7 @@ def test_character_budget_limits_long_subtitle_backfill(fixture, monkeypatch):
         TranscriptSegment(i + 1, i * 50_000, i * 50_000 + 1000, "内容" * 100 + "B包")
         for i in range(3)
     ])
-    monkeypatch.setattr("classcue.subtitle_phonetics.INDEX_CHARACTER_LIMIT", 100)
+    monkeypatch.setattr("classcue.library_search.phonetics.INDEX_CHARACTER_LIMIT", 100)
     found = search(f, query="闭包")
     assert found["total"] == 1 and found["phonetic_index_pending"] == 2
     assert not found["search_complete"]
@@ -235,7 +235,7 @@ def test_phonetic_candidate_cap_and_literal_candidate_cap_remain_explicit(fixtur
     f.store.mark_transcribed(identity, [
         TranscriptSegment(i + 1, i * 50_000, i * 50_000 + 1000, "B包") for i in range(3)
     ])
-    monkeypatch.setattr("classcue.library_search.CANDIDATE_LIMIT", 1)
+    monkeypatch.setattr("classcue.library_search.unified.CANDIDATE_LIMIT", 1)
     found = search(f, query="闭包")
     assert not found["search_complete"] and found["candidate_truncated_sources"] == ["subtitles"]
     f.store.mark_transcribed(identity, [
@@ -249,7 +249,7 @@ def test_literal_candidates_cannot_be_crowded_out_by_earlier_homophones(fixture,
     f = fixture
     video(f, "同音候选", text="B包")
     exact = video(f, "字面候选", text="闭包")
-    monkeypatch.setattr("classcue.library_search.CANDIDATE_LIMIT", 1)
+    monkeypatch.setattr("classcue.library_search.unified.CANDIDATE_LIMIT", 1)
     found = search(f, query="闭包", phonetic_mode="always")
     assert found["items"][0]["video_id"] == exact
     assert found["items"][0]["match_type"] == "literal"
@@ -293,7 +293,7 @@ def test_concurrent_cache_warmups_do_not_duplicate_or_corrupt_entries(fixture):
 
 
 def test_stale_text_during_conversion_cannot_publish_wrong_index(fixture, monkeypatch):
-    import classcue.subtitle_phonetics as phonetics
+    from classcue.library_search import phonetics
     f = fixture
     identity = video(f, "转换时改字", text="B包")
     original = phonetics.pronunciation

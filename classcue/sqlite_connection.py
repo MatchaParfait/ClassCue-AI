@@ -3,6 +3,9 @@
 import sqlite3
 
 
+MAX_SQLITE_INTEGER = (1 << 63) - 1
+
+
 class ClosingConnection(sqlite3.Connection):
     def __exit__(self, *args):
         try:

@@ -1,4 +1,7 @@
-"""Isolated, offline Qwen embedding inference; stdout is a JSON protocol."""
+"""Run isolated offline Qwen embedding inference over a JSON protocol.
+
+在独立子进程中离线执行 Qwen 向量推理，通过标准输入输出交换 JSON 消息。
+"""
 
 import argparse
 import base64

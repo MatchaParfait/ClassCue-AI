@@ -238,7 +238,7 @@ def test_bookmark_edits_and_folder_moves_do_not_need_reindexing(fixture):
 
 def test_candidate_cap_is_explicit_and_cannot_claim_no_matching_content(fixture, monkeypatch):
     f = fixture
-    monkeypatch.setattr("classcue.library_search.CANDIDATE_LIMIT", 2)
+    monkeypatch.setattr("classcue.library_search.unified.CANDIDATE_LIMIT", 2)
     identity = video(f, "宽泛搜索")
     f.store.mark_transcribed(identity, [
         TranscriptSegment(i + 1, i * 50_000, i * 50_000 + 1000, "范式") for i in range(4)
@@ -332,9 +332,24 @@ def test_search_authentication_library_binding_and_argument_details(fixture):
     assert result.status_code == 200
     assert result.json()["items"][0]["video_id"] == identity
     assert f.client.post(endpoint, json={**payload, "library_id": "other"}, headers=headers).status_code == 409
-    invalid = f.client.post(endpoint, json={**payload, "arguments": {"query": "范式", "limit": 51}},
+    invalid = f.client.post(endpoint, json={**payload, "arguments": {"query": "范式", "limit": 61}},
                             headers=headers)
     assert invalid.status_code == 422 and "limit" in invalid.json()["detail"]
+
+
+def test_course_search_can_return_sixty_candidates_on_one_page(fixture):
+    for index in range(61):
+        video(fixture, f"分页测试 {index:02d}")
+    args = {"query": "分页测试", "sources": ["catalog"]}
+    default_page = search(fixture, **args)
+    first = search(fixture, **args, limit=60)
+    assert first["total"] == 61 and first["has_more"] and first["next_offset"] == 60
+    assert len(first["items"]) == 60
+    assert default_page["items"] == first["items"][:20]
+
+    last = search(fixture, **args, limit=60, offset=60, snapshot_id=first["snapshot_id"])
+    assert len(last["items"]) == 1 and not last["has_more"]
+    assert last["items"][0]["result_id"] not in {item["result_id"] for item in first["items"]}
 
 
 @pytest.mark.parametrize("arguments", [

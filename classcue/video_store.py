@@ -14,7 +14,7 @@ from filelock import FileLock
 
 from classcue.core import TranscriptSegment, TriggerMatch, format_time
 from classcue.sqlite_connection import ClosingConnection
-from classcue.subtitle_search import initialize_subtitle_search, search_subtitles
+from classcue.library_search.literal import initialize_subtitle_search, search_subtitles
 from classcue.bilibili_store import initialize_bilibili
 from classcue.windows_recycle import (
     recycle_directory, recycle_receipt_path, restore_directory, write_recycle_record,
@@ -345,9 +345,9 @@ class VideoStore:
                 """
             )
             initialize_subtitle_search(connection)
-            from classcue.subtitle_phonetics import initialize_phonetic_search
+            from classcue.library_search.phonetics import initialize_phonetic_search
             initialize_phonetic_search(connection)
-            from classcue.semantic_index import initialize_semantic_index
+            from classcue.library_search.semantic_index import initialize_semantic_index
             initialize_semantic_index(connection)
             initialize_bilibili(connection)
             from classcue.study_bookmarks import initialize_study_bookmarks

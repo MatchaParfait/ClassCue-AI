@@ -8,6 +8,7 @@ import { searchSemanticSubtitles, type SemanticCoverage } from "../api/semantic"
 import type { SubtitleSearchHit, SubtitleSearchResult } from "../types";
 import { formatTime } from "../utils";
 import { useModalFocus } from "../hooks/useModalFocus";
+import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { AnimatePresence, AnimatedOverlay, AnimatedPopup, useIsPresent } from "./Motion";
 import { SearchFramePreview, type SearchPreviewTarget } from "./SearchFramePreview";
 import "../search.css";
@@ -53,16 +54,21 @@ export function GlobalSearchProvider({ children }: { children: ReactNode }) {
 
 function SearchSession({ children, libraryId, scope }: { children: ReactNode; libraryId?: string; scope: string }) {
   const shortcuts = useShortcuts();
+  const desktop = useDesktopAPI();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [composing, setComposing] = useState(false);
   const [folder, setFolder] = useState<SearchFolder | null>(null);
   const [fromFolder, setFromFolder] = useState(false);
   const [allVideos, setAllVideos] = useState(false);
-  const [mode, setMode] = useState<"literal" | "semantic">("literal");
+  const [browserMode, setBrowserMode] = useState<"literal" | "semantic">("literal");
+  const mode = desktop ? "literal" : browserMode;
   const [data, setData] = useState<(SubtitleSearchResult & {
     preferredVideoId: number | null; folderId: number | null; mode: "literal" | "semantic";
-    snapshot_id?: string; semantic_coverage?: SemanticCoverage;
+    snapshot_id?: string;
+    semantic_coverage?: SemanticCoverage;
+    empty_reason?: Awaited<ReturnType<typeof searchSemanticSubtitles>>["empty_reason"];
+    semantic_candidates_truncated?: boolean;
   }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -112,7 +118,7 @@ function SearchSession({ children, libraryId, scope }: { children: ReactNode; li
       controller.current?.abort(); ++generation.current;
       setOpen(false); setPreview(null); setQuery(""); setData(null); setError(""); setBusy(false); setSelected(0); setComposing(false);
       setFolder(null); setFromFolder(false); setAllVideos(false);
-      setMode("literal");
+      setBrowserMode("literal");
     }
     previousScope.current = scope;
   }, [scope]);
@@ -192,6 +198,11 @@ function SearchSession({ children, libraryId, scope }: { children: ReactNode; li
   };
   const groups = new Map<number, SubtitleSearchHit[]>();
   items.forEach((hit) => { const group = groups.get(hit.video_id) ?? []; group.push(hit); groups.set(hit.video_id, group); });
+  const semanticCoverage = mode === "semantic" ? current?.semantic_coverage : undefined;
+  let semanticEmpty = "试试换一种描述，或调整搜索范围。";
+  if (current?.empty_reason === "no_videos") semanticEmpty = "当前范围内没有视频。";
+  else if (current?.empty_reason === "no_subtitles") semanticEmpty = "当前范围内的视频还没有字幕，请先转写。";
+  else if (semanticCoverage?.pending_videos) semanticEmpty = "当前范围的字幕索引尚未建齐。";
 
   return <SearchContext.Provider value={show}>
     <div ref={background} className="search-page-background">{children}</div>
@@ -202,12 +213,12 @@ function SearchSession({ children, libraryId, scope }: { children: ReactNode; li
         <div className="global-search-heading"><div><span className="global-search-eyebrow">{folderId !== null ? "当前文件夹及所有子文件夹" : preferredVideoId === null ? "跨视频查找" : "本视频优先 · 跨视频查找"}</span><h2 id="global-search-title">{folderId !== null ? "文件夹字幕搜索" : "全局字幕搜索"}</h2></div>
           <button type="button" className="icon-button" aria-label="关闭全局搜索" onClick={close}><X size={20} /></button>
         </div>
-        <div className="global-search-scope">
+        {!desktop && <div className="global-search-scope">
           <div className="global-search-mode" aria-label="字幕搜索方式">
-            <button type="button" aria-pressed={mode === "literal"} onClick={() => setMode("literal")}>原文</button>
-            <button type="button" aria-pressed={mode === "semantic"} onClick={() => setMode("semantic")}>语义</button>
+            <button type="button" aria-pressed={mode === "literal"} onClick={() => setBrowserMode("literal")}>原文</button>
+            <button type="button" aria-pressed={mode === "semantic"} onClick={() => setBrowserMode("semantic")}>语义</button>
           </div>
-        </div>
+        </div>}
         {fromFolder && folder && <div className="global-search-scope">
           <span className="global-search-folder-name" title={folder.name}>{folder.name}</span>
           <div className="global-search-range" aria-label="字幕搜索范围">
@@ -264,12 +275,16 @@ function SearchSession({ children, libraryId, scope }: { children: ReactNode; li
           {current && !busy && <button type="button" className="secondary-button compact global-search-refresh" onClick={refresh}><RotateCcw size={14} aria-hidden="true" />刷新结果</button>}
         </div>
         <div className="global-search-scroll">
-          {mode === "semantic" && current?.semantic_coverage?.pending_videos ? <div className="global-search-folder-error" role="status">
-            <span>{current.semantic_coverage.pending_videos} 个字幕视频尚未建立索引</span>
+          {!!semanticCoverage?.missing_subtitles && current?.empty_reason !== "no_subtitles" &&
+            <p className="global-search-folder-error" role="status">{semanticCoverage.missing_subtitles} 个视频缺少字幕</p>}
+          {semanticCoverage?.pending_videos ? <div className="global-search-folder-error" role="status">
+            <span>{semanticCoverage.pending_videos} 个字幕视频尚未建立索引</span>
             <button type="button" className="text-button" onClick={() => {
               close(); navigate("/settings?section=semantic");
             }}>课程检索设置</button>
           </div> : null}
+          {mode === "semantic" && current?.semantic_candidates_truncated &&
+            <p className="global-search-folder-error" role="status">语义候选达到上限。可缩小搜索范围查看更集中的结果。</p>}
           {error && <div className="global-search-error" role="alert"><span>搜索失败：{error}</span>
             <button className="text-button" type="button" onClick={mode === "semantic" ? refresh : current ? loadMore : refresh}>重试</button>
             {mode === "semantic" && <button className="text-button" type="button" onClick={() => {
@@ -302,8 +317,7 @@ function SearchSession({ children, libraryId, scope }: { children: ReactNode; li
           {!busy && !error && (!current || !items.length) && <div className="global-search-empty"><Search size={32} aria-hidden="true" />
             <strong>{mode === "semantic" ? current ? "暂无语义候选" : "查找课堂讲解"
               : current ? "没有找到匹配字幕" : "记得一句话，就能找到那堂课"}</strong>
-            <p>{mode === "semantic" ? current?.semantic_coverage?.pending_videos
-              ? "当前范围的索引尚未完整建立。" : "请在课程检索设置中检查索引状态。"
+            <p>{mode === "semantic" ? current ? semanticEmpty : "输入你想找的课堂讲解。"
               : current ? "试试更短的关键词，或检查视频是否已完成转写。" : "支持中文短词与英文，按原文匹配。尚未转写的视频不会出现在结果中。"}</p>
           </div>}
           {current?.has_more && <button type="button" className="secondary-button global-search-more" disabled={busy} onClick={loadMore}>{busy ? "正在加载…" : "加载更多字幕"}</button>}

@@ -19,7 +19,7 @@ from classcue.desktop_runtime import SingleInstance, http_json
     ("get_semantic_status", {}, 45),
 ])
 def test_bridge_timeout_preserves_semantic_inference_budget(monkeypatch, tool, arguments, timeout):
-    from classcue.semantic_embeddings import INFERENCE_TIMEOUT_SECONDS
+    from classcue.library_search.embedding_runtime import INFERENCE_TIMEOUT_SECONDS
     calls = []
     monkeypatch.setattr(connection, "ensure_service", lambda: ("http://127.0.0.1:9988", "synthetic"))
     monkeypatch.setattr(connection, "connection_token", lambda: "synthetic-token")

@@ -112,6 +112,48 @@ it("only invokes semantic inference when selected and keeps folder scope and ind
   expect(searchSubtitles).toHaveBeenCalledTimes(2);
 });
 
+it("switches the search dialog to literal-only when the desktop bridge connects", async () => {
+  open();
+  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
+  vi.stubGlobal("pywebview", { api: {
+    describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(), set_close_behavior: vi.fn(),
+  } });
+  act(() => window.dispatchEvent(new Event("pywebviewready")));
+  expect(container.querySelector('[aria-label="字幕搜索方式"]')).toBeNull();
+  type("分治"); await tick();
+  expect(searchSemanticSubtitles).not.toHaveBeenCalled();
+  expect(searchSubtitles).toHaveBeenCalledWith("分治", 0, expect.any(AbortSignal), undefined);
+  expect(container.querySelectorAll("mark")).toHaveLength(2);
+});
+
+it("points to transcription when a folder has videos without subtitles", async () => {
+  vi.mocked(searchSemanticSubtitles).mockResolvedValue({
+    ...result("课堂内容", []), snapshot_id: "a".repeat(64), empty_reason: "no_subtitles",
+    semantic_coverage: { video_count: 1, with_subtitles: 0, missing_subtitles: 1,
+      indexed_videos: 0, pending_videos: 0, chunk_count: 0 },
+  });
+  act(() => button("搜索文件夹字幕").click());
+  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
+  type("课堂内容"); await tick();
+  expect(container.textContent).toContain("当前范围内的视频还没有字幕，请先转写");
+  expect(container.textContent).not.toContain("检查索引状态");
+});
+
+it("reports subtitle coverage gaps and the candidate limit alongside semantic results", async () => {
+  vi.mocked(searchSemanticSubtitles).mockResolvedValue({
+    ...result("课堂内容", [hit(1, 1)]), snapshot_id: "a".repeat(64), semantic_candidates_truncated: true,
+    semantic_coverage: { video_count: 3, with_subtitles: 2, missing_subtitles: 1,
+      indexed_videos: 1, pending_videos: 1, chunk_count: 101 },
+  });
+  open();
+  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
+  type("课堂内容"); await tick();
+  expect(container.querySelectorAll('[role="option"]')).toHaveLength(1);
+  expect(container.textContent).toContain("1 个视频缺少字幕");
+  expect(container.textContent).toContain("1 个字幕视频尚未建立索引");
+  expect(container.textContent).toContain("语义候选达到上限");
+});
+
 it("counts accumulated semantic candidates for each video across pages", async () => {
   const query = "重复保存";
   const semantic_coverage = { video_count: 1, with_subtitles: 1, missing_subtitles: 0,

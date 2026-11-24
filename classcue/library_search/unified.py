@@ -1,4 +1,7 @@
-"""Read-only, passage-oriented retrieval for the video-library MCP tool."""
+"""Retrieve passages across video library sources through a consistent snapshot.
+
+统一检索视频库各来源的片段，负责结果组装、覆盖判断与快照分页。
+"""
 
 from __future__ import annotations
 
@@ -9,8 +12,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from classcue.subtitle_search import validate_query
-from classcue.subtitle_phonetics import (
+from classcue.library_search.literal import validate_query
+from classcue.library_search.phonetics import (
     INDEX_VERSION, find_matches, pending_count, prepare_phonetic_index, query_key,
 )
 
@@ -428,7 +431,7 @@ class _Search:
 
 
 def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
-                   semantic_vector=None, semantic_version=None):
+                   semantic_vector=None, semantic_version=None, encode_semantic_query=None):
     """Read one final snapshot; only a requested fallback warms a derived cache."""
     predicates, parameters = ["v.is_secondary=0"], []
     if root_only:
@@ -467,7 +470,7 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
                 db.execute("BEGIN")
                 return search_library(db, args, folder_id=folder_id, root_only=root_only,
                                       url=url, _prepare_index=False, semantic_vector=semantic_vector,
-                                      semantic_version=semantic_version)
+                                      semantic_version=semantic_version, encode_semantic_query=encode_semantic_query)
             hits = [hit for hit in hits if not any(e["source"] == "subtitles" for e in hit["evidence"])]
             search.counts["subtitles"] = 0
             search.truncated = [s for s in search.truncated if s != "subtitles"]
@@ -477,10 +480,21 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
     semantic_pending = 0
     semantic_truncated = False
     if args.semantic_query is not None:
-        if semantic_vector is None or not semantic_version:
-            raise RuntimeError("语义查询缺少本地模型结果")
-        from classcue.semantic_search import fuse, retrieve
-        candidates, index_coverage, semantic_truncated = retrieve(search, semantic_vector, semantic_version)
+        from classcue.library_search.semantic import fuse, retrieve
+        from classcue.library_search.semantic_index import coverage as index_coverage_for, model_version
+
+        # Inspect the scoped index before requesting inference on the same read snapshot.
+        # 先在同一个读取快照中核对范围内的索引，再按需运行推理。
+        semantic_version = semantic_version or model_version()
+        index_coverage = index_coverage_for(db, search.videos, semantic_version)
+        if index_coverage["chunk_count"]:
+            if semantic_vector is None:
+                if encode_semantic_query is None:
+                    raise RuntimeError("语义查询缺少本地模型结果")
+                semantic_vector = encode_semantic_query(args.semantic_query, semantic_version)
+            candidates, semantic_truncated = retrieve(search, semantic_vector, semantic_version)
+        else:
+            candidates = []
         semantic_pending = index_coverage["pending_videos"]
         semantic_meta = {
             "retrieval_mode": "hybrid" if search.terms else "semantic",
@@ -520,6 +534,7 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
         "total_is_exact": not args.semantic_query and not search.truncated and not index_pending,
         "candidate_truncated_sources": search.truncated, "candidate_limit_per_source": CANDIDATE_LIMIT,
         "empty_reason": (None if items else "no_videos" if not search.videos else
+                         "no_subtitles" if args.sources == ["subtitles"] and not coverage["with_subtitles"] else
                          "incomplete_search" if search.truncated or index_pending or semantic_pending or semantic_truncated
                          else "no_matching_content"),
         **semantic_meta,

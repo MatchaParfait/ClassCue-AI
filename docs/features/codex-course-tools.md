@@ -15,6 +15,9 @@
 `match_type=semantic`，`semantic_similarity` 是余弦相似度，不是回答置信度。
 模型不自动纠正 ASR，不生成摘要或替 Agent 回答，不索引 PPT、上传资料或图片。
 
+桌面 App 的字幕搜索弹窗只提供原文搜索。语义检索可在 Codex 中通过 MCP 使用，
+独立网页仍可在搜索弹窗切换到语义模式。
+
 APP“设置 → 课程检索”直接显示 CPU／GPU 两个单选项，显式准备独立模型环境，
 再选择课程建立或更新索引。模型优先从官方 ModelScope 下载，大文件最多使用 8 路
 HTTP 分段传输；文件下载失败时回退到 HF 镜像，进度显示实际来源。
@@ -118,7 +121,8 @@ APP 原有搜索界面与旧搜索接口继续使用原字面规则。
 2026-11-10，`0.10.0` 将主搜索入口统一为 `search_library`，默认查询四类视频库资料：
 `catalog`（视频名称、课程及文件夹路径）、`bookmarks`（人工书签和整段提醒）、
 `subtitles`（原始字幕）、`analysis`（已保存考点、视频题目和手动定位）。
-不涉及上传资料全文、PDF 或 PPT OCR，不自动调用模型、转写或建立向量索引。
+不涉及上传资料全文、PDF 或 PPT OCR。默认字面查询不调用模型、转写或建立向量索引；
+显式的 `semantic_query` 行为见前文。
 原 `search_subtitles`、`search_bookmarks` 保留后端与旧调用兼容，不再出现在 MCP 工具列表中。
 课程和视频列表继续用于浏览、确认身份及批处理选取。
 
@@ -148,8 +152,8 @@ APP 原有搜索界面与旧搜索接口继续使用原字面规则。
 先选择候选，再用 `read_transcript(video_id, **context_range)` 核对上下文，
 按需用 `list_slides`、`read_slide` 或 `read_video_frame` 看图。
 
-各来源在同一 SQLite 读取快照内查询。每页默认 20、最多 50 条；
-翻页须原样提供 `snapshot_id`，资料或查询条件变化时从第一页重新检索。
+各来源在同一 SQLite 读取快照内查询。统一搜索每页默认 20 条，可用 `limit=60`
+一次取最多 60 条。翻页须原样提供 `snapshot_id`，资料或查询条件变化时从第一页重新检索。
 每个来源最多收集 4000 个候选，超出时返回 `search_complete=false`、
 `total_is_exact=false` 和 `candidate_truncated_sources`；
 `total` 与 `source_counts` 仅描述已收集结果。应收紧课程、视频、时间或关键词，
@@ -275,8 +279,9 @@ Agent 先读相关片段的完整字幕，比较是否切题、条件是否一�
 - 搜索证据最多 6 项、每项 500 字，分别提供文本和证据截断标记；
   上下文范围默认扩展前后 15 秒，可设 0–120 秒。完整字幕用 `read_transcript(video_id=...)` 一次读取，超过返回上限时再续读。
   每次查询使用一致快照，翻页核对结果指纹；转写或资料变化后重新检索。
-- `empty_reason` 区分 `no_videos`、`no_matching_content` 和 `incomplete_search`；
-  同时结合 `coverage` 说明未转写范围。翻到结果末尾的空页不等于无匹配。
+- `empty_reason` 区分 `no_videos`、`no_subtitles`（仅查字幕且范围内都缺字幕）、
+  `no_matching_content` 和 `incomplete_search`。结合 `coverage` 和 `semantic_coverage`
+  判断哪些视频待转写或待建索引。翻到结果末尾的空页不等于无匹配。
 - `list_slides` 返回提取状态的时间范围及真实可见区间。某页的精选状态
   不一定就是某秒画面；核对精确时刻使用 `read_video_frame`。
   图片以 MCP 图像内容返回，最长边缩至 1600 像素，不做 OCR 或模型分析，
@@ -356,7 +361,11 @@ Agent 先预览范围与影响，再调用应用已有完整批处理；也可�
 | --- | --- | --- |
 | `list_courses` | 可选 `query`、分页 | 课程／文件夹 ID、路径、视频数与字幕覆盖 |
 | `list_videos` | 可选 `course_id`、名称、字幕状态、分页 | 视频 ID、时长、字幕状态、关联转写任务和播放链接 |
-| `search_library` | `query`／`queries`／`term_groups` 三选一，可选 `phonetic_mode`、来源、课程、视频、时间、排除词、片段窗口及快照分页 | 统一片段、来源证据、发音假设、相关性分数、可空秒数、播放链接、覆盖与截断及索引待建状态 |
+| `search_library` | 字面查询为 `query`／`queries`／`term_groups` 三选一；`semantic_query` 可单独使用或与一组字面词混合，可选来源、范围、时间、排除词及快照分页 | 原文片段、来源证据、发音假设或语义相似度、播放链接、覆盖与截断及索引待建状态 |
+| `get_semantic_status` | 可选课程／视频范围 | 本地模型状态、字幕索引覆盖与活动索引任务 |
+| `start_semantic_prepare` | 持久 request_id，可选 CPU／CUDA | 准备或切换检索模型，可下载权重和独立环境，返回可查询、取消的任务 |
+| `start_semantic_setup` | 持久 request_id，明确课程或视频，可选 CPU／CUDA | 先准备模型再建立该范围字幕索引，保留已完成视频并支持同请求重试 |
+| `start_semantic_index` | 明确指定课程或视频 | 仅使用已准备模型建立本地字幕索引，返回可查询、取消的任务 ID |
 | `read_transcript` | 视频 ID；可选起止秒数、`format`、`max_chars`、条数和续读游标，省略时间请求全片 | 默认 `[起始秒,结束秒,原文]` 紧凑行，或显式读取带编号和毫秒精度的详细行；字幕版本、总句数、当前条数和续读位置 |
 | `open_video` | 视频 ID、可选起始秒数 | 桌面导航请求结果，不冒充播放器已经完成定位 |
 | `start_transcription` | `course_id` 或 `video_ids`，二选一 | 后台任务 ID、实际模型／设备、统计；无缺失则无需新建任务 |
@@ -415,7 +424,8 @@ ASR、设备及 AI 连接继续沿用应用已有设置。关键词、过滤表�
 - 省略只读工具的课程范围表示全库；转写必须明确课程或视频集合。
 - 列表、搜索和转写复用相同的范围规则，副视角附属来源不参与。
 
-时间输入统一使用秒，可带小数。列表和搜索每页默认 20、最多 50。
+时间输入统一使用秒，可带小数。列表和搜索每页默认 20 条。
+`search_library` 每页最多 60 条，普通列表每页最多 50 条。
 字幕读取默认及最多 10,000 句，省略起止时间请求整份字幕；
 默认 `format="compact"`，`columns` 固定声明为
 `["start_seconds","end_seconds","text"]`，`items` 每行是 `[起始秒,结束秒,原文]`。

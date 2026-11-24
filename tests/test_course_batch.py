@@ -280,7 +280,7 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     import uvicorn
     import api.main as api_main
     import numpy as np
-    from classcue import semantic_embeddings as embeddings
+    from classcue.library_search import embedding_runtime as embeddings
     from classcue.slides import extraction
     from tests.test_course_retrieval import seed_slides
 

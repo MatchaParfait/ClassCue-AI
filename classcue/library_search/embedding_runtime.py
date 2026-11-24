@@ -1,4 +1,7 @@
-"""Explicit preparation and bounded, reusable local embedding workers."""
+"""Prepare local embedding resources and manage reusable inference processes.
+
+准备本地嵌入模型与设备环境，管理推理子进程和查询向量缓存。
+"""
 
 import atexit
 import base64
@@ -626,7 +629,7 @@ class EmbeddingWorker:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as log:
             self.process = process = subprocess.Popen(
-                [str(python), "-m", "classcue.embedding_worker", "--model", str(model_directory()),
+                [str(python), "-m", "classcue.library_search.embedding_worker", "--model", str(model_directory()),
                  "--device", status["device"]], cwd=PROJECT_ROOT, env=_environment(status["device"]),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
                 encoding="utf-8", bufsize=1,

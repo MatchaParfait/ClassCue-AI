@@ -58,6 +58,8 @@ export const cleanupSemanticSearch = (target: SemanticCleanupTarget = "all", kee
 interface SemanticResult {
   library_id: string; total: number; total_videos: number; has_more: boolean;
   next_offset: number | null; snapshot_id: string; semantic_coverage: SemanticCoverage;
+  empty_reason?: "no_videos" | "no_subtitles" | "incomplete_search" | "no_matching_content" | null;
+  semantic_candidates_truncated?: boolean;
   items: {
     result_id: string; video_id: number; video_name: string; folder_id: number | null; folder_path: string;
     duration_seconds: number;
@@ -73,7 +75,7 @@ export async function searchSemanticSubtitles(query: string, offset: number, sig
   }, signal);
   const counts = new Map<number, number>();
   for (const item of result.items) counts.set(item.video_id, (counts.get(item.video_id) ?? 0) + 1);
-  const converted: SubtitleSearchResult & { snapshot_id: string; semantic_coverage: SemanticCoverage } = {
+  const converted: SubtitleSearchResult & Pick<SemanticResult, "snapshot_id" | "semantic_coverage" | "empty_reason" | "semantic_candidates_truncated"> = {
     ...result, query, offset, limit: 20,
     items: result.items.map(item => {
       const text = item.evidence.map(evidence => evidence.text).join("\n");

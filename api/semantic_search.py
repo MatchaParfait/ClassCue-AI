@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from classcue.course_tools import CourseTools, RequestId, SemanticScope, SemanticTarget
-from classcue.library_search import LibrarySearch
+from classcue.library_search.unified import LibrarySearch
 from classcue.processing_control import ProcessingCancelled
 
 
@@ -56,7 +56,7 @@ def router(provider, jobs, ensure_changes):
 
     @routes.get("/cache")
     def cache():
-        from classcue.semantic_embeddings import cache_inventory
+        from classcue.library_search.embedding_runtime import cache_inventory
         return checked(cache_inventory)
 
     @routes.post("/prepare", status_code=202)
@@ -78,7 +78,7 @@ def router(provider, jobs, ensure_changes):
 
     @routes.post("/cleanup", status_code=202)
     def cleanup(payload: Cleanup | None = None):
-        from classcue.semantic_embeddings import CLEANUP_SCOPES, cleanup_model
+        from classcue.library_search.embedding_runtime import CLEANUP_SCOPES, cleanup_model
         target = payload.target if payload is not None else "all"
         scope = CLEANUP_SCOPES[target]
         keep_device = payload.keep_device if payload is not None else None

@@ -9,13 +9,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from classcue import semantic_embeddings as embeddings
+from classcue.library_search import embedding_runtime as embeddings
 from classcue.processing_control import ProcessingCancelled
 
 
 @pytest.fixture
 def worker(tmp_path, monkeypatch):
     package = tmp_path / "classcue"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    package = package / "library_search"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "embedding_worker.py").write_text(

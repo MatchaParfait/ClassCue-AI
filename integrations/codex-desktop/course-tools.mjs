@@ -7,6 +7,7 @@ const id = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const seconds = { type: "number", minimum: 0 };
 const pagination = { limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
   offset: { type: "integer", minimum: 0, default: 0 } };
+const librarySearchPageSize = 60;
 const course = { course_id: { type: "string", maxLength: 100,
   description: "list_courses 返回的课程 ID；省略则为全库。" } };
 const resultSchema = { type: "object", properties: { library_id: { type: "string" } },
@@ -82,11 +83,11 @@ const retrievalSchemas = {
     search_complete: { type: "boolean" }, total_is_exact: { type: "boolean" },
     candidate_truncated_sources: { type: "array", items: { enum: searchSources } },
     candidate_limit_per_source: { type: "integer", minimum: 1 },
-    empty_reason: { enum: [null, "no_videos", "no_matching_content", "incomplete_search"] },
+    empty_reason: { enum: [null, "no_videos", "no_subtitles", "no_matching_content", "incomplete_search"] },
   }, ["coverage", "total_videos", "snapshot_id", "searched_sources", "source_counts", "match_type",
     "phonetic_mode", "phonetic_search_used", "phonetic_index_pending", "phonetic_terms",
     "term_groups", "exclude_terms", "window_seconds", "search_complete", "total_is_exact",
-    "candidate_truncated_sources", "candidate_limit_per_source", "empty_reason"]),
+    "candidate_truncated_sources", "candidate_limit_per_source", "empty_reason"], librarySearchPageSize),
   list_courses: pageSchema({ course_id: { type: "string" }, name: { type: "string" }, path: { type: "string" },
     ...coverage.properties }, ["course_id", "name", "path", ...coverage.required]),
   list_videos: pageSchema({ video_id: id, name: { type: "string" }, duration_seconds: seconds,
@@ -249,6 +250,8 @@ const allCourseTools = [
       window_seconds: { type: "integer", minimum: 1, maximum: 120, default: 45 },
       context_seconds: { type: "integer", minimum: 0, maximum: 120, default: 15 },
       diverse: { type: "boolean", default: true }, ...pagination,
+      limit: { ...pagination.limit, maximum: librarySearchPageSize,
+        description: "默认 20 条。需要一次比较更多候选时可增至 60 条。" },
       snapshot_id: { type: "string", pattern: "^[a-f0-9]{64}$",
         description: "翻页时原样传入上一页快照；资料变化会要求重新搜索。" },
     }, [], true, {}, {
