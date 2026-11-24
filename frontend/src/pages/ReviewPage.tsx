@@ -17,7 +17,7 @@ import { useCreateManualQuestionMutation, useMarkerImportanceMutation, useMarker
 import type { Marker, MarkerImportance, MarkerMode, ReviewFilter, ReviewStatus } from "../types";
 import { canOpenReview, captureJumpTime, filterMarkers, formatTime, markerJumpTime } from "../utils";
 import { AnimatePresence, AnimatedPopup } from "../components/Motion";
-import { useStudyProgress } from "../hooks/useStudyProgress";
+import { useStudyProgress } from "../studyProgress/useStudyProgress";
 import { StudyBookmarksDialog, type BookmarkScope } from "../components/StudyBookmarks";
 import { CodexVideoClip } from "../components/CodexVideoClip";
 import type { ClipRange } from "../components/ClipRangeSelector";
