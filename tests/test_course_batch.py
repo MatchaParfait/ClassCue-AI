@@ -101,6 +101,7 @@ def test_mcp_full_batch_runs_existing_engine_and_replays_after_reopen(batch):
     assert wait(batch, started["job_id"])["status"] == "completed"
     result = invoke(batch, "get_job", job_id=started["job_id"])
     assert result["summary"]["completed"] == 2
+    assert result["next_action"] is None and not result["can_retry"]
     assert batch.modes == ["medium_recall", "question_extraction"] * 2
     assert len(batch.asr) == 2
     # New service instance, same persistent database; no in-memory deduplication.
@@ -144,6 +145,65 @@ def test_mcp_can_query_and_retry_existing_ui_batch(batch):
     assert wait(batch, retry["job_id"])["status"] == "completed"
 
 
+def test_completed_partial_batch_advertises_retry_and_only_requeues_unfinished_video(batch):
+    ids = register_library_videos(batch, count=2)
+    batch.outcomes.extend([None, ValueError("synthetic analysis failure")])
+    initial = batch.client.post("/api/batch/process", json={"video_ids": ids}).json()
+    job_id = initial["job_id"]
+    result = wait(batch, job_id)
+    assert result["status"] == "completed" and result["can_retry"] is True
+    assert batch.client.get("/api/batch/latest").json()["can_retry"] is True
+    assert batch.client.get("/api/jobs/recent").json()[0]["can_retry"] is True
+    status = invoke(batch, "get_job", job_id=job_id)
+    assert status["can_retry"] is True and status["next_action"] == "retry_batch"
+    assert status["summary"]["retryable"] == 1
+
+    retry = invoke(batch, "retry_batch", job_id=job_id, request_id="retry-partial-0001")
+    assert wait(batch, retry["job_id"])["batch_summary"]["completed"] == 2
+    assert batch.ai == [*ids, ids[1]]
+    assert len(batch.asr) == 2
+
+
+def test_retry_is_rechecked_after_another_batch_finishes_analysis(batch):
+    ids = register_library_videos(batch, count=1)
+    batch.outcomes.append(ValueError("synthetic analysis failure"))
+    first = batch.client.post("/api/batch/process", json={"video_ids": ids}).json()
+    job_id = first["job_id"]
+    assert wait(batch, job_id)["can_retry"] is True
+    # The original job is in history and its row still says failed.
+    batch.store.update_job(job_id, status="failed", error_message="original failure")
+    second = batch.client.post("/api/batch/process", json={"video_ids": ids}).json()
+    assert wait(batch, second["job_id"])["batch_summary"]["completed"] == 1
+
+    retry = batch.client.post(f"/api/jobs/{job_id}/retry")
+    assert retry.status_code == 409 and retry.json()["detail"] == "没有需要重试的视频"
+    status = invoke(batch, "get_job", job_id=job_id)
+    assert status["can_retry"] is False and status["next_action"] is None
+    assert status["status"] == "failed" and status["error_message"] == "original failure"
+    assert status["summary"]["retryable"] == 0
+    assert batch.store.latest_batch_job()["id"] == second["job_id"]
+
+
+def test_running_and_import_only_batch_do_not_advertise_retry(batch):
+    path = folder(batch, count=1)
+    batch.store.create_job("running", "batch_video_process")
+    batch.store.update_job("running", status="running", request_json=json.dumps({
+        "kind": "batch", "version": 2,
+        "entries": [{"source_path": str(next(path.iterdir())), "source_root": str(path),
+                     "video_id": None, "status": "pending_import"}],
+    }))
+    for status, import_only in [("running", False), ("completed", True)]:
+        request = json.loads(batch.store.get_job("running")["request_json"])
+        request["import_only"] = import_only
+        batch.store.update_job("running", status=status, request_json=json.dumps(request))
+        desktop = batch.client.get("/api/jobs/running").json()
+        mcp = invoke(batch, "get_job", job_id="running")
+        assert desktop["batch_summary"]["retryable"] == mcp["summary"]["retryable"] == 1
+        assert desktop["can_retry"] is False and mcp["can_retry"] is False
+        assert mcp["next_action"] is None
+        assert batch.client.post("/api/jobs/running/retry").status_code == 409
+
+
 def test_resume_resource_paused_batch_uses_existing_resume_and_replays(batch, monkeypatch):
     ids = register_library_videos(batch, count=1)
     original = transcription_media.transcribe_video_audio
@@ -151,7 +211,10 @@ def test_resume_resource_paused_batch_uses_existing_resume_and_replays(batch, mo
         raise ResourcePaused("synthetic memory pressure")
     monkeypatch.setattr(transcription_media, "transcribe_video_audio", paused)
     first = invoke(batch, "start_batch_processing", video_ids=ids, request_id="paused-batch-001")
-    assert wait(batch, first["job_id"])["status"] == "resource_paused"
+    paused_result = wait(batch, first["job_id"])
+    assert paused_result["status"] == "resource_paused" and paused_result["can_retry"] is False
+    paused_mcp = invoke(batch, "get_job", job_id=first["job_id"])
+    assert paused_mcp["can_retry"] is False and paused_mcp["next_action"] == "resume_batch"
     monkeypatch.setattr(transcription_media, "transcribe_video_audio", original)
     resumed = invoke(batch, "resume_batch", job_id=first["job_id"], request_id="resume-batch-001")
     assert wait(batch, resumed["job_id"])["status"] == "completed"

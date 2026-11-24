@@ -300,10 +300,10 @@ it("keeps the registered video's draft without reusing it for a new import", asy
 
 it("shows awaiting API separately and only retries on a deliberate action", async () => {
   const waiting = { id: "batch", status: "awaiting_api", job_type: "batch_video_process", progress: 100,
-    batch_summary: { total: 4, completed: 1, skipped: 0, failed: 0, awaiting_ai: 3, pending_asr: 0 } };
+    can_retry: true, batch_summary: { total: 4, completed: 1, skipped: 0, failed: 0, awaiting_ai: 3, pending_asr: 0 } };
   vi.mocked(api.getLatestBatch).mockResolvedValue(waiting);
   vi.mocked(api.getRecentJobs).mockResolvedValue([waiting]);
-  const retried = { ...waiting, id: "retry", status: "queued" };
+  const retried = { ...waiting, id: "retry", status: "queued", can_retry: false };
   vi.mocked(api.getJob).mockImplementation(async (id) => id === "retry" ? retried : waiting);
   vi.mocked(api.retryBatch).mockResolvedValue(retried);
   await mount();

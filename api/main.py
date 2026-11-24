@@ -86,7 +86,9 @@ from classcue.video_pipeline import (
     MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_MS, SUPPORTED_VIDEO_SUFFIXES,
     process_video_once, process_saved_analysis_once,
 )
-from classcue.video_processing.recovery import prepare_batch_resume, prepare_batch_retry, release_paused_video
+from classcue.video_processing.recovery import (
+    batch_retry_block_reason, prepare_batch_resume, prepare_batch_retry, release_paused_video,
+)
 from classcue.video_processing.transcription import run_transcription_task
 from classcue.app_storage import load_data_root
 from classcue.video_store import VideoStore
@@ -670,9 +672,13 @@ class JobManager:
             return {}
         state = json.loads(row["request_json"] or "{}")
         if state.get("version") != 2:
-            return {}
+            if store is None or (state.get("kind") != "batch" and "items" not in state):
+                return {"can_retry": False}
+            state = normalize_batch(state, store)
+        summary = batch_summary(state, store)
         return {
-            "batch_summary": batch_summary(state, store),
+            "batch_summary": summary,
+            "can_retry": not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0),
             "import_only": bool(state.get("import_only", False)),
             "batch_entries": [
                 {key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")}
@@ -1009,21 +1015,11 @@ class JobManager:
     def get(self, job_id: str) -> dict[str, object] | None:
         store = self.provider.get()
         row = store.get_job(job_id)
-        return self._read_payload(row, store) if row else None
-
-    @staticmethod
-    def _read_payload(row: sqlite3.Row, store) -> dict[str, object]:
-        if row and row["job_type"] == "batch_video_process":
-            state = json.loads(row["request_json"] or "{}")
-            if state.get("kind") == "batch" and state.get("version") != 2:
-                upgraded = dict(row)
-                upgraded["request_json"] = json.dumps(normalize_batch(state, store), ensure_ascii=False)
-                return JobManager._row_payload(upgraded, store)
-        return JobManager._row_payload(row, store)
+        return self._row_payload(row, store) if row else None
 
     def recent(self, limit: int = 20) -> list[dict[str, object]]:
         store = self.provider.get()
-        return [self._read_payload(row, store) for row in store.list_recent_jobs(limit)]
+        return [self._row_payload(row, store) for row in store.list_recent_jobs(limit)]
 
     def shutdown(self, *, wait: bool = False) -> None:
         with self._lock:
@@ -3502,22 +3498,21 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def retry_batch_task(job_id: str, *, mcp_request=None, asr_confirmation=None) -> dict:
         with jobs._lock:
             ensure_file_changes_allowed()
-            row = provider.get().get_job(job_id)
+            store = provider.get()
+            row = store.get_job(job_id)
             if row is None:
                 raise HTTPException(status_code=404, detail="任务不存在")
             if row["job_type"] != "batch_video_process":
                 raise HTTPException(status_code=400, detail="此入口仅支持批处理任务")
-            if row["status"] in {"queued", "running", "resource_paused"}:
-                raise HTTPException(status_code=409, detail="请先完成或停止当前任务")
-            state = normalize_batch(json.loads(row["request_json"] or "{}"), provider.get())
-            if state.get("import_only"):
-                raise HTTPException(status_code=409, detail="这是仅导入批次，请在视频库选择视频后开始处理")
+            state = normalize_batch(json.loads(row["request_json"] or "{}"), store)
             options = VideoProcessPayload.model_validate(state.get("options", {}))
-            if not prepare_batch_retry(provider.get(), state, force_retranscribe=options.force_retranscribe):
-                raise HTTPException(status_code=409, detail="没有需要重试的视频")
+            try:
+                prepare_batch_retry(store, state, status=row["status"], force_retranscribe=options.force_retranscribe)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             new_id = submit_batch_state(state, options, restore=True, mcp_request=mcp_request,
                                         asr_confirmation=asr_confirmation)
-            return JobManager._row_payload(provider.get().get_job(new_id), provider.get())
+            return JobManager._row_payload(store.get_job(new_id), store)
 
     @api.post("/api/jobs/{job_id}/resume", status_code=202)
     def resume_job(job_id: str, payload: ResumePayload | None = None) -> dict[str, object]:

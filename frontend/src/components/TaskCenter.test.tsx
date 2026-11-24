@@ -12,7 +12,7 @@ vi.mock("../featureFlags", () => ({ get MATERIALS_ENABLED() { return materialFea
 
 vi.mock("../api/client", async original => ({
   ...await original<typeof import("../api/client")>(), getRecentJobs: vi.fn(), getJob: vi.fn(),
-  cancelJob: vi.fn(),
+  cancelJob: vi.fn(), retryBatch: vi.fn(),
 }));
 vi.mock("./Announcements", () => ({ Announcements: () => null }));
 vi.mock("./GlobalSearch", () => ({ GlobalSearchButton: () => null }));
@@ -90,6 +90,39 @@ it("keeps PPT CUDA preparation progress and stopping without an unrelated settin
   const stop = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("停止任务"))!;
   await act(async () => stop.click());
   expect(api.cancelJob).toHaveBeenCalledWith("slide-prepare");
+});
+
+it("retries an ended batch flagged by the backend", async () => {
+  const ended = { id: "partial", status: "completed", job_type: "batch_video_process", can_retry: true,
+    batch_summary: { total: 2, completed: 1, skipped: 0, failed: 1, awaiting_ai: 0, pending_asr: 0 } };
+  const successor = { ...ended, id: "successor", status: "queued", can_retry: false };
+  vi.mocked(api.getRecentJobs).mockImplementation(async () =>
+    vi.mocked(api.retryBatch).mock.calls.length > 0 ? [successor, ended] : [ended]);
+  vi.mocked(api.getJob).mockImplementation(async id => id === ended.id ? ended : successor);
+  vi.mocked(api.retryBatch).mockResolvedValue(successor);
+  await mount();
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="查看任务详情"]')!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await settle(() => expect(dialog.textContent).toContain("重试未完成视频"));
+  const retry = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("重试未完成视频"))!;
+  await act(async () => retry.click());
+  expect(api.retryBatch).toHaveBeenCalledWith(ended.id);
+  await settle(() => expect(dialog.querySelector(".task-details h3")?.textContent).toBe("排队中"));
+  expect(dialog.textContent).not.toContain("重试未完成视频");
+});
+
+it("retains failed batch details when the backend says the batch cannot be retried", async () => {
+  const ended = { id: "repaired", status: "failed", job_type: "batch_video_process", can_retry: false,
+    error_message: "原批次分析失败",
+    batch_summary: { total: 2, completed: 1, skipped: 0, failed: 1, awaiting_ai: 0, pending_asr: 0 } };
+  vi.mocked(api.getRecentJobs).mockResolvedValue([ended]);
+  vi.mocked(api.getJob).mockResolvedValue(ended);
+  await mount();
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="查看任务详情"]')!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await settle(() => expect(dialog.textContent).toContain(ended.error_message));
+  expect(dialog.textContent).not.toContain("重试未完成视频");
+  expect(dialog.textContent).toContain("打开处理详情");
 });
 
 it("shows course transcription counts and failures and returns to the library", async () => {

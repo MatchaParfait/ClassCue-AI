@@ -490,6 +490,7 @@ export interface Job extends JobStatus {
   video_id?: number;
   job_type?: string;
   import_only?: boolean;
+  can_retry?: boolean;
   analysis_modes?: MarkerMode[];
   analysis_schemes?: Record<string, Pick<RecallScheme, "id" | "name" | "base_mode" | "revision">>;
   started_at?: string | null;

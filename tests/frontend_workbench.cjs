@@ -468,7 +468,8 @@ async function main() {
 
     // Restore the recent batch, distinguish API/resource failures and retry only on click.
     job = { id: "batch-wait", job_id: "batch-wait", status: "awaiting_api", progress: 100, job_type: "batch_video_process",
-      message: "字幕已保存，等待 AI 恢复", batch_summary: { total: 3, completed: 1, skipped: 0, failed: 0, awaiting_ai: 2, pending_asr: 0 },
+      message: "字幕已保存，等待 AI 恢复", can_retry: true,
+      batch_summary: { total: 3, completed: 1, skipped: 0, failed: 0, awaiting_ai: 2, pending_asr: 0 },
       batch_entries: [{ video_id: 1, label: "已完成课程", status: "completed" }, { video_id: 2, label: "等待课程", status: "pending_ai" }] };
     await page.reload();
     await page.getByRole("button", { name: "查看任务详情" }).filter({ hasText: "等待 AI 恢复" }).waitFor();

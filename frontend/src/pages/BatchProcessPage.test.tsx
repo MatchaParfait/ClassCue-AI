@@ -456,13 +456,13 @@ describe("directory checks and persistent retries", () => {
 
   it("restores an awaiting-api batch and retries by job id without scanning or importing folders", async () => {
     const saved = {
-      id: "saved", status: "awaiting_api", stage: "awaiting_api", progress: 100,
+      id: "saved", status: "awaiting_api", stage: "awaiting_api", progress: 100, can_retry: true,
       message: "字幕已保存，等待 AI 恢复",
       batch_summary: { total: 3, completed: 1, skipped: 0, failed: 0, awaiting_ai: 2, pending_asr: 0 },
     };
     vi.mocked(api.getLatestBatch).mockResolvedValue(saved);
     vi.mocked(api.getJob).mockResolvedValue(saved);
-    vi.mocked(api.retryBatch).mockResolvedValue({ ...saved, id: "retry", status: "running", progress: 0 });
+    vi.mocked(api.retryBatch).mockResolvedValue({ ...saved, id: "retry", status: "running", progress: 0, can_retry: false });
     const view = await mountBatch();
     try {
       await pause(40);
@@ -480,7 +480,7 @@ describe("directory checks and persistent retries", () => {
 
   it("offers retry for partial failures but not for a fully successful batch", async () => {
     const completed = {
-      id: "completed", status: "completed", message: "1 个完成，1 个失败",
+      id: "completed", status: "completed", message: "1 个完成，1 个失败", can_retry: true,
       batch_summary: { total: 2, completed: 1, skipped: 0, failed: 1, awaiting_ai: 0, pending_asr: 0 },
     };
     vi.mocked(api.getLatestBatch).mockResolvedValue(completed);
@@ -492,10 +492,10 @@ describe("directory checks and persistent retries", () => {
       expect(view.container.textContent).not.toContain("批处理完成，视频已按原文件夹归档");
     } finally { await view.dispose(); }
     vi.mocked(api.getLatestBatch).mockResolvedValue({
-      ...completed, batch_summary: { ...completed.batch_summary, completed: 2, failed: 0 },
+      ...completed, can_retry: false, batch_summary: { ...completed.batch_summary, completed: 2, failed: 0 },
     });
     vi.mocked(api.getJob).mockResolvedValue({
-      ...completed, batch_summary: { ...completed.batch_summary, completed: 2, failed: 0 },
+      ...completed, can_retry: false, batch_summary: { ...completed.batch_summary, completed: 2, failed: 0 },
     });
     const success = await mountBatch();
     try {
@@ -506,8 +506,8 @@ describe("directory checks and persistent retries", () => {
 
   it("hides a stale retry action when the backend confirms no retryable entries remain", async () => {
     const repaired = {
-      id: "repaired", status: "completed", message: "批处理结束：24 个完成，4 个失败",
-      batch_summary: { total: 28, completed: 24, skipped: 0, failed: 4, awaiting_ai: 0, pending_asr: 0, retryable: 0 },
+      id: "repaired", status: "completed", message: "批处理结束：24 个完成，4 个失败", can_retry: false,
+      batch_summary: { total: 28, completed: 24, skipped: 0, failed: 4, awaiting_ai: 0, pending_asr: 0 },
     };
     vi.mocked(api.getLatestBatch).mockResolvedValue(repaired);
     vi.mocked(api.getJob).mockResolvedValue(repaired);

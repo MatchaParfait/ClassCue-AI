@@ -1048,7 +1048,10 @@ class CourseTools:
 
     def _batch_job(self, row, *, offset=0, limit=50):
         from classcue.video_processing.batch import batch_summary, normalize_batch
+        from classcue.video_processing.recovery import batch_retry_block_reason
         state = normalize_batch(json.loads(row["request_json"] or "{}"), self.store)
+        summary = batch_summary(state, self.store)
+        can_retry = not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0)
         entries = state.get("entries", [])
         index = state.get("current_index")
         current = entries[index].get("video_id") if (
@@ -1060,7 +1063,7 @@ class CourseTools:
             "resource": json.loads(row["resource_json"]) if row["resource_json"] else None,
             "model_id": state.get("options", {}).get("asr_model_id"),
             "analysis_modes": state.get("options", {}).get("analysis_modes", []),
-            "import_only": bool(state.get("import_only")), "summary": batch_summary(state, self.store),
+            "import_only": bool(state.get("import_only")), "summary": summary, "can_retry": can_retry,
             "current_video_id": current, "total_entries": len(entries),
             "entries": [{key: (entry.get(key)[:1000] if isinstance(entry.get(key), str) else entry.get(key)) for key in
                          ("video_id", "label", "status", "error", "warning", "completed_modes")}
@@ -1069,8 +1072,7 @@ class CourseTools:
             "next_offset": offset + limit if offset + limit < len(entries) else None,
             "api_error": state.get("api_error", "")[:2000],
             "next_action": ("resume_batch" if row["status"] == "resource_paused" else
-                            "retry_batch" if row["status"] in {"failed", "interrupted", "awaiting_api"}
-                            and not state.get("import_only") else None),
+                            "retry_batch" if can_retry else None),
         }
 
     def _batch_payload(self, args):

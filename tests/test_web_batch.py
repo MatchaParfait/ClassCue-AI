@@ -827,11 +827,58 @@ def test_deleted_record_and_missing_file_do_not_block_remaining(batch):
     with batch.store.connect() as connection:
         connection.execute("DELETE FROM videos WHERE id = ?", (videos[0]["id"],))
     Path(videos[1]["video_path"]).unlink()
+    status = batch.client.get(f'/api/jobs/{job["id"]}').json()
+    assert status["can_retry"] is True and status["batch_summary"]["retryable"] == 1
     response = batch.client.post(f'/api/jobs/{job["id"]}/retry')
     result = wait(batch, response.json()["id"])
     assert result["batch_summary"]["failed"] == 2
     assert result["batch_summary"]["completed"] == 1
+    assert result["can_retry"] is False
+    assert {entry["error"] for entry in result["batch_entries"] if entry["status"] == "failed"} == {
+        "视频记录已删除", "视频文件已被移动或删除",
+    }
     assert len(batch.asr) == 3
+
+
+@pytest.mark.parametrize("available_as", ["source", "registered_copy", "registered_copy_with_directory_at_source"])
+def test_retry_recovers_failed_import_from_source_or_registered_copy(batch, available_as):
+    source = next(folder(batch, count=1).iterdir())
+    state = make_batch(preview_directories([str(source.parent)]), {})
+    entry = state["entries"][0]
+    entry.update(status="failed", error="synthetic import failure")
+    if available_as != "source":
+        from classcue.video_library import hash_video_source
+
+        entry["content_hash"], _ = hash_video_source(batch.store, source)
+        batch.client.post("/api/videos/register", json={"path": str(source)}).raise_for_status()
+        assert not source.exists()
+        if available_as == "registered_copy_with_directory_at_source":
+            source.mkdir()
+    batch.store.create_job("failed-import", "batch_video_process")
+    batch.store.update_job("failed-import", status="failed", request_json=json.dumps(state))
+
+    result = batch.client.get("/api/jobs/failed-import").json()
+    assert result["can_retry"] is True and result["batch_summary"]["retryable"] == 1
+    response = batch.client.post("/api/jobs/failed-import/retry")
+    assert response.status_code == 202, response.text
+    assert wait(batch, response.json()["id"])["batch_summary"]["completed"] == 1
+    assert len(batch.store.list_videos()) == len(batch.ai) == len(batch.asr) == 1
+    if available_as == "registered_copy_with_directory_at_source":
+        assert source.is_dir()
+
+
+def test_missing_import_source_without_registered_copy_is_not_retryable(batch):
+    source = next(folder(batch, count=1).iterdir())
+    state = make_batch(preview_directories([str(source.parent)]), {})
+    source.unlink()
+    batch.store.create_job("missing-source", "batch_video_process")
+    batch.store.update_job("missing-source", status="interrupted", request_json=json.dumps(state))
+
+    result = batch.client.get("/api/jobs/missing-source").json()
+    assert result["can_retry"] is False and result["batch_summary"]["retryable"] == 0
+    assert result["batch_summary"]["pending_asr"] == 1
+    assert batch.client.post("/api/jobs/missing-source/retry").status_code == 409
+    assert batch.store.latest_batch_job()["id"] == "missing-source"
 
 
 def test_cancellation_preserves_queue_and_can_retry(batch):
@@ -878,6 +925,7 @@ def test_legacy_completed_batch_exposes_failed_items_and_preserves_success(batch
     latest = batch.client.get("/api/batch/latest").json()
     assert latest["batch_summary"]["completed"] == 1
     assert latest["batch_summary"]["awaiting_ai"] == 1
+    assert latest["can_retry"] is True
     response = batch.client.post("/api/jobs/legacy-ended/retry")
     assert wait(batch, response.json()["id"])["batch_summary"]["completed"] == 2
     assert batch.ai == [ids[1]]

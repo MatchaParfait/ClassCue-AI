@@ -177,14 +177,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   };
 
   const currentJob = job.data;
-  const summary = currentJob?.batch_summary;
-  const retryableCount = summary
-    ? (summary.retryable ?? summary.failed + summary.awaiting_ai + summary.pending_asr)
-    : 0;
-  const retryable = currentJob && isTerminal(currentJob) && currentJob.status !== "resource_paused"
-    && !currentJob.import_only
-    && (summary ? retryableCount > 0
-      : ["failed", "interrupted"].includes(currentJob.status));
+  const retryable = currentJob?.can_retry;
   useEffect(() => {
     if (!notice || !active) return;
     const timer = window.setTimeout(() => setNotice(null), 4000);

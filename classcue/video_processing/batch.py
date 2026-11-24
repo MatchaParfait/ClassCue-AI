@@ -116,14 +116,9 @@ def batch_entry_needs_transcription(store: VideoStore, entry: dict, force_retran
     )
 
 
-def _reconcile_entry_status(entry: dict, store: VideoStore | None, modes: list[str], schemes: dict | None = None) -> None:
+def _reconcile_entry_status(entry: dict, store: VideoStore, video, modes: list[str], schemes: dict | None) -> None:
     """Refresh a stale batch entry after the video was repaired outside this batch."""
-    if store is None or entry.get("status") in DONE or not entry.get("video_id"):
-        return
     video_id = int(entry["video_id"])
-    video = store.get_video(video_id)
-    if video is None:
-        return
     if video["status"] == "review_ready" and (
         not modes or all(
             (run := store.get_analysis_run(video_id, mode)) is not None
@@ -135,29 +130,59 @@ def _reconcile_entry_status(entry: dict, store: VideoStore | None, modes: list[s
         entry.update(status="completed", error="")
 
 
-def batch_summary(state: dict, store: VideoStore | None = None) -> dict:
+def batch_pending_entries(state: dict, store: VideoStore | None) -> list[tuple[dict, str]]:
+    """Reconcile and list unfinished entries with any reason they cannot run."""
     options = state.get("options", {})
     modes = options.get("analysis_modes") or ([options["analysis_mode"]] if options.get("analysis_mode") else [])
+    pending = []
     for entry in state.get("entries", []):
+        if entry["status"] in DONE:
+            continue
+        video_id = entry.get("video_id")
+        video = store.get_video(int(video_id)) if store is not None and video_id else None
         if batch_entry_needs_retranscription(entry, options.get("force_retranscribe", False)):
             if entry["status"] == "pending_ai":
                 entry["status"] = "pending_asr"
-            continue
-        _reconcile_entry_status(entry, store, modes, options.get("analysis_schemes"))
+        elif video is not None:
+            _reconcile_entry_status(entry, store, video, modes, options.get("analysis_schemes"))
+        if entry["status"] not in DONE:
+            pending.append((entry, _entry_retry_error(store, entry, video) if store is not None else ""))
+    return pending
+
+
+def _entry_retry_error(store: VideoStore, entry: dict, video) -> str:
+    def is_file(path: str) -> bool:
+        try:
+            return bool(path) and Path(path).is_file()
+        except (OSError, ValueError):
+            return False
+
+    if entry.get("video_id"):
+        if video is None:
+            return "视频记录已删除"
+        return "" if is_file(video["video_path"]) else "视频文件已被移动或删除"
+
+    # An interrupted import can have registered a verified copy before its
+    # entry got a video ID. The importer checks the hash again when it resumes.
+    if entry.get("source_root") and entry.get("source_path"):
+        if is_file(entry["source_path"]):
+            return ""
+        if digest := entry.get("content_hash"):
+            existing = store.get_video_by_hash(digest)
+            if existing is not None and is_file(existing["video_path"]):
+                return ""
+    return "待导入视频已被移动或删除"
+
+
+def batch_summary(state: dict, store: VideoStore | None = None) -> dict:
+    pending = batch_pending_entries(state, store)
     counts = Counter(entry["status"] for entry in state.get("entries", []))
-    retryable = sum(
-        1 for entry in state.get("entries", [])
-        if entry.get("status") in {"pending_import", "pending_asr", "pending_ai"}
-        or (entry.get("status") == "failed" and (
-            store is None or (entry.get("video_id") and store.get_video(int(entry["video_id"])) is not None)
-        ))
-    )
     return {
         "total": len(state.get("entries", [])),
         "completed": counts["completed"], "skipped": counts["skipped"],
         "failed": counts["failed"], "awaiting_ai": counts["pending_ai"],
         "pending_asr": counts["pending_asr"] + counts["pending_import"],
-        "retryable": retryable,
+        "retryable": sum(not error for _, error in pending),
     }
 
 
@@ -205,7 +230,7 @@ def run_web_batch(
     # Validate every still-unimported source before any move, including a resumed import.
     roots = list(dict.fromkeys(
         entry["source_root"] for entry in entries
-        if entry["status"] == "pending_import" and Path(entry["source_path"]).exists()
+        if entry["status"] == "pending_import" and Path(entry["source_path"]).is_file()
     ))
     if roots:
         inspection = preview_directories(roots)
