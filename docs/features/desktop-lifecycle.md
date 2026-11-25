@@ -74,7 +74,7 @@ ASR 子进程仍使用各自 Python 环境，WebView2 也保留其必要的浏�
 
 ## 开发与验证
 
-正式便携包的签名更新、公告、确认安装、任务保护及程序备份见 [发行与公告](releases.md)。源码目录不被自动更新覆盖。
+正式便携包的签名更新、公告、确认安装、任务保护及程序备份见 [发行与公告](../releases.md)。源码目录不被自动更新覆盖。
 
 - 安装桌面额外依赖：`uv sync --extra desktop`。
 - 手工启动：`python scripts/desktop_app.py`；`--action exit` 请求退出，`--action restart` 请求重启。

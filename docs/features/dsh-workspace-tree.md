@@ -6,7 +6,7 @@
 ClassCue 插件为 `0.4.1`，适配 Windows 桌面 DSH `0.2.1-rc.5`。
 本文记录已落地的工作区组织规则；桥接机制及验收命令见
 [单题 DSH 桌面桥接](dsh-desktop-bridge.md)，整体学习方向见
-[资料题目与 DSH 学习记录开发计划](material-question-study-plan.md)。
+[资料题目与 DSH 学习记录开发计划](../plans/material-question-study-plan.md)。
 
 ## 目标形态
 

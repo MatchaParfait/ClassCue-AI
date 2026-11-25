@@ -6,7 +6,7 @@
 由插件自动维护“根目录 → 课程目录 → 资料文件目录 → 单题会话”，
 用户通过 DSH 原生“按工作区树”查看。
 流程、稳定绑定和验收以
-[DSH 工作区树方案](dsh-workspace-tree-plan.md)为准。
+[DSH 工作区树方案](dsh-workspace-tree.md)为准。
 
 ## 本次边界
 

@@ -18,3 +18,22 @@
 
 想读懂一次提取，先看 `extraction.py` 的 `prepare_extraction()`，再看 `runtime.py` 怎样选择设备，最后看 `extractor.py` 怎样调用 `rules.py` 识别页面。
 要改翻页或精选效果，从 `rules.py` 入手。要改 PDF 的排版，从 `export.py` 入手。
+
+### 用例与验证
+
+**业务用例。** 用户为同一视频再次提取 PPT。视频、裁剪范围和提取参数都没有变，而且原截图仍在时，复用现有截图和时间范围。
+
+**调用示例。** 已初始化视频库 `store` 后，调用提取入口并读取处理状态。
+
+```python
+from classcue.slides.extraction import extract_and_store_slides
+
+result = extract_and_store_slides(store, video_id, slide_root, backend="cpu")
+print(result["status"], result["count"])
+```
+
+**自动测试。** [缓存失效用例](../../tests/test_slide_extractor.py) 用合成视频检查初次提取、再次命中缓存，以及修改裁剪或忽略区后重新提取。可从仓库根目录运行：
+
+```powershell
+python -m pytest tests/test_slide_extractor.py -k cache_identity -q
+```

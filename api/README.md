@@ -37,7 +37,7 @@ processing requests retain their existing global exclusion.
 Cross-video subtitle search is available at `GET /api/library/search?q=...`.
 It returns matching subtitle text, video metadata, millisecond jump positions,
 highlight parts, and paginated counts from the single video library. See
-[the search API contract](../docs/subtitle_search_api.md) for matching rules,
+[the search API contract](../docs/api/subtitle-search.md) for matching rules,
 frontend navigation integration, and index migration details.
 
 ## 视频导入控制
@@ -83,7 +83,7 @@ migration; GET also returns `media_storage_root`, `media_storage_bound`, and
 The compatible directory `PUT` now performs the same verified relocation
 synchronously. Database files, external video sources, installed Python
 environments and historical logs are excluded. See
-[`docs/storage-migration.md`](../docs/storage-migration.md) for boundaries and recovery.
+[`docs/features/storage-migration.md`](../docs/features/storage-migration.md) for boundaries and recovery.
 
 Small application data has a separate offline flow. Preview with
 `POST /api/settings/application-data/preview` (`destination`, `library_id`),

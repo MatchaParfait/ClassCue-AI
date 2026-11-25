@@ -145,4 +145,4 @@ WBI 参数签名、字幕轨发现、时间轴校验及风控暂停的部分实�
 
 实施及预算细节见 [Harness 设计](bilibili-harness-plan.md)。当前仅做定向回归与合成浏览器交互，
 没有恢复全量回归。后续正式客户端已验证关键词搜索、分 P 目录及扫码后的字幕读取；
-真实模型判断和浏览器时间跳转尚未验收，详见 [真实链路清单](bilibili-live-test-plan.md)。
+真实模型判断和浏览器时间跳转尚未验收，详见 [真实链路清单](validation/bilibili-live-test-plan.md)。
