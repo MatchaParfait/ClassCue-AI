@@ -8,7 +8,8 @@
 
 后续扩展：插件 `0.5.0` 在原 8 个工具上新增完整批处理的预览、启动、重试和资源恢复，
 查询／取消也支持既有批处理任务。以下保留第一版原始设计；
-`0.6.0` 增加共享分析偏好与本地顺序任务；当前 13 个课程工具的参数与行为以课程工具说明为准。
+`0.6.0` 增加共享分析偏好与本地顺序任务。以上数量属于对应版本的阶段记录；
+当前课程工具的数量、参数与行为以[课程工具说明](../features/codex-course-tools.md)为准。
 
 ## 问题与修复
 
@@ -193,7 +194,7 @@ ID 校验、课程范围和任务互斥由程序保证，不依赖 Agent 记住�
 
 - [现有 MCP 服务](../../integrations/codex-desktop/server.mjs)
 - [Codex 桌面讨论插件](../features/codex-desktop-bridge.md)
-- [字幕搜索接口](../subtitle_search_api.md)
+- [字幕搜索接口](../api/subtitle-search.md)
 - [课程归属](../../classcue/study_courses.py)
 - [课堂片段提取](../../classcue/codex_video_clip.py)
 - [处理与任务接口](../../api/main.py)
