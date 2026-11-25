@@ -4,8 +4,8 @@ from threading import Event
 
 import pytest
 
-import classcue.asr_models as asr_models
-import classcue.model_downloads as downloads
+import classcue.video_transcription.models as asr_models
+import classcue.video_transcription.model_downloads as downloads
 from classcue.preparation_progress import preparation_events, stage
 
 

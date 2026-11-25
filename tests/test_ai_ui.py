@@ -8,7 +8,7 @@ from streamlit.testing.v1 import AppTest
 
 import classcue.ai_provider as ai_provider
 import classcue.ai_ui as ai_ui
-import classcue.asr_models as asr_models
+import classcue.video_transcription.models as asr_models
 import classcue.asr_ui as asr_ui
 from classcue.ai_provider import ProviderProfile, ProviderSettings, SavedConnection
 from classcue.core import TranscriptSegment

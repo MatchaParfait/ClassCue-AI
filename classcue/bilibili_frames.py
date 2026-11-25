@@ -23,7 +23,7 @@ from classcue.bilibili_store import BilibiliStore
 from classcue.diagnostics import get_logger, log_exception
 from classcue.paths import PROJECT_ROOT
 from classcue.question_analysis import MAX_IMAGE_BYTES, QuestionImage
-from classcue.qwen_process import WindowsJob
+from classcue.owned_process import WindowsJob
 
 
 LOGGER = get_logger(__name__)

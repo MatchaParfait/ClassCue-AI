@@ -1,8 +1,8 @@
 from threading import Event
 
 from classcue.core import TranscriptSegment
-from classcue.live_transcript import LiveTranscriptBuffer
-from classcue.transcript_events import emit_transcript, transcript_listener, transcript_observer, transcript_requested
+from classcue.video_transcription.live_transcript import LiveTranscriptBuffer
+from classcue.video_transcription.transcript_events import emit_transcript, transcript_listener, transcript_observer, transcript_requested
 
 
 def test_preview_coexists_with_analysis_and_restores_context():

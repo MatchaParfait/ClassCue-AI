@@ -13,7 +13,7 @@
 将字词和字幕时间戳还原到原视频时间轴。跨越拼接点的词元记录映射警告，
 不将其当作已验证的精确对齐。
 
-实现位于 `classcue/qwen_silence.py`、`classcue/qwen_transcriber.py`、
-`classcue/qwen_resilience.py` 及 Qwen worker。
+实现位于 `classcue/video_transcription/qwen/silence.py`、`classcue/video_transcription/qwen/transcriber.py`、
+`classcue/video_transcription/qwen/resilience.py` 及 Qwen worker。
 回归覆盖见 `tests/test_qwen_silence.py` 和 `tests/test_qwen_silence_routing.py`。
 独立基准、语料审阅及比较实验不属于公开应用。

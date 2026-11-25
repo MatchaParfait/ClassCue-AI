@@ -563,7 +563,7 @@ def test_audio_setting_response_preserves_running_alignment(library, monkeypatch
 
 
 def test_prepared_only_never_downloads(monkeypatch, tmp_path):
-    import classcue.transcriber as transcriber
+    import classcue.video_transcription.transcriber as transcriber
     from contextlib import nullcontext
     monkeypatch.setattr(transcriber, "model_operation", lambda _: nullcontext())
     monkeypatch.setattr(transcriber, "model_is_downloaded", lambda _: False)

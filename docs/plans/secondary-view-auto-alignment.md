@@ -172,7 +172,7 @@
   使用 `JobManager.submit(..., allow_queue=True)` 接入已有单 worker 队列，
   绑定主视频身份。此类型取消、失败或重启恢复均不得调用修改课程处理状态的路径，
   尤其跳过通用取消分支中的 `mark_interrupted_video_failed`。
-- [转写入口](../../classcue/transcriber.py)：现有 `transcribe_audio`
+- [转写入口](../../classcue/video_transcription/transcriber.py)：现有 `transcribe_audio`
   会调用模型准备。新增明确的“仅使用已准备资源”调用方式，
   默认行为保持兼容；自动对齐使用该方式，缺资源立即返回提示。
   每个任务只建一次 ASR session，按窗口串行复用，继续遵守设备资源检查。

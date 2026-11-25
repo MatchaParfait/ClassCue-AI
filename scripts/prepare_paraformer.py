@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def main() -> None:
     from classcue.preparation_progress import component_manifest, stage
-    from classcue.asr_models import (
+    from classcue.video_transcription.models import (
         PARAFORMER_REQUIRED_FILES, _managed_path, component_paths, get_model,
         model_directory,
     )
-    from classcue.paraformer_runtime import _validate_weights
+    from classcue.video_transcription.paraformer.runtime import _validate_weights
 
     model = get_model("paraformer-large-cpu")
     directory = model_directory(model.id)

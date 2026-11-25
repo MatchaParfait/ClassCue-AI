@@ -34,13 +34,13 @@ import classcue.asr_storage as asr_storage
 import classcue.storage_migration as storage_migration
 import classcue.application_data_migration as application_data_migration
 import classcue.study_share as study_share
-from classcue.asr_status_cache import AsrStatusCache
-from classcue.asr_gpu_status import inspect_cuda_device
+from classcue.video_transcription.status_cache import AsrStatusCache
+from classcue.video_transcription.gpu_status import inspect_cuda_device
 from classcue.diagnostics import LOG_DIR as ACTIVE_LOG_DIR
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.model_downloads import PreparationPaused, cleanup_incomplete, download_snapshot
-from classcue.qwen_resilience import qwen_queue
-from classcue.firered_resilience import firered_queue, resource_events, resource_profile
+from classcue.video_transcription.model_downloads import PreparationPaused, cleanup_incomplete, download_snapshot
+from classcue.video_transcription.qwen.resilience import qwen_queue
+from classcue.video_transcription.firered.resilience import firered_queue, resource_events, resource_profile
 from classcue.ai_provider import (
     DEFAULT_OUTPUT_TOKENS, DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES, DEFAULT_REASONING_EFFORT,
     DEFAULT_REQUEST_CONCURRENCY, MAX_REQUEST_CONCURRENCY,
@@ -49,7 +49,7 @@ from classcue.ai_provider import (
     save_provider_settings,
     SavedConnection, provider_settings_lock,
 )
-from classcue.asr_models import (
+from classcue.video_transcription.models import (
     MODELS, MODEL_ROOT, OPERATION_LOCK, ModelBusyError, cache_size, format_size, get_model, model_is_downloaded,
     FIRERED_CPU_NOTICE, NANO_RETIRED_NOTICE, RETIRED_MODELS, require_selectable_model,
     select_model, selected_model_id, selected_firered_device,
@@ -60,24 +60,24 @@ from classcue.path_picker import discard_path_picker, read_path_picker_result, s
 from classcue.picker_manager import PickerManager
 from classcue.diagnostics import configure_logging, get_logger, log_exception, redact_text
 from classcue.database_lease import DatabaseLease
-from classcue.qwen_runtime import clear_runtime, runtime_is_ready, runtime_size, runtime_python as qwen_runtime_python
-from classcue.firered_runtime import (
+from classcue.video_transcription.qwen.runtime import clear_runtime, runtime_is_ready, runtime_size, runtime_python as qwen_runtime_python
+from classcue.video_transcription.firered.runtime import (
     runtime_is_ready as firered_runtime_is_ready, runtime_size as firered_runtime_size,
     runtime_python as firered_runtime_python,
 )
-from classcue.paraformer_runtime import (
+from classcue.video_transcription.paraformer.runtime import (
     runtime_is_ready as paraformer_runtime_is_ready, runtime_size as paraformer_runtime_size,
     cuda_status as paraformer_cuda_status,
 )
-from classcue.nano_runtime import (
+from classcue.video_transcription.nano.runtime import (
     runtime_is_ready as nano_runtime_is_ready, runtime_size as nano_runtime_size,
     cuda_status as nano_cuda_status,
 )
-from classcue.dolphin_runtime import (
+from classcue.video_transcription.dolphin.runtime import (
     runtime_is_ready as dolphin_runtime_is_ready, runtime_size as dolphin_runtime_size,
     cuda_status as dolphin_cuda_status,
 )
-from classcue.transcriber import (
+from classcue.video_transcription.transcriber import (
     ASRPreparationRequired, asr_session, check_asr_preparation_consent, clear_asr_model,
     clear_asr_runtime, prepare_asr_model, require_prepared_asr_model,
 )
@@ -603,7 +603,7 @@ class JobManager:
     """Single local worker with durable status rows and restart recovery."""
 
     def __init__(self, provider: "StoreProvider") -> None:
-        from classcue.live_transcript import LiveTranscriptBuffer
+        from classcue.video_transcription.live_transcript import LiveTranscriptBuffer
 
         self.provider = provider
         self.live_transcripts = LiveTranscriptBuffer()
@@ -851,7 +851,7 @@ class JobManager:
                                  progress=fraction if fraction is not None else 0,
                                  stage="cleaning", message=detail["message"])
 
-            from classcue.transcript_events import transcript_observer
+            from classcue.video_transcription.transcript_events import transcript_observer
             from classcue.analysis_events import analysis_observer
 
             preview = (

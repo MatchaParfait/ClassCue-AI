@@ -6,9 +6,11 @@ import wave
 
 import pytest
 
+from classcue.video_transcription import hardware
+
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-import classcue.qwen_resilience as qr
+import classcue.video_transcription.qwen.resilience as qr
 
 
 @pytest.fixture
@@ -230,7 +232,7 @@ def test_cancellation_preserves_successful_asr(job):
 def test_auto_routes_by_native_capacity_and_caps_high_end(monkeypatch, gpu, ram, batch, seconds, profile):
     monkeypatch.setattr(qr, "native_hardware",
                         lambda: {"gpu_total_mib": gpu, "installed_ram_mib": ram})
-    monkeypatch.setattr(qr, "gpu_free_mib", lambda: pytest.fail("free memory is not a routing input"))
+    monkeypatch.setattr(hardware, "gpu_free_mib", lambda: pytest.fail("free memory is not a routing input"))
     configured = qr.QwenOptions().configured()
     assert (configured.batch_size, configured.align_batch_size, configured.chunk_seconds,
             configured.load_profile) == (batch, batch, seconds, profile)
@@ -240,7 +242,7 @@ def test_auto_no_longer_downshifts_just_because_other_apps_use_vram(job, monkeyp
     directory, manifest, _ = job
     monkeypatch.setattr(qr, "native_hardware",
                         lambda: {"gpu_total_mib": 8188, "installed_ram_mib": 24576})
-    monkeypatch.setattr(qr, "gpu_free_mib", lambda: 1000)
+    monkeypatch.setattr(hardware, "gpu_free_mib", lambda: 1000)
     calls = []
 
     def runner(*args):
@@ -406,7 +408,7 @@ def test_checkpointed_empty_asr_is_not_missing(job):
 def test_owned_process_cancellation_reaps_venv_children(tmp_path):
     import sys
     import time
-    from classcue.qwen_process import run_process
+    from classcue.owned_process import run_process
 
     started = time.monotonic()
     with pytest.raises(ProcessingCancelled):
@@ -420,7 +422,7 @@ def test_owned_process_cancellation_reaps_venv_children(tmp_path):
 def test_native_parent_exit_reaps_child_holding_output_pipe():
     import sys
     import time
-    from classcue.qwen_process import run_process
+    from classcue.owned_process import run_process
 
     started = time.monotonic()
     code = run_process([
@@ -438,7 +440,7 @@ def test_native_parent_exit_reaps_child_holding_output_pipe():
 def test_worker_reports_typed_cuda_oom_and_keeps_committed_batches(job, monkeypatch, capsys, phase, stream_preview):
     import sys
     from contextlib import nullcontext
-    import classcue.qwen_transcriber as qwen_transcriber
+    import classcue.video_transcription.qwen.transcriber as qwen_transcriber
     from scripts import qwen_resilient_worker
 
     directory, manifest, options = job
@@ -470,7 +472,7 @@ def test_worker_reports_typed_cuda_oom_and_keeps_committed_batches(job, monkeypa
     monkeypatch.setitem(sys.modules, "qwen_asr", SimpleNamespace(Qwen3ForcedAligner=object))
     monkeypatch.setattr(qwen_transcriber, "load_qwen_model", load)
     monkeypatch.setattr(qwen_transcriber, "_checkpoint_reader", nullcontext)
-    monkeypatch.setattr(qr, "gpu_free_mib", lambda: 7000)
+    monkeypatch.setattr(hardware, "gpu_free_mib", lambda: 7000)
     request_path = directory / "request.json"
     qr.atomic_json(request_path, {"manifest": manifest, "stage": "asr", "batch_size": 2,
                                 "stream_preview": stream_preview,
@@ -501,8 +503,8 @@ def test_preparation_memory_error_pauses_instead_of_running_model(tmp_path, monk
 
 
 def test_subprocess_exit_without_failure_report_is_native_exit(tmp_path, job, monkeypatch):
-    import classcue.qwen_process as qwen_process
-    import classcue.qwen_runtime as qwen_runtime
+    import classcue.owned_process as qwen_process
+    import classcue.video_transcription.qwen.runtime as qwen_runtime
     directory, manifest, options = job
     monkeypatch.setattr(qwen_process, "run_process", lambda *_args, **_kwargs: 7)
     monkeypatch.setattr(qwen_runtime, "runtime_python", lambda: "python")

@@ -13,14 +13,14 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from classcue import course_identity
-from classcue.asr_models import frozen_selection, selection_snapshot, get_model, require_firered_gpu
+from classcue.video_transcription.models import frozen_selection, selection_snapshot, get_model, require_firered_gpu
 from classcue.diagnostics import redact_text
 from classcue.library_search.unified import LibrarySearch, search_library
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
 from classcue.slides.read import list_saved_slides, locate_slide_image
-from classcue.transcriber import check_asr_preparation_consent, require_prepared_asr_model
+from classcue.video_transcription.transcriber import check_asr_preparation_consent, require_prepared_asr_model
 from classcue.video_transcription.execution import ensure_video_transcript
 
 

@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import streamlit as st
 
-from classcue.asr_models import (
+from classcue.video_transcription.models import (
     MODELS, cache_size, format_size, get_model, model_is_downloaded,
     FIRERED_CPU_NOTICE, select_model, selected_model_id, selected_firered_device,
     selected_paraformer_device, selected_dolphin_device,
 )
-from classcue.qwen_runtime import runtime_is_ready, runtime_size
-from classcue.firered_runtime import runtime_is_ready as firered_runtime_is_ready, runtime_size as firered_runtime_size
-from classcue.paraformer_runtime import (
+from classcue.video_transcription.qwen.runtime import runtime_is_ready, runtime_size
+from classcue.video_transcription.firered.runtime import runtime_is_ready as firered_runtime_is_ready, runtime_size as firered_runtime_size
+from classcue.video_transcription.paraformer.runtime import (
     runtime_is_ready as paraformer_runtime_is_ready, runtime_size as paraformer_runtime_size,
     cuda_status as paraformer_cuda_status,
 )
-from classcue.dolphin_runtime import runtime_is_ready as dolphin_runtime_is_ready, runtime_size as dolphin_runtime_size, cuda_status as dolphin_cuda_status
-from classcue.transcriber import clear_asr_model, prepare_asr_model
+from classcue.video_transcription.dolphin.runtime import runtime_is_ready as dolphin_runtime_is_ready, runtime_size as dolphin_runtime_size, cuda_status as dolphin_cuda_status
+from classcue.video_transcription.transcriber import clear_asr_model, prepare_asr_model
 
 
 def reset_clear_confirmation() -> None:
@@ -36,7 +36,7 @@ def _refresh_model_status(model_id: str) -> dict[str, object]:
     elif model.engine == "firered":
         status["runtime_ready"] = firered_runtime_is_ready()
         if status["runtime_ready"] and selected_firered_device() == "gpu":
-            from classcue.firered_resilience import resource_profile
+            from classcue.video_transcription.firered.resilience import resource_profile
             status["resource_profile"] = resource_profile()
     elif model.engine == "paraformer":
         status["runtime_ready"] = paraformer_runtime_is_ready(selected_paraformer_device())
@@ -244,7 +244,7 @@ def render_asr_settings() -> str:
 
 def render_qwen_options():
     from dataclasses import asdict
-    from classcue.qwen_resilience import QwenOptions
+    from classcue.video_transcription.qwen.resilience import QwenOptions
 
     mode = st.selectbox("Qwen 资源模式", ["auto", "low-resource", "manual"],
                         format_func=lambda value: {"auto": "自动", "low-resource": "节省资源",

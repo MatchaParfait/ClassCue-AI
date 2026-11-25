@@ -11,12 +11,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from classcue.asr_models import (
+from classcue.video_transcription.models import (
     get_model, selected_model_id, selected_dolphin_device, selected_firered_device,
     selected_paraformer_device,
 )
 from classcue.paths import PROJECT_ROOT
-from classcue.qwen_process import run_process
+from classcue.owned_process import run_process
 from classcue.secondary_alignment import MAX_RUNTIME_SECONDS, anchors
 from classcue.secondary_alignment_worker import PREFIX
 

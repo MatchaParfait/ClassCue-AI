@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from classcue.asr_models import get_model, selected_model_id
+from classcue.video_transcription.models import get_model, selected_model_id
 from classcue.video_pipeline import (
     analyze_prepared_video_once,
     discover_videos,
@@ -15,10 +15,10 @@ from classcue.video_pipeline import (
 )
 from classcue.video_library import import_local_video
 from classcue.video_store import VideoStore
-from classcue.transcriber import asr_session
+from classcue.video_transcription.transcriber import asr_session
 from classcue.processing_control import ResourcePaused
-from classcue.qwen_resilience import qwen_queue
-from classcue.firered_resilience import firered_queue
+from classcue.video_transcription.qwen.resilience import qwen_queue
+from classcue.video_transcription.firered.resilience import firered_queue
 
 
 def batch_source_paths(store: VideoStore, folder: str | Path) -> list[Path]:
@@ -220,7 +220,7 @@ def run_batch(
                     in_progress += 1
                 emit(f"已完成转写阶段：{index}/{len(registered)}")
             except ResourcePaused as exc:
-                from classcue.qwen_resilience import atomic_json
+                from classcue.video_transcription.checkpoint_io import atomic_json
                 paused = True
                 remaining_paths = tuple(str(p) for _id, p in registered[index - 1:])
                 atomic_json(Path(audio_dir) / "batch_queue.json", {
@@ -249,7 +249,7 @@ def run_batch(
                 emit(f"{path.name} AI 筛选失败：{exc}")
 
     if not paused:
-        from classcue.qwen_resilience import atomic_json, read_json
+        from classcue.video_transcription.checkpoint_io import atomic_json, read_json
         queue_path = Path(audio_dir) / "batch_queue.json"
         saved_queue = read_json(queue_path, {})
         handled = {str(Path(path).resolve()) for path in paths}

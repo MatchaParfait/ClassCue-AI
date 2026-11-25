@@ -6,9 +6,9 @@ import wave
 
 import pytest
 
-import classcue.paraformer_transcriber as paraformer
+import classcue.video_transcription.paraformer.transcriber as paraformer
 from classcue.processing_control import ResourcePaused
-from classcue.transcriber import ParaformerWorker
+from classcue.video_transcription.transcriber import ParaformerWorker
 
 
 def validate_output(segments, duration_ms, audit):

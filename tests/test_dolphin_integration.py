@@ -3,9 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.asr_models as asr_models
-import classcue.dolphin_runtime as dolphin_runtime
-import classcue.transcriber as transcriber
+import classcue.video_transcription.models as asr_models
+import classcue.video_transcription.dolphin.runtime as dolphin_runtime
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 
 
 @pytest.fixture
@@ -86,16 +87,18 @@ def test_device_change_recreates_worker(settings, monkeypatch):
 
 def test_cpu_worker_hides_cuda_before_import(settings, monkeypatch):
     captured = {}
-    monkeypatch.setattr(transcriber, "dolphin_runtime_is_ready", lambda _d: True)
-    monkeypatch.setattr(transcriber, "require_dolphin_cuda", lambda: pytest.fail("CPU must not probe CUDA"))
-    monkeypatch.setattr(transcriber, "ROOT", settings)
+    from classcue.video_transcription.dolphin import worker as adapter
+
+    monkeypatch.setattr(adapter, "dolphin_runtime_is_ready", lambda _d: True)
+    monkeypatch.setattr(adapter, "require_dolphin_cuda", lambda: pytest.fail("CPU must not probe CUDA"))
+    monkeypatch.setattr(adapter, "ROOT", settings)
 
     def popen(command, **kwargs):
         captured.update(command=command, **kwargs)
         return SimpleNamespace(stdout=iter(()))
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", popen)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = transcriber.DolphinWorker(device="cpu")
     worker.reader.join(timeout=2)

@@ -6,7 +6,7 @@ import wave
 import numpy as np
 import pytest
 
-import classcue.nano_transcriber as nano
+import classcue.video_transcription.nano.transcriber as nano
 from classcue.processing_control import ResourcePaused
 
 

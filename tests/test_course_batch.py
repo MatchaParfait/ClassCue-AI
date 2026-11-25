@@ -91,7 +91,7 @@ def test_preview_is_read_only_recursive_and_discloses_existing_effects(batch):
 
 def test_mcp_full_batch_waits_for_preparation_confirmation(batch, monkeypatch):
     from contextlib import nullcontext
-    from classcue import asr_models, transcriber
+    from classcue.video_transcription import models as asr_models, transcriber
     from classcue.core import TranscriptSegment
 
     ids = register_library_videos(batch, count=1)

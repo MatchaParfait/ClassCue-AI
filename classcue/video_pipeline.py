@@ -26,8 +26,8 @@ from classcue.core import (
     merge_candidate_windows,
 )
 from classcue.media import video_duration_ms
-from classcue.asr_models import selected_model_id
-from classcue.transcriber import asr_session
+from classcue.video_transcription.models import selected_model_id
+from classcue.video_transcription.transcriber import asr_session
 from classcue.video_store import VideoStore
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.early_extraction import early_analysis

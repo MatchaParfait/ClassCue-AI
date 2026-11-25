@@ -6,11 +6,11 @@ import weakref
 
 import pytest
 
-import classcue.asr_models as asr_models
+import classcue.video_transcription.models as asr_models
 import classcue.batch_processing as batch_processing
 from classcue.core import SemanticSelection, TranscriptSegment
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-import classcue.transcriber as transcriber
+import classcue.video_transcription.transcriber as transcriber
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
 

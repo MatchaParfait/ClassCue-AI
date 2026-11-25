@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from classcue.asr_checkpoint import reuse_funasr_checkpoint_tensors
+from classcue.video_transcription.funasr_checkpoint import reuse_funasr_checkpoint_tensors
 
 
 class AutoModel:

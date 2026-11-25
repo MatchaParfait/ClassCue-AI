@@ -7,7 +7,7 @@ import av
 import numpy as np
 import pytest
 
-from classcue.qwen_transcriber import stream_decode_audio_to_wav
+from classcue.video_transcription.audio_decode import stream_decode_audio_to_wav
 from classcue.processing_control import ProcessingCancelled
 
 

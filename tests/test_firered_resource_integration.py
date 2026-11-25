@@ -11,7 +11,7 @@ from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
 import classcue.batch_processing as batch_processing
 from classcue.core import TranscriptSegment
-import classcue.firered_resilience as fr
+import classcue.video_transcription.firered.resilience as fr
 from classcue.processing_control import ResourcePaused
 from tests.test_qwen_resource_integration import configure_judge, wait_for
 from classcue.video_store import VideoStore

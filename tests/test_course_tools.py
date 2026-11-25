@@ -416,7 +416,7 @@ def test_duplicate_start_cancel_and_file_lock(fixture, monkeypatch):
 
 def test_selection_frozen_and_failure_is_visible(fixture, monkeypatch):
     f = fixture
-    import classcue.asr_models as models
+    import classcue.video_transcription.models as models
     monkeypatch.setattr(models, "SETTINGS_PATH", f.root / "selection.json")
     models.SETTINGS_PATH.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"cpu"}')
     one, two = video(f, "甲"), video(f, "乙")
@@ -449,7 +449,7 @@ def test_rejects_missing_media_unready_model_unknown_scope_and_other_jobs(fixtur
 
 
 def test_mcp_requires_confirmation_for_the_reported_model_and_device(fixture, monkeypatch):
-    from classcue import asr_models, transcriber
+    from classcue.video_transcription import models as asr_models, transcriber
 
     f = fixture
     identity = video(f, "缺少运行环境")

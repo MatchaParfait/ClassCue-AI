@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-import classcue.asr_models as asr_models
+import classcue.video_transcription.models as asr_models
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from classcue.asr_models import get_model
+from classcue.video_transcription.models import get_model
 from classcue.asr_ui import render_asr_settings, render_retranscription
 from classcue.ai_provider import create_judge
 from classcue.ai_ui import render_ai_settings
@@ -20,7 +20,7 @@ from classcue.runtime import whisper_backend
 from classcue.video_pipeline import process_video_once
 from classcue.video_library import import_local_video
 from classcue.video_store import VideoStore
-from classcue.qwen_resilience import read_json, atomic_json
+from classcue.video_transcription.checkpoint_io import atomic_json, read_json
 
 
 LIBRARY_ROOT, DATABASE_PATH, AUDIO_DIR = active_storage_paths()

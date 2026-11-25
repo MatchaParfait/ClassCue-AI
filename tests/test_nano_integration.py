@@ -3,9 +3,10 @@ import json
 
 import pytest
 
-import classcue.asr_models as asr_models
-import classcue.nano_runtime as nano_runtime
-import classcue.transcriber as transcriber
+import classcue.video_transcription.models as asr_models
+import classcue.video_transcription.nano.runtime as nano_runtime
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 
 
 @pytest.fixture
@@ -67,16 +68,18 @@ def test_retired_nano_transcription_rejected_before_preparation_or_worker_start(
 
 def test_cpu_worker_environment_hides_cuda_before_process_start(settings, monkeypatch):
     captured = {}
-    monkeypatch.setattr(transcriber, "nano_runtime_is_ready", lambda _device: True)
-    monkeypatch.setattr(transcriber, "require_nano_cuda", lambda: pytest.fail("CPU must not probe CUDA"))
-    monkeypatch.setattr(transcriber, "ROOT", settings)
+    from classcue.video_transcription.nano import worker as adapter
+
+    monkeypatch.setattr(adapter, "nano_runtime_is_ready", lambda _device: True)
+    monkeypatch.setattr(adapter, "require_nano_cuda", lambda: pytest.fail("CPU must not probe CUDA"))
+    monkeypatch.setattr(adapter, "ROOT", settings)
 
     def popen(command, **kwargs):
         captured.update(command=command, **kwargs)
         return SimpleNamespace(stdout=iter(()))
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", popen)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = transcriber.NanoWorker(device="cpu")
     worker.reader.join(timeout=2)

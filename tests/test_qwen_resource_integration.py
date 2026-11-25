@@ -15,7 +15,7 @@ from classcue.core import TranscriptSegment
 from classcue.processing_control import ResourcePaused
 from classcue.video_store import VideoStore
 import classcue.video_pipeline as video_pipeline
-import classcue.qwen_resilience as qwen_resilience
+import classcue.video_transcription.qwen.resilience as qwen_resilience
 from classcue.video_processing import batch as web_batch
 
 

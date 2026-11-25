@@ -618,7 +618,7 @@ class EmbeddingWorker:
         self.query_cache = OrderedDict()
 
     def _start(self, status):
-        from classcue.qwen_process import WindowsJob
+        from classcue.owned_process import WindowsJob
         python = runtime_python(status["device"])
         identity = (status["device"], status["model_version"], str(python))
         if self.process and self.process.poll() is None and self.identity == identity:

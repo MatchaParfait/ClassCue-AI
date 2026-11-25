@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.asr_cpu as asr_cpu
-import classcue.transcriber as transcriber
+import classcue.video_transcription.cpu as asr_cpu
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 
 
 @pytest.mark.parametrize("available,expected", [
@@ -91,22 +92,26 @@ def test_windows_cpu_and_gpu_priority_is_normal_and_keeps_hidden_window(monkeypa
 def test_worker_startup_sets_budget_and_normal_priority_before_torch_import(
     tmp_path, monkeypatch, worker_name, ready_name, device,
 ):
-    import classcue.paraformer_runtime as paraformer_runtime
+    import classcue.video_transcription.paraformer.runtime as paraformer_runtime
+    from importlib import import_module
+
+    engine = worker_name.removesuffix("Worker").lower()
+    adapter = import_module(f"classcue.video_transcription.{engine}.worker")
 
     monkeypatch.setattr(asr_cpu, "available_cpu_count", lambda: 4)
-    monkeypatch.setattr(transcriber, "ROOT", tmp_path)
-    monkeypatch.setattr(transcriber, ready_name, lambda *_a: True)
+    monkeypatch.setattr(adapter, "ROOT", tmp_path)
+    monkeypatch.setattr(adapter, ready_name, lambda *_a: True)
     monkeypatch.setattr(paraformer_runtime, "require_cuda", lambda: None)
-    monkeypatch.setattr(transcriber, "require_nano_cuda", lambda: None)
-    monkeypatch.setattr(transcriber, "require_dolphin_cuda", lambda: None)
+    if engine in {"nano", "dolphin"}:
+        monkeypatch.setattr(adapter, f"require_{engine}_cuda", lambda: None)
     calls = []
 
     def popen(command, **options):
         calls.append(options)
         return SimpleNamespace(stdout=iter(()))
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", popen)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = getattr(transcriber, worker_name)(device=device)
     worker.reader.join(timeout=2)
@@ -119,25 +124,27 @@ def test_worker_startup_sets_budget_and_normal_priority_before_torch_import(
     if device == "cpu":
         assert environment["CUDA_VISIBLE_DEVICES"] in ("", "-1")
     assert calls[0]["creationflags"] == asr_cpu.worker_creationflags(device) | (
-        4 if transcriber.os.name == "nt" else 0)
+        4 if resident_worker.os.name == "nt" else 0)
 
 
 def test_legacy_qwen_worker_also_starts_at_normal_priority(tmp_path, monkeypatch):
-    monkeypatch.setattr(transcriber, "ROOT", tmp_path)
-    monkeypatch.setattr(transcriber, "runtime_is_ready", lambda: True)
+    from classcue.video_transcription.qwen import worker as adapter
+
+    monkeypatch.setattr(adapter, "ROOT", tmp_path)
+    monkeypatch.setattr(adapter, "runtime_is_ready", lambda: True)
     calls = []
 
     def popen(command, **options):
         calls.append(options)
         return SimpleNamespace(stdout=iter(()))
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", popen)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = transcriber.QwenWorker()
     worker.reader.join(timeout=2)
     assert calls[0]["creationflags"] == asr_cpu.worker_creationflags("gpu") | (
-        4 if transcriber.os.name == "nt" else 0)
+        4 if resident_worker.os.name == "nt" else 0)
 
 
 @pytest.mark.parametrize("worker_name", ["ParaformerWorker", "NanoWorker", "DolphinWorker"])
@@ -165,7 +172,7 @@ def test_child_automatically_resolves_budget_and_reloads_if_affinity_changes(
     from importlib import import_module
 
     worker = import_module(f"scripts.{engine}_worker")
-    model_module = import_module(f"classcue.{engine}_transcriber")
+    model_module = import_module(f"classcue.video_transcription.{engine}.transcriber")
     counts = iter([8, 4] if restricted else [8, 8])
     monkeypatch.setattr(asr_cpu, "available_cpu_count", lambda: next(counts))
     monkeypatch.setattr(sys, "argv", [f"{engine}_worker.py", "--device", "cpu"])

@@ -10,7 +10,7 @@ import argparse
 import json
 from pathlib import Path
 
-from classcue.asr_models import MODELS, get_model, selected_model_id
+from classcue.video_transcription.models import MODELS, get_model, selected_model_id
 from classcue.ai_provider import (
     PROVIDER_LABELS, ProviderProfile, create_judge, load_provider_settings, resolve_api_key,
     interface_provider, resolve_interface_key,
@@ -19,7 +19,7 @@ from classcue.batch_processing import batch_source_paths, format_eta, run_batch
 from classcue.core import DEFAULT_TRIGGER_GROUPS, validate_trigger_groups
 from classcue.app_storage import TRIGGER_LIBRARY_PATH, active_storage_paths, storage_paths
 from classcue.video_store import VideoStore
-from classcue.transcriber import clear_asr_model, prepare_asr_model
+from classcue.video_transcription.transcriber import clear_asr_model, prepare_asr_model
 
 
 def load_trigger_groups() -> dict:
@@ -63,7 +63,7 @@ def main() -> None:
     parser.add_argument("--clear-qwen-runtime", action="store_true", help="清除模型时同时删除 Qwen 独立环境")
     args = parser.parse_args()
     from dataclasses import asdict
-    from classcue.qwen_resilience import QwenOptions
+    from classcue.video_transcription.qwen.resilience import QwenOptions
     try:
         qwen_options = asdict(QwenOptions(
             mode=args.qwen_mode, batch_size=args.qwen_batch_size,

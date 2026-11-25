@@ -6,9 +6,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
-import classcue.asr_models as asr_models
-import classcue.asr_status_cache as asr_status_cache
-from classcue.asr_status_cache import AsrStatusCache
+import classcue.video_transcription.models as asr_models
+import classcue.video_transcription.status_cache as asr_status_cache
+from classcue.video_transcription.status_cache import AsrStatusCache
 from classcue.video_store import VideoStore
 
 

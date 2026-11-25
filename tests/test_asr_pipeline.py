@@ -10,10 +10,11 @@ import pytest
 
 from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
-import classcue.asr_models as asr_models
+import classcue.video_transcription.models as asr_models
 from classcue.core import SemanticSelection, TranscriptSegment
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-import classcue.transcriber as transcriber
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 import classcue.video_pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
@@ -268,7 +269,7 @@ def test_interrupted_qwen_transcription_unloads_worker_before_next_request(tmp_p
     transcriber.unload_model()
     monkeypatch.setattr(asr_models, "MODEL_ROOT", tmp_path / "models")
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_args: None)
-    import classcue.qwen_resilience as qwen_resilience
+    import classcue.video_transcription.qwen.resilience as qwen_resilience
     monkeypatch.setattr(transcriber, "QwenWorker", Worker)
     transcriber._loaded_model = Worker()
     transcriber._loaded_key = ("qwen3-asr-1.7b", "legacy")
@@ -299,7 +300,7 @@ def test_windows_worker_close_terminates_the_owned_interpreter_tree(monkeypatch)
         running[0] = False
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(transcriber.subprocess, "run", run)
+    monkeypatch.setattr(resident_worker.subprocess, "run", run)
     worker.close()
     assert calls == [["taskkill", "/PID", "12345", "/T", "/F"]]
     assert worker.process.stdin.closed
@@ -333,17 +334,19 @@ def test_firered_worker_protocol_sends_vad_directory_and_maps_native_progress(tm
 @pytest.mark.parametrize("device", ["gpu", "cpu"])
 def test_firered_worker_launch_sets_device_and_cpu_hides_cuda(tmp_path, monkeypatch, device):
     calls = []
-    monkeypatch.setattr(transcriber, "ROOT", tmp_path)
-    monkeypatch.setattr(transcriber, "firered_runtime_is_ready", lambda: True)
-    monkeypatch.setattr(transcriber, "firered_runtime_python", lambda: tmp_path / "python.exe")
+    from classcue.video_transcription.firered import worker as adapter
+
+    monkeypatch.setattr(adapter, "ROOT", tmp_path)
+    monkeypatch.setattr(adapter, "firered_runtime_is_ready", lambda: True)
+    monkeypatch.setattr(adapter, "firered_runtime_python", lambda: tmp_path / "python.exe")
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
 
     def spawn(command, **kwargs):
         calls.append((command, kwargs))
         return SimpleNamespace(stdout=io.StringIO(), stdin=io.StringIO(), poll=lambda: 0)
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", spawn)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", spawn)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = transcriber.FireRedWorker(device=device)
     worker.reader.join(timeout=2)
@@ -356,7 +359,7 @@ def test_firered_worker_launch_sets_device_and_cpu_hides_cuda(tmp_path, monkeypa
 
 
 def test_firered_cpu_is_blocked_before_preparation_without_gpu_fallback(tmp_path, monkeypatch):
-    import classcue.firered_resilience as firered_resilience
+    import classcue.video_transcription.firered.resilience as firered_resilience
 
     monkeypatch.setattr(transcriber, "FireRedWorker", lambda *_a, **_k: pytest.fail("No CPU worker"))
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_: pytest.fail("No preparation"))
@@ -378,7 +381,7 @@ def test_legacy_firered_cpu_preparation_cannot_install_or_download(tmp_path, mon
 
 
 def test_firered_orchestration_receives_native_vad_and_workspace_cache(tmp_path, monkeypatch):
-    import classcue.firered_resilience as firered_resilience
+    import classcue.video_transcription.firered.resilience as firered_resilience
     paths = {"recognizer": tmp_path / "asr", "vad": tmp_path / "vad"}
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_args: None)
     monkeypatch.setattr(transcriber, "component_paths", lambda _id: paths)
@@ -395,7 +398,7 @@ def test_firered_orchestration_receives_native_vad_and_workspace_cache(tmp_path,
 
 def test_firered_cancel_is_not_wrapped_as_setup_or_media_error(tmp_path, monkeypatch):
     from classcue.processing_control import ProcessingCancelled
-    import classcue.firered_resilience as firered_resilience
+    import classcue.video_transcription.firered.resilience as firered_resilience
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_args: None)
     monkeypatch.setattr(transcriber, "selected_firered_device", lambda: "gpu")
     monkeypatch.setattr(transcriber, "component_paths", lambda _id: {

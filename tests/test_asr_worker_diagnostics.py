@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.qwen_vad as qwen_vad
-import classcue.transcriber as transcriber
+import classcue.video_transcription.qwen.vad as qwen_vad
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 from classcue.processing_control import ProcessingCancelled
 
 
@@ -29,7 +30,7 @@ def worker(tmp_path, line):
 ])
 def test_invalid_worker_protocol_has_structured_diagnostics(tmp_path, monkeypatch, line):
     logs = []
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **k: logs.append(k))
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **k: logs.append(k))
     value = worker(tmp_path, line)
     with pytest.raises(transcriber.ASRSetupError, match="PID 123") as error:
         value._request({}, None)
@@ -43,7 +44,7 @@ def test_invalid_worker_protocol_has_structured_diagnostics(tmp_path, monkeypatc
 
 
 def test_progress_callback_exception_is_not_mislabeled_as_protocol_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **_k: pytest.fail("Not a protocol error"))
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **_k: pytest.fail("Not a protocol error"))
     value = worker(tmp_path, '{"event":"progress","fraction":0.5,"message":"ready"}')
     failure = ValueError("progress handler failed")
 
@@ -64,7 +65,7 @@ def test_broken_pipe_keeps_os_error_context_without_exposing_payload(tmp_path, m
 
     value.process.stdin = SimpleNamespace(write=write)
     logs = []
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **k: logs.append(k))
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **k: logs.append(k))
     with pytest.raises(transcriber.ASRSetupError, match="BrokenPipeError") as error:
         value._request({"secret": "sensitive-request-value"}, None)
     assert error.value.__cause__ is failure
@@ -86,7 +87,7 @@ def test_vad_always_uses_owned_runner(tmp_path, monkeypatch, with_stop):
         Path(output).write_text(json.dumps({"backend": "firered", "speech_intervals": []}))
         return 0
 
-    monkeypatch.setattr("classcue.qwen_process.run_process", run)
+    monkeypatch.setattr("classcue.owned_process.run_process", run)
     stop = (lambda: False) if with_stop else None
     result = qwen_vad.detect_speech(
         tmp_path / "audio.wav", "firered", model_path=tmp_path / "model",
@@ -125,8 +126,8 @@ def test_resident_close_continues_cleanup_and_preserves_primary(tmp_path, monkey
     value.process.stdin = SimpleNamespace(close=stdin_close)
     value.process.stdout = io.StringIO()
     value.reader = SimpleNamespace(join=join)
-    monkeypatch.setattr(transcriber.subprocess, "run", lambda *_a, **_k: None)
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **k: logs.append(k))
+    monkeypatch.setattr(resident_worker.subprocess, "run", lambda *_a, **_k: None)
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **k: logs.append(k))
     failure = primary("main operation failed") if primary else None
     with pytest.raises(primary or OSError) as error:
         try:
@@ -156,7 +157,7 @@ def test_session_cleanup_failure_preserves_primary_and_resets_owner(monkeypatch,
     monkeypatch.setattr(transcriber, "_loaded_key", None)
     monkeypatch.setattr(transcriber, "_loaded_session", None)
     monkeypatch.setattr(transcriber.gc, "collect", lambda: calls.append("gc"))
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **_k: None)
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **_k: None)
     failure = primary("operation failed") if primary else None
     with pytest.raises(primary or OSError) as error:
         with transcriber.asr_session():
@@ -197,7 +198,7 @@ def test_transcribe_failure_is_not_replaced_by_worker_close_error(monkeypatch, f
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_a: None)
     monkeypatch.setattr(transcriber, "selected_dolphin_device", lambda: "cpu")
     monkeypatch.setattr(transcriber, "component_paths", lambda *_a: {})
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **_k: None)
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **_k: None)
     with pytest.raises(failure_type) as error:
         transcriber.transcribe_audio("unused.wav", model_id="dolphin-small-cn")
     assert error.value is failure
@@ -239,12 +240,12 @@ def test_owned_resident_constructor_failure_closes_created_resources(tmp_path, m
         def close(self):
             stop()
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", popen)
-    monkeypatch.setattr(transcriber.subprocess, "run", stop)
-    monkeypatch.setattr(transcriber, "WindowsJob", Job)
-    monkeypatch.setattr(transcriber, "log_exception", lambda *_a, **_k: None)
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident_worker.subprocess, "run", stop)
+    monkeypatch.setattr(resident_worker, "WindowsJob", Job)
+    monkeypatch.setattr(resident_worker, "log_exception", lambda *_a, **_k: None)
     with pytest.raises(OSError) as error:
-        transcriber._start_owned_worker(
+        resident_worker.start_owned_worker(
             value, ["owned-model-worker"], log=None, env={}, device="cpu", reader_name="test-owned")
     assert error.value is failure
     if stage != "popen":
@@ -271,7 +272,7 @@ def test_resident_close_reaps_child_after_parent_exits_while_stdout_is_held(tmp_
         str(child_pid_file),
     ]
     with (tmp_path / "worker.log").open("w") as log:
-        transcriber._start_owned_worker(
+        resident_worker.start_owned_worker(
             value, command, log=log, env=os.environ.copy(),
             device="cpu", reader_name="test-owned-native")
         try:

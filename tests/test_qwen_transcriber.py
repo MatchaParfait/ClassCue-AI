@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 
 from classcue.core import transcript_to_vtt
-import classcue.qwen_transcriber as qwen_transcriber
+import classcue.video_transcription.qwen.transcriber as qwen_transcriber
+from classcue.video_transcription.audio_decode import decode_audio, stream_decode_audio_to_wav
+from classcue.video_transcription.subtitle_timing import aligned_segments
 
 
 def word(text, start, end):
@@ -17,7 +19,7 @@ def word(text, start, end):
 def test_alignment_preserves_punctuation_ids_and_absolute_word_timestamps():
     items = [word("单", .1, .3), word("纯", .3, .5), word("形", .5, .7),
              word("法", .7, .9), word("KKT", 1.5, 1.9), word("条件", 1.9, 2.5)]
-    segments = qwen_transcriber.aligned_segments("单纯形法。KKT 条件！", items, 25, 3, first_id=8)
+    segments = aligned_segments("单纯形法。KKT 条件！", items, 25, 3, first_id=8)
     assert [segment.id for segment in segments] == [8, 9]
     assert [segment.text for segment in segments] == ["单纯形法。", "KKT 条件！"]
     assert (segments[0].start_ms, segments[0].end_ms) == (25100, 25900)
@@ -27,7 +29,7 @@ def test_alignment_preserves_punctuation_ids_and_absolute_word_timestamps():
 
 
 def test_alignment_splits_at_long_silence_without_joining_unrelated_speech():
-    segments = qwen_transcriber.aligned_segments("你好再见", [
+    segments = aligned_segments("你好再见", [
         word("你好", 0, 1), word("再见", 4, 5),
     ], 0, 6)
     assert [(segment.start_ms, segment.end_ms) for segment in segments] == [(0, 1000), (4000, 5000)]
@@ -35,7 +37,7 @@ def test_alignment_splits_at_long_silence_without_joining_unrelated_speech():
 
 
 def test_alignment_matches_words_with_internal_punctuation():
-    segments = qwen_transcriber.aligned_segments(
+    segments = aligned_segments(
         "1,234 和 x+y。", [word("1234", 0, .5), word("和", .5, .8), word("xy", .8, 1.5)], 0, 2
     )
     assert segments[0].text == "1,234 和 x+y。"
@@ -47,15 +49,15 @@ def test_alignment_matches_words_with_internal_punctuation():
 ])
 def test_invalid_or_missing_alignment_fails_instead_of_fabricating_timestamps(items):
     with pytest.raises(ValueError):
-        qwen_transcriber.aligned_segments("例题", items, 0, 3)
+        aligned_segments("例题", items, 0, 3)
 
 
 def test_silent_audio_has_no_cues():
-    assert qwen_transcriber.aligned_segments("", [], 0, 2) == []
+    assert aligned_segments("", [], 0, 2) == []
 
 
 def test_zero_duration_aligned_words_produce_valid_vtt_cue():
-    segment = qwen_transcriber.aligned_segments("好", [word("好", 0, 0)], 0, 1)[0]
+    segment = aligned_segments("好", [word("好", 0, 0)], 0, 1)[0]
     assert segment.end_ms > segment.start_ms
 
 
@@ -169,7 +171,7 @@ def test_pyav_decoder_preserves_silence_and_original_duration(tmp_path):
         wav.setsampwidth(2)
         wav.setframerate(16000)
         wav.writeframes(samples.tobytes())
-    decoded = qwen_transcriber.decode_audio(path)
+    decoded = decode_audio(path)
     assert len(decoded) == 32000
     assert decoded.dtype == np.float32
     assert np.max(np.abs(decoded[:15000])) == 0
@@ -201,7 +203,7 @@ def test_decoder_keeps_delayed_audio_on_original_video_timeline(monkeypatch):
     resampler = SimpleNamespace(resample=lambda item: [item] if item is not None else [])
     monkeypatch.setattr(av, "open", lambda *_args: Container())
     monkeypatch.setattr(av, "AudioResampler", lambda **_kwargs: resampler)
-    samples = qwen_transcriber.decode_audio("delayed.mp4")
+    samples = decode_audio("delayed.mp4")
     assert len(samples) == 32000
     assert np.max(np.abs(samples[:16000])) == 0
     assert np.min(samples[16000:]) == 1
@@ -236,7 +238,7 @@ def test_stream_decoder_writes_incrementally_and_preserves_pts_gap(monkeypatch, 
     monkeypatch.setattr(av, "AudioResampler", lambda **_kwargs: resampler)
     output = tmp_path / "timeline.wav"
     progress = []
-    duration = qwen_transcriber.stream_decode_audio_to_wav(
+    duration = stream_decode_audio_to_wav(
         "delayed.mp4", output, lambda fraction, message: progress.append((fraction, message)),
     )
     with wave.open(str(output), "rb") as wav:
@@ -271,7 +273,7 @@ def test_stream_decoder_rejects_empty_audio(monkeypatch, tmp_path):
     monkeypatch.setattr(av, "AudioResampler", lambda **_kwargs:
                         SimpleNamespace(resample=lambda item: []))
     with pytest.raises(ValueError, match="音频轨道为空"):
-        qwen_transcriber.stream_decode_audio_to_wav("empty.mp4", tmp_path / "empty.wav")
+        stream_decode_audio_to_wav("empty.mp4", tmp_path / "empty.wav")
 
 
 def test_decoder_preserves_one_second_audio_delay_in_real_video(tmp_path):
@@ -299,7 +301,7 @@ def test_decoder_preserves_one_second_audio_delay_in_real_video(tmp_path):
             container.mux(packet)
         for packet in audio.encode():
             container.mux(packet)
-    samples = qwen_transcriber.decode_audio(path)
+    samples = decode_audio(path)
     assert len(samples) == 32000
     assert np.max(np.abs(samples[:16000])) == 0
     assert np.min(samples[16000:]) > 0

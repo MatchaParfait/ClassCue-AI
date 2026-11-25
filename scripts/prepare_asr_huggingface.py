@@ -12,7 +12,7 @@ from classcue.preparation_progress import DownloadProgress, stage, checkpoint
 def download_components(model, paths, directory, progress=None):
     from huggingface_hub import HfApi, hf_hub_download
     from tqdm.auto import tqdm
-    from classcue.asr_models import HUB_ALLOW_PATTERNS, _managed_path, _firered_component_ready
+    from classcue.video_transcription.models import HUB_ALLOW_PATTERNS, _managed_path, _firered_component_ready
 
     bundles = []
     for component, repository in model.repositories:

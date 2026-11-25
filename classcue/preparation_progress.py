@@ -127,7 +127,7 @@ class DownloadProgress:
 def prepare_component_files(model_id, progress=None):
     """Network dependencies stay in the host, outside the isolated inference runtime."""
     from scripts.prepare_asr_modelscope import download_components
-    from classcue.asr_models import model_directory
+    from classcue.video_transcription.models import model_directory
 
     manifest = download_components(model_id, progress)
     directory = model_directory(model_id)
@@ -137,7 +137,7 @@ def prepare_component_files(model_id, progress=None):
 
 
 def component_manifest(model_id):
-    from classcue.asr_models import get_model, model_directory
+    from classcue.video_transcription.models import get_model, model_directory
 
     if "--validate-only" not in sys.argv:
         from scripts.prepare_asr_modelscope import download_components

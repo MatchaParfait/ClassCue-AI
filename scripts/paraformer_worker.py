@@ -35,13 +35,13 @@ def main() -> None:
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
-                from classcue.paraformer_transcriber import (
+                from classcue.video_transcription.paraformer.transcriber import (
                     is_cuda_oom, load_paraformer_model,
                     release_cuda_memory, transcribe_paraformer,
                 )
-                from classcue.paraformer_routing import select_batch_size
+                from classcue.video_transcription.paraformer.routing import select_batch_size
                 from classcue.processing_control import ResourcePaused
-                from classcue.asr_cpu import cpu_thread_policy
+                from classcue.video_transcription.cpu import cpu_thread_policy
 
                 policy = cpu_thread_policy(device, request.get("cpu_threads"))
                 audit.update(policy)

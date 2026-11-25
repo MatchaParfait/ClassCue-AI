@@ -15,7 +15,7 @@ from classcue.core import TranscriptSegment
 from classcue.early_extraction import early_analysis
 from classcue.exam_point_judge import ExamPointJudge
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.transcript_events import emit_transcript, transcript_requested
+from classcue.video_transcription.transcript_events import emit_transcript, transcript_requested
 from classcue.video_pipeline import process_video_once
 from classcue.video_store import VideoStore
 

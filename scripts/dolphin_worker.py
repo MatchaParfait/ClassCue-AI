@@ -30,13 +30,13 @@ def main():
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
-                from classcue.dolphin_transcriber import (
+                from classcue.video_transcription.dolphin.transcriber import (
                     DEFAULT_BATCH_SIZE, load_dolphin_model,
                     transcribe_dolphin, is_cuda_oom, release_cuda_memory,
                 )
                 from classcue.processing_control import ResourcePaused
-                from classcue.asr_cpu import cpu_thread_policy
-                from classcue.transcript_events import worker_preview_callback
+                from classcue.video_transcription.cpu import cpu_thread_policy
+                from classcue.video_transcription.transcript_events import worker_preview_callback
 
                 policy = cpu_thread_policy(device, request.get("cpu_threads"))
                 audit.update(policy)

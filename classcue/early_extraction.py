@@ -8,8 +8,8 @@ from classcue.llm_experiments import (
     LoggedClient, digest, prepare_snapshot, register_run, require_approval,
 )
 from classcue.processing_control import ProcessingCancelled
-from classcue.transcript_events import transcript_listener
-from classcue.asr_models import get_model, selected_model_id
+from classcue.video_transcription.transcript_events import transcript_listener
+from classcue.video_transcription.models import get_model, selected_model_id
 
 
 def authorize_snapshot(snapshot, mode):

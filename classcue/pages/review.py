@@ -8,7 +8,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from classcue.asr_models import get_model
+from classcue.video_transcription.models import get_model
 from classcue.asr_ui import render_asr_settings, render_retranscription
 from classcue.ai_provider import create_judge
 from classcue.ai_ui import render_ai_settings

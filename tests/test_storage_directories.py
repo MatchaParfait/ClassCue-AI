@@ -188,7 +188,7 @@ def test_model_runtime_paths_stay_at_startup_location_until_restart(tmp_path, mo
                                 audio_cache_dir=None, log_dir=str(tmp_path / "logs"))
     assert asr_storage.storage_root(project) == tmp_path / "assets"
     assert asr_storage.active_storage_root(project) == project
-    import classcue.qwen_runtime as qwen_runtime
+    import classcue.video_transcription.qwen.runtime as qwen_runtime
     environment = project / ".runtime" / "qwen-asr"
     environment.mkdir(parents=True)
     (environment / "fixture.bin").write_bytes(b"runtime")

@@ -4,7 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from classcue import app_storage, asr_models, llm_experiments, playback_denoise
+from classcue import app_storage, llm_experiments, playback_denoise
+from classcue.video_transcription import models as asr_models
 from classcue.paths import PROJECT_ROOT
 
 

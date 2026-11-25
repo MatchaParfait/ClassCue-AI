@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from classcue.qwen_boundaries import plan_spans, quietest_sample
+from classcue.video_transcription.qwen.boundaries import plan_spans, quietest_sample
 
 
 def test_energy_matches_qwen_window_search_for_unambiguous_minimum():

@@ -344,7 +344,7 @@ class SlideWorker:
         self.failed_until = 0
 
     def _start(self):
-        from classcue.qwen_process import WindowsJob
+        from classcue.owned_process import WindowsJob
 
         if self.process and self.process.poll() is None:
             return

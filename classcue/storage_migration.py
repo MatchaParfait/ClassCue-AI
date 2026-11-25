@@ -276,7 +276,7 @@ def migrate(project: Path, store, values: dict, *, expected_plan=None,
     The journal enables conservative recovery after process death. Python
     environments, database files, configuration and historical logs are excluded.
     """
-    from classcue.asr_models import OPERATION_LOCK
+    from classcue.video_transcription.models import OPERATION_LOCK
 
     configuration = project / "data" / "asr_storage.json"
     journal_path = project / "data" / "storage_migration.json"
@@ -293,7 +293,7 @@ def migrate(project: Path, store, values: dict, *, expected_plan=None,
         old_config_bytes = configuration.read_bytes() if configuration.exists() else None
         assets = asr_storage.storage_root(project)
         if str(assets) != values["asr_storage_root"]:
-            from classcue.asr_models import MODELS, RETIRED_MODELS
+            from classcue.video_transcription.models import MODELS, RETIRED_MODELS
             locks = assets / "models" / "asr" / ".locks"
             if locks.parent.exists():
                 _safe(locks).mkdir(exist_ok=True)

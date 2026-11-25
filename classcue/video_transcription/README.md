@@ -6,9 +6,25 @@
 | --- | --- |
 | [execution.py](execution.py) | `ensure_video_transcript()` 复用或保存正式字幕。`retranscribe_video()` 在新结果就绪后替换字幕和旧分析结果。 |
 | [media.py](media.py) | 根据视频库配置定位音频缓存。优先读取原视频音轨，解码失败时使用临时 WAV。Qwen 和 FireRed 使用各自的工作缓存。 |
-| [\_\_init\_\_.py](__init__.py) | 标识 `classcue.video_transcription` 包。 |
+| [models.py](models.py)、[transcriber.py](transcriber.py)、[errors.py](errors.py) | 管理模型选择、权重与准备错误。`asr_session()` 管理会话内资源，`transcribe_audio()` 按模型调用对应适配器。 |
+| [audio_decode.py](audio_decode.py)、[subtitle_timing.py](subtitle_timing.py) | 按原视频时间轴解码音轨，将模型给出的字词时间戳校验并组成字幕段。 |
+| [resident_worker.py](resident_worker.py)、[worker_protocol.py](worker_protocol.py)、[transcript_events.py](transcript_events.py)、[live_transcript.py](live_transcript.py) | 处理常驻进程的生命周期、模型事件、增量字幕和预览。跨业务的进程树归属由 [owned_process.py](../owned_process.py) 管理。 |
+| [cpu.py](cpu.py)、[gpu_status.py](gpu_status.py)、[hardware.py](hardware.py)、[memory.py](memory.py) | 计算 CPU 线程预算，检查 CUDA 与内存，识别硬件资源错误。 |
+| [fsmn_vad.py](fsmn_vad.py)、[funasr_checkpoint.py](funasr_checkpoint.py)、[torch_worker.py](torch_worker.py) | 复用离线语音检测、FunASR 权重装载和 PyTorch 进程设置。 |
+| [checkpoint_io.py](checkpoint_io.py)、[status_cache.py](status_cache.py)、[model_downloads.py](model_downloads.py) | 读写转写检查点，缓存模型状态，记录模型下载进度和续传信息。 |
 
-[模型调用](../transcriber.py)负责准备模型、选择识别实现和释放运行资源。[视频处理](../video_pipeline.py)在字幕就绪后准备关键词和 AI 分析。HTTP 和 [MCP 课程任务](../course_tools.py)的仅转写入口直接调用本模块。首次转写为空时使用同一条错误提示。[视频库](../video_store.py)负责数据库事务。
+[视频处理](../video_pipeline.py)在字幕就绪后准备关键词和 AI 分析。HTTP 和 [MCP 课程任务](../course_tools.py)的仅转写入口直接调用本模块。首次转写为空时使用同一条错误提示。[视频库](../video_store.py)负责数据库事务。
+
+各模型目录保管自己的加载、推理、设备和恢复策略。独立解释器从 `scripts/` 的 worker 入口调用对应适配器。
+
+| 模型 | 适配器职责 |
+| --- | --- |
+| [Whisper](whisper/README.md) | 进程内 CTranslate2 推理与原生字词时间戳。 |
+| [Qwen](qwen/README.md) | 识别与强制对齐，长音频分段、静音压缩和分阶段重试。 |
+| [FireRed](firered/README.md) | 原生 VAD 与 AED，按语音段保存进度并恢复。 |
+| [Paraformer](paraformer/README.md) | BiCIF 时间戳，CPU 和 CUDA 独立环境及显存选档。 |
+| [Dolphin](dolphin/README.md) | 批量解码、CTC 对齐和增量字幕预览。 |
+| [Fun-ASR-Nano](nano/README.md) | 退役模型的旧缓存与运行环境兼容。 |
 
 模型运行和临时 WAV 提取期间都处理停止请求。WAV 回退时仍保留停止和资源暂停状态，并清理临时文件。仅转写和重转在写入前再检查一次。完整处理支持转写与 AI 分析重叠，停止时保留已经完整生成的字幕，后续可复用。
 

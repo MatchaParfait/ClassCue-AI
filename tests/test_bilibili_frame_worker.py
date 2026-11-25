@@ -530,7 +530,7 @@ def test_job_assignment_failure_reclaims_the_suspended_worker(monkeypatch):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows owned-job fault injection")
 def test_resume_failure_terminates_the_suspended_worker_through_the_job(monkeypatch):
-    from classcue.qwen_process import WindowsJob
+    from classcue.owned_process import WindowsJob
 
     real_popen, spawned, closed = subprocess.Popen, [], []
     real_close = WindowsJob.close

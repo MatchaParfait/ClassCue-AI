@@ -253,7 +253,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 
 ### GPU 模型也要检查主内存加载峰值
 
-2026-11-08 · 关联源码：[FireRed 适配](../classcue/firered_transcriber.py)
+2026-11-08 · 关联源码：[FireRed 适配](../classcue/video_transcription/firered/transcriber.py)
 
 **问题：** 权重最终放在 GPU，不代表加载只消耗显存。映射 FP32 检查点后，
 先对整个 CPU 模型转换半精度、再搬运 CUDA，仍会累积一份主内存低精度副本。

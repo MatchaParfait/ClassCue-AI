@@ -34,7 +34,7 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "selected_model_id", lambda: "whisper-turbo")
     monkeypatch.setattr(api_main, "require_selectable_model", lambda _: None)
     monkeypatch.setattr(api_main, "require_prepared_asr_model", lambda _: None)
-    monkeypatch.setattr("classcue.transcriber.require_prepared_asr_model", lambda _: None)
+    monkeypatch.setattr("classcue.video_transcription.transcriber.require_prepared_asr_model", lambda _: None)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: settings)
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "fixture-key")
     monkeypatch.setattr(api_main, "interface_provider", lambda _: "openai_compatible")
@@ -667,7 +667,7 @@ def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypat
 
 
 def test_forced_batch_resume_retranscribes_only_entries_still_using_old_subtitles(batch, monkeypatch):
-    from classcue import asr_models
+    from classcue.video_transcription import models as asr_models
 
     settings = batch.root / "asr-selection.json"
     monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)

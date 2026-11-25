@@ -91,7 +91,7 @@ if uploaded:
     if st.button("开始本地转写", type="primary"):
         progress_bar = st.progress(0)
         status = st.empty()
-        from classcue.transcriber import transcribe_audio
+        from classcue.video_transcription.transcriber import transcribe_audio
 
         try:
             segments, duration_ms = transcribe_audio(audio_path, progress=lambda value, message: (progress_bar.progress(value), status.info(message)))

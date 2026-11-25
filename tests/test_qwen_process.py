@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.asr_cpu as asr_cpu
-import classcue.qwen_process as qwen_process
+import classcue.video_transcription.cpu as asr_cpu
+import classcue.owned_process as qwen_process
 from classcue.processing_control import ProcessingCancelled
 
 

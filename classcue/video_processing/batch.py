@@ -20,7 +20,7 @@ from classcue.video_store import VideoStore, source_directory_key
 from classcue.video_library import hash_video_source
 from classcue.video_pipeline import _file_identity
 from classcue.video_transcription.execution import retranscribe_video
-from classcue.asr_models import get_model, selected_model_id
+from classcue.video_transcription.models import get_model, selected_model_id
 from classcue.early_extraction import early_analysis
 
 

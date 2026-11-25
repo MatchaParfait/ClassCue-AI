@@ -14,7 +14,7 @@ import tempfile
 from typing import Literal
 
 from classcue.diagnostics import get_logger, log_exception
-from classcue.qwen_process import WindowsJob
+from classcue.owned_process import WindowsJob
 
 
 ROOT = PROJECT_ROOT

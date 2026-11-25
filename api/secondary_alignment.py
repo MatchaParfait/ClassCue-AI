@@ -11,7 +11,7 @@ from classcue.secondary_alignment_service import (
     JOB_TYPE, alignment_snapshot, change_result, latest_alignment,
     run_worker, save_result, snapshot_current,
 )
-from classcue.transcriber import require_prepared_asr_model
+from classcue.video_transcription.transcriber import require_prepared_asr_model
 
 
 class AlignmentStartPayload(BaseModel):

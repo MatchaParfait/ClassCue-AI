@@ -10,8 +10,11 @@ import numpy as np
 import pytest
 
 from classcue.core import TranscriptSegment
-import classcue.paraformer_transcriber as paraformer
-import classcue.transcriber as transcriber
+import classcue.video_transcription.paraformer.transcriber as paraformer
+from classcue.video_transcription.fsmn_vad import validate_intervals
+from classcue.video_transcription.torch_worker import cpu_environment
+import classcue.video_transcription.transcriber as transcriber
+from classcue.video_transcription import resident_worker
 
 
 def test_official_timestamp_units_map_to_absolute_word_and_subtitle_times():
@@ -113,7 +116,7 @@ def test_cpu_loader_disables_cuda_and_does_not_request_online_or_extra_models(tm
 
 
 def test_default_cpu_threads_are_sixteen_and_cuda_remains_hidden():
-    env = paraformer.cpu_environment()
+    env = cpu_environment()
     assert paraformer.DEFAULT_CPU_THREADS == 16
     assert env["CUDA_VISIBLE_DEVICES"] == ""
     assert env["OMP_WAIT_POLICY"] == "PASSIVE"
@@ -218,11 +221,13 @@ def test_invalid_vad_device_is_rejected_before_loading(tmp_path, device, vad_dev
 
 @pytest.mark.parametrize("device", ["cpu", "gpu"])
 def test_worker_launch_selects_matching_runtime_and_hides_cuda_only_for_cpu(tmp_path, monkeypatch, device):
-    import classcue.paraformer_runtime as paraformer_runtime
+    import classcue.video_transcription.paraformer.runtime as paraformer_runtime
 
-    monkeypatch.setattr(transcriber, "ROOT", tmp_path)
-    monkeypatch.setattr(transcriber, "paraformer_runtime_is_ready", lambda value: value == device)
-    monkeypatch.setattr(transcriber, "paraformer_runtime_python", lambda value: tmp_path / value / "python.exe")
+    from classcue.video_transcription.paraformer import worker as adapter
+
+    monkeypatch.setattr(adapter, "ROOT", tmp_path)
+    monkeypatch.setattr(adapter, "paraformer_runtime_is_ready", lambda value: value == device)
+    monkeypatch.setattr(adapter, "paraformer_runtime_python", lambda value: tmp_path / value / "python.exe")
     monkeypatch.setattr(paraformer_runtime, "require_cuda", lambda: None)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     calls = []
@@ -231,8 +236,8 @@ def test_worker_launch_selects_matching_runtime_and_hides_cuda_only_for_cpu(tmp_
         calls.append((command, kwargs))
         return SimpleNamespace(stdout=io.StringIO(), stdin=io.StringIO(), poll=lambda: 0)
 
-    monkeypatch.setattr(transcriber.subprocess, "Popen", spawn)
-    monkeypatch.setattr(transcriber, "WindowsJob", lambda _p: SimpleNamespace(
+    monkeypatch.setattr(resident_worker.subprocess, "Popen", spawn)
+    monkeypatch.setattr(resident_worker, "WindowsJob", lambda _p: SimpleNamespace(
         resume=lambda _p: None, close=lambda: None))
     worker = transcriber.ParaformerWorker(device=device)
     worker.reader.join(timeout=2)
@@ -243,7 +248,7 @@ def test_worker_launch_selects_matching_runtime_and_hides_cuda_only_for_cpu(tmp_
 
 
 def test_switching_paraformer_device_rebuilds_worker_and_closes_old_process(tmp_path, monkeypatch):
-    import classcue.asr_models as asr_models
+    import classcue.video_transcription.models as asr_models
 
     devices = iter(["cpu", "cpu", "gpu"])
     launched, closed = [], []
@@ -513,7 +518,7 @@ def test_offline_vad_rejects_partial_or_invalid_intervals(tmp_path, value):
 ])
 def test_vad_interval_validation_rejects_invalid_timeline(intervals):
     with pytest.raises(ValueError):
-        paraformer.validate_intervals(intervals, 2000)
+        validate_intervals(intervals, 2000)
 
 
 @pytest.mark.parametrize("batch_size", [None, 8, 16])

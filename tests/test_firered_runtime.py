@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.firered_runtime as firered_runtime
+import classcue.video_transcription.firered.runtime as firered_runtime
 
 
 @pytest.mark.parametrize("gpu, device, wheel_index", [
@@ -46,7 +46,7 @@ def test_runtime_install_uses_supported_index_and_isolated_python(tmp_path, monk
     assert "torchaudio==2.10.0" in calls[1]
     assert str(firered_runtime.runtime_python()) in calls[1]
     assert "kaldi_native_fbank" in calls[-1][-1]
-    assert "firered_transcriber" in calls[-1][-1]
+    assert "classcue.video_transcription.firered.transcriber" in calls[-1][-1]
     assert "FireRedVad" in calls[-1][-1]
     assert "FireRedAsr2System" in calls[-1][-1]
     if device == "cpu":

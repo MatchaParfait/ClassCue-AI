@@ -3,9 +3,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import classcue.qwen_transcriber as qwen_transcriber
-from classcue.qwen_silence import resolve_silence_skipping
-from classcue.transcriber import QwenWorker
+import classcue.video_transcription.qwen.transcriber as qwen_transcriber
+from classcue.video_transcription.qwen.silence import resolve_silence_skipping
+from classcue.video_transcription.transcriber import QwenWorker
 
 
 @pytest.mark.parametrize(("profile", "override", "expected"), [

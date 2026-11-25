@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from classcue.qwen_transcriber import (
+from classcue.video_transcription import hardware
+
+from classcue.video_transcription.qwen.transcriber import (
     QwenAlignmentError, aligned_segments, recover_aligned_segments,
 )
 
@@ -137,10 +139,10 @@ def test_worker_commits_valid_peer_and_reports_recovery_chunk(tmp_path, monkeypa
     import sys
     import wave
 
-    import classcue.qwen_loading as loading
-    import classcue.qwen_memory as memory
-    import classcue.qwen_resilience as qr
-    import classcue.qwen_transcriber as transcriber
+    import classcue.video_transcription.qwen.loading as loading
+    import classcue.video_transcription.memory as memory
+    import classcue.video_transcription.qwen.resilience as qr
+    import classcue.video_transcription.qwen.transcriber as transcriber
     from scripts import qwen_resilient_worker
 
     class CudaOOM(RuntimeError):
@@ -173,7 +175,7 @@ def test_worker_commits_valid_peer_and_reports_recovery_chunk(tmp_path, monkeypa
     monkeypatch.setattr(transcriber, "_checkpoint_reader", nullcontext)
     monkeypatch.setattr(loading, "model_loading", lambda _: nullcontext({}))
     monkeypatch.setattr(memory, "memory_snapshot", lambda: {})
-    monkeypatch.setattr(qr, "gpu_free_mib", lambda: 7000)
+    monkeypatch.setattr(hardware, "gpu_free_mib", lambda: 7000)
     path = tmp_path / "timeline.wav"
     with wave.open(str(path), "wb") as source:
         source.setparams((1, 2, 16000, 0, "NONE", "not compressed"))

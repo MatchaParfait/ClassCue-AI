@@ -26,7 +26,7 @@ def run_alignment(request, directory, *, read_audio=read_audio_window, recognize
                   should_stop=lambda: False):
     import numpy as np
     from classcue.processing_control import ProcessingCancelled
-    from classcue.transcriber import asr_session, transcribe_audio
+    from classcue.video_transcription.transcriber import asr_session, transcribe_audio
 
     if recognize is None:
         recognize = lambda path: transcribe_audio(

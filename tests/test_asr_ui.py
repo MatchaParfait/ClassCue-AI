@@ -1,7 +1,7 @@
 from streamlit.testing.v1 import AppTest
 import pytest
 
-import classcue.asr_models as asr_models
+import classcue.video_transcription.models as asr_models
 import classcue.asr_ui as asr_ui
 from classcue.core import TranscriptSegment
 import classcue.app_storage as app_storage
@@ -103,7 +103,7 @@ def test_nano_removed_from_streamlit_without_retirement_notice_or_file_changes(t
 
 @pytest.mark.parametrize("available", [False, True])
 def test_paraformer_streamlit_devices_follow_cuda_availability(tmp_path, monkeypatch, available):
-    import classcue.paraformer_runtime as paraformer_runtime
+    import classcue.video_transcription.paraformer.runtime as paraformer_runtime
 
     monkeypatch.setattr(asr_models, "SETTINGS_PATH", tmp_path / "asr.json")
     monkeypatch.setattr(asr_ui, "paraformer_cuda_status", lambda: {
