@@ -54,6 +54,8 @@ export function StudyCoursesPage({ active = true, scope = "default", libraryId =
     cache.invalidateQueries({ queryKey: ["study-courses", scope] }),
     cache.invalidateQueries({ queryKey: ["study-course-folders", scope] }),
     cache.invalidateQueries({ queryKey: ["study-unassigned", scope] }),
+    cache.invalidateQueries({ queryKey: ["library-undo-latest"] }),
+    cache.invalidateQueries({ queryKey: ["library-redo-latest"] }),
   ]); };
   const navigateWithin = (values: Record<string, string>) =>
     setParams(values, { replace: true, state: location.state });

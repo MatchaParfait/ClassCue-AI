@@ -332,7 +332,7 @@ describe("library layout undo", () => {
     undoKey();
     undoKey();
     expect(dragEvent("dragstart", card("video-2")).defaultPrevented).toBe(true);
-    expect(undoLibraryEdit).toHaveBeenCalledTimes(1);
+    await until(() => expect(undoLibraryEdit).toHaveBeenCalledTimes(1));
     expect(moveVideoToFolder).toHaveBeenCalledTimes(1);
     await act(async () => finish(await restore()));
     await until(() => expect(rootVideoOrder()).toEqual(["video-1", "video-2"]));
@@ -508,7 +508,11 @@ describe("in-app recycle confirmation", () => {
   it("submits only once, keeps the dialog open while pending and preserves Ctrl+Z undo", async () => {
     let finish!: () => void;
     vi.mocked(deleteVideo).mockImplementation(() => new Promise(resolve => {
-      finish = () => resolve({ operation_id: "trash", kind: "video", videos: 1, folders: 0 });
+      finish = () => {
+        const entry = { operation_id: "trash", kind: "video" as const, videos: 1, folders: 0 };
+        vi.mocked(getLatestLibraryUndo).mockResolvedValue(entry);
+        resolve(entry);
+      };
     }));
     openVideo();
     const confirm = button("移入回收站");
@@ -530,6 +534,7 @@ describe("in-app recycle confirmation", () => {
     }
     expect(undoLibraryEdit).not.toHaveBeenCalled();
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(undoLibraryEdit).toHaveBeenCalledWith("trash"));
     expect(undoLibraryEdit).toHaveBeenCalledTimes(1);
   });
 

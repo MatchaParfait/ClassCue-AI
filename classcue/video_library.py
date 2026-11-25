@@ -138,7 +138,11 @@ def recover_managed_rename(store: VideoStore) -> None:
         _recover_managed_rename(store)
 
 
-def rename_managed_video(store: VideoStore, video_id: int, filename: str, library_dir: Path) -> Path | None:
+def rename_managed_video(
+    store: VideoStore, video_id: int, filename: str, library_dir: Path, *,
+    record_undo: bool = False, expected: dict | None = None, display_name: str | None = None,
+    finish_edit: Callable | None = None,
+) -> Path | None:
     """Rename a managed recording in place, compensating if the database commit fails."""
     library_dir = asr_storage.validate_directory(str(library_dir))
     with FileLock(str(Path(store.path).parent / "video-library.lock"), timeout=30):
@@ -146,6 +150,10 @@ def rename_managed_video(store: VideoStore, video_id: int, filename: str, librar
         video = store.get_video(video_id)
         if video is None:
             raise ValueError("视频不存在")
+        history_fields = ("video_path", "content_hash", "filename", "display_name")
+        previous = {key: video[key] for key in history_fields}
+        if expected is not None and previous != expected:
+            raise ValueError("视频名称、位置或身份已变化，已保留当前文件")
         source = Path(video["video_path"]).absolute()
         if source.parent != library_dir / video["content_hash"]:
             return None
@@ -158,7 +166,7 @@ def rename_managed_video(store: VideoStore, video_id: int, filename: str, librar
         target = source.with_name(name)
         if name == source.name:
             return source
-        if target != source and target.exists():
+        if target != source and os.path.lexists(target):
             raise ValueError("视频库中已存在同名文件，未覆盖任何文件")
         intermediate = source.with_name(f".rename-{uuid4().hex}.tmp")
         _save_rename_journal(store, {
@@ -170,7 +178,7 @@ def rename_managed_video(store: VideoStore, video_id: int, filename: str, librar
             with store.connect() as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 current = connection.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
-                if current is None or current["video_path"] != video["video_path"] or current["content_hash"] != digest:
+                if current is None or any(current[key] != previous[key] for key in history_fields):
                     raise ValueError("视频记录已变化，请重新读取后再改名")
                 if target == source:
                     source.rename(intermediate)
@@ -185,11 +193,20 @@ def rename_managed_video(store: VideoStore, video_id: int, filename: str, librar
                 after = target.stat()
                 if video_pipeline._file_identity(before)[:-1] != video_pipeline._file_identity(after)[:-1]:
                     raise ValueError("视频在改名期间发生变化，请重新导入")
+                next_display_name = target.stem if display_name is None else display_name
                 connection.execute(
                     """UPDATE videos SET video_path = ?, filename = ?, display_name = ?,
                        source_size = ?, source_mtime_ns = ? WHERE id = ?""",
-                    (str(target), target.name, target.stem, after.st_size, after.st_mtime_ns, video_id),
+                    (str(target), target.name, next_display_name, after.st_size, after.st_mtime_ns, video_id),
                 )
+                if finish_edit is not None:
+                    finish_edit(connection)
+                elif record_undo:
+                    store._library_edits.record_edit(connection, "rename_video", {
+                        "id": video_id, "before": previous,
+                        "after": {**previous, "video_path": str(target), "filename": target.name,
+                                  "display_name": next_display_name},
+                    })
         except BaseException:
             if moved:
                 target.rename(source)
@@ -379,7 +396,7 @@ def register_managed_video(
             if existing and not rename:
                 original_folder = existing["source_folder"]
             store.update_video_file(video_id, path, source_folder=original_folder,
-                                    preserve_names=bool(existing and not rename))
+                                    preserve_names=bool(existing and not rename), file_restored=restored)
             if on_registered:
                 on_registered(video_id)
         except Exception:

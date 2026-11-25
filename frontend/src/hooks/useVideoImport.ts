@@ -71,7 +71,7 @@ class VideoImportController {
   }
 
   private refreshLibrary() {
-    for (const key of ["videos", "library", "library-status"]) {
+    for (const key of ["videos", "library", "library-status", "library-undo-latest", "library-redo-latest"]) {
       void this.queryClient.invalidateQueries({ queryKey: [key] });
     }
   }

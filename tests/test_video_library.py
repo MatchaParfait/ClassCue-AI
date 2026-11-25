@@ -53,6 +53,43 @@ def move(library, filename=None):
     return register_managed_video(store, source, root.parent / "temporary_audio", root, filename)
 
 
+def test_import_clears_redo_only_on_real_change_and_does_not_enter_history(library):
+    store, _, _, client = library
+    video_id, _, _, _ = move(library)
+    client.post("/api/folders", json={"name": "History"}).raise_for_status()
+    client.post("/api/library/undo").raise_for_status()
+    redo = client.get("/api/library/redo/latest").json()
+    assert redo["kind"] == "create_folder"
+    duplicate = client.post("/api/videos/upload", params={"filename": "duplicate.mp4"}, content=b"video fixture")
+    assert duplicate.json()["video_id"] == video_id
+    assert client.get("/api/library/redo/latest").json() == redo
+
+    created = client.post("/api/videos/upload", params={"filename": "new.mp4"}, content=b"another video")
+    created.raise_for_status()
+    assert client.get("/api/library/redo/latest").json() is None
+    assert client.get("/api/library/undo/latest").json() is None
+    assert store.get_video(created.json()["video_id"]) is not None
+
+
+def test_undo_managed_rename_preserves_conflicting_file_and_video_identity(library):
+    store, _, _, client = library
+    video_id, path, _, _ = move(library)
+    client.patch(f"/api/videos/{video_id}/filename", json={"filename": "renamed.mp4"}).raise_for_status()
+    renamed = path.with_name("renamed.mp4")
+    path.write_bytes(b"unrelated file")
+    latest = client.get("/api/library/undo/latest").json()
+    assert latest["kind"] == "rename_video"
+    assert client.post("/api/library/undo").status_code == 409
+    assert client.get("/api/library/undo/latest").json() == latest
+    assert path.read_bytes() == b"unrelated file"
+    assert renamed.read_bytes() == b"video fixture"
+    path.unlink()
+    client.post("/api/library/undo").raise_for_status()
+    assert store.get_video(video_id)["video_path"] == str(path)
+    client.post("/api/library/redo").raise_for_status()
+    assert store.get_video(video_id)["video_path"] == str(renamed)
+
+
 # 移动入库：校验库内路径、文件内容和登记结果，并确认视频读取接口能返回入库后的字节。
 def test_import_moves_verified_bytes_and_serves_library_file(library):
     store, source, root, client = library

@@ -292,6 +292,8 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
       setFormError(null);
       setNotice(video.storage_warning || "文件名已修改");
       setEditingFilename(false);
+      void queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] });
+      void queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] });
       void queryClient.invalidateQueries({ queryKey: ["videos"] });
       void queryClient.invalidateQueries({ queryKey: ["process", "video", video.id] });
       void queryClient.invalidateQueries({ queryKey: ["study", "video", video.id] });

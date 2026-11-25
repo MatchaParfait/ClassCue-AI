@@ -97,7 +97,7 @@ def router(provider, jobs=None):
     @routes.put("/api/study-courses/{course_id}/folder")
     @boundary
     def bind_course(course_id: str, payload: CourseBindingPayload):
-        return courses().bind(course_id, payload.folder_id)
+        return courses().bind(course_id, payload.folder_id, record_undo=True)
 
     @routes.get("/api/study-courses/{course_id}/video-questions")
     @boundary

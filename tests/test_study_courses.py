@@ -39,6 +39,30 @@ def document_question(courses, course=None):
     return doc, question
 
 
+def test_course_binding_undo_preserves_course_identity_and_later_bindings(courses):
+    store = courses.store
+    original = store.create_folder("Original")
+    destination = store.create_folder("Destination")
+    course = courses.create(folder_id=original)
+    document, _ = document_question(courses, course["id"])
+    with TestClient(create_app(store)) as client:
+        endpoint = f"/api/study-courses/{course['id']}/folder"
+        client.put(endpoint, json={"folder_id": destination}).raise_for_status()
+        assert courses.course(course["id"])["folder_id"] == destination
+        client.post("/api/library/undo").raise_for_status()
+        assert courses.course(course["id"])["folder_id"] == original
+        client.post("/api/library/redo").raise_for_status()
+
+        other = courses.create(folder_id=original)
+        head = client.get("/api/library/undo/latest").json()
+        blocked = client.post("/api/library/undo")
+        assert blocked.status_code == 409
+        assert client.get("/api/library/undo/latest").json() == head
+        assert courses.course(course["id"])["folder_id"] == destination
+        assert courses.course(other["id"])["folder_id"] == original
+        assert StudyMaterialStore(store).document(document["id"])["course_id"] == course["id"]
+
+
 def video_question(courses, tmp_path, folder_id):
     path = tmp_path / "synthetic.mp4"
     path.write_bytes(b"synthetic video")

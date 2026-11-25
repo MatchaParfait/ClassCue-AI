@@ -53,10 +53,16 @@ class StudyCourseStore:
             course_id = course_identity.create(db, folder_id=folder_id, name=name)
         return self.course(course_id)
 
-    def bind(self, course_id, folder_id):
+    def bind(self, course_id, folder_id, *, record_undo=False):
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            edits = self.store._library_edits
+            before = edits.course_binding(db, course_id) if record_undo else None
             course_identity.bind(db, course_id, folder_id)
+            if record_undo:
+                after = edits.course_binding(db, course_id)
+                if before != after:
+                    edits.record_edit(db, "course_binding", {"id": course_id, "before": before, "after": after})
             # Roll back the binding if the materials response cannot be built.
             return self._course_with_counts(db, course_id)
 

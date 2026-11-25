@@ -24,6 +24,8 @@ export interface PlayerTimeline {
 interface VideoPanelProps {
   headingAction?: ReactNode;
   onSecondaryRemoved?: () => void;
+  onSaveSecondarySetting?: (id: number, change: import("../api/client").SecondarySetting) => Promise<SecondaryView>;
+  replayedSecondary?: { view: SecondaryView };
   video: Video;
   subtitles: Subtitle[];
   videoId: number;
@@ -70,7 +72,8 @@ function readSubtitlePreferences() {
 }
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
-  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange, headingAction, onSecondaryRemoved }: VideoPanelProps) {
+  studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange,
+  headingAction, onSecondaryRemoved, onSaveSecondarySetting, replayedSecondary }: VideoPanelProps) {
   const shortcuts = useShortcuts();
   const headingRef = useRef<HTMLDivElement>(null);
   useEntryMotion(headingRef, { duration: .14 });
@@ -243,6 +246,12 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
     secondaryDuration.current = view?.duration_ms ? view.duration_ms / 1000 : 0;
     setSecondary(view);
   };
+
+  const replaySecondaryRef = useRef(changeSecondary);
+  replaySecondaryRef.current = changeSecondary;
+  useEffect(() => {
+    if (replayedSecondary) replaySecondaryRef.current(replayedSecondary.view);
+  }, [replayedSecondary]);
 
   useEffect(() => {
     const audio = primaryAudioRef.current;
@@ -906,7 +915,8 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
         </details>
         <SecondaryViewControl videoId={videoId} demo={demo} secondary={secondary} active={secondaryActive}
           switching={switching || duration <= 0} onChange={changeSecondary} onBeforeRemove={detachSecondaryBeforeRemoval}
-          onRemoved={onSecondaryRemoved} onSwitch={() => switchSource(!secondaryActive)} />
+          onRemoved={onSecondaryRemoved} onSaveSetting={onSaveSecondarySetting}
+          onSwitch={() => switchSource(!secondaryActive)} />
       </div>
     </section>
   );

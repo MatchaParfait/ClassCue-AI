@@ -316,9 +316,11 @@ export async function getLatestRecycleBin(): Promise<RecycleBinResult | null> {
 
 export interface LibraryUndoEntry {
   operation_id: string;
-  kind: "video" | "folder" | "move_video" | "move_folder" | "reorder";
+  kind: "video" | "folder" | "move_video" | "move_folder" | "reorder" | "create_folder" | "rename_folder"
+    | "rename_video" | "course_binding" | "secondary_binding";
   videos?: number;
   folders?: number;
+  folder_id?: number;
   parent_id?: number | null;
   warnings?: string[];
   ordered_items?: Array<{ type: "folder" | "video"; id: number }>;
@@ -328,15 +330,22 @@ export async function getLatestLibraryUndo(): Promise<LibraryUndoEntry | null> {
   return request<LibraryUndoEntry | null>("/api/library/undo/latest");
 }
 
-export async function undoLibraryEdit(): Promise<LibraryUndoEntry> {
-  return request<LibraryUndoEntry>("/api/library/undo", { method: "POST" });
+export async function undoLibraryEdit(operationId?: string): Promise<LibraryUndoEntry> {
+  return request<LibraryUndoEntry>("/api/library/undo", libraryReplayRequest(operationId));
 }
 export async function getLatestLibraryRedo(): Promise<LibraryUndoEntry | null> {
   return request<LibraryUndoEntry | null>("/api/library/redo/latest");
 }
 
-export async function redoLibraryEdit(): Promise<LibraryUndoEntry> {
-  return request<LibraryUndoEntry>("/api/library/redo", { method: "POST" });
+export async function redoLibraryEdit(operationId?: string): Promise<LibraryUndoEntry> {
+  return request<LibraryUndoEntry>("/api/library/redo", libraryReplayRequest(operationId));
+}
+
+function libraryReplayRequest(operationId?: string): RequestInit {
+  return operationId ? {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ operation_id: operationId }),
+  } : { method: "POST" };
 }
 
 export async function moveVideoToFolder(videoId: number, folderId: number | null, previousOrder?: LibraryOrderItem[]): Promise<Video> {
@@ -1052,6 +1061,21 @@ export function setSecondaryViewAudio(videoId: number, usePrimaryAudio: boolean)
   return request(`/api/videos/${videoId}/secondary-view`, {
     method: "PATCH", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ use_primary_audio: usePrimaryAudio }),
+  });
+}
+
+export type SecondarySetting =
+  | { kind: "secondary_offset"; previous: number; next: number }
+  | { kind: "secondary_audio"; previous: boolean; next: boolean };
+
+export function changeSecondarySetting(videoId: number, secondaryId: number, change: SecondarySetting, undo = false): Promise<SecondaryView> {
+  const expected = undo ? change.next : change.previous;
+  const value = undo ? change.previous : change.next;
+  return request(`/api/videos/${videoId}/secondary-view`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expected_video_id: secondaryId, ...(change.kind === "secondary_offset"
+      ? { expected_offset_ms: expected, offset_ms: value }
+      : { expected_use_primary_audio: expected, use_primary_audio: value }) }),
   });
 }
 

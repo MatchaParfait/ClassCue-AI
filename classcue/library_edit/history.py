@@ -23,6 +23,14 @@ class LibraryEdits:
     def __init__(self, store: VideoStore) -> None:
         self.store = store
         self.recovery = recovery.FileRecovery(store)
+        self._session_floor = 0
+
+    def begin_session(self) -> None:
+        """Hide earlier shortcut history while keeping recovery and recycle records."""
+        with self.connect() as connection:
+            self._session_floor = connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) FROM library_undo_history"
+            ).fetchone()[0]
 
     def connect(self) -> sqlite3.Connection:
         return self.store.connect()
@@ -239,12 +247,13 @@ class LibraryEdits:
                         raise ValueError("文件夹不存在")
                 expected = None
                 if redo_operation_id:
-                    latest = connection.execute(
-                        "SELECT * FROM library_redo_history ORDER BY sequence DESC LIMIT 1"
-                    ).fetchone()
+                    latest = self._history_head(connection, True)
                     if latest is None or latest["operation_id"] != redo_operation_id:
                         raise ValueError("重做记录已更新，请刷新后重试")
-                    expected = json.loads(latest["payload_json"])
+                    redo_row = connection.execute(
+                        "SELECT payload_json FROM library_redo_history WHERE operation_id = ?", (redo_operation_id,),
+                    ).fetchone()
+                    expected = json.loads(redo_row["payload_json"])
                     if folder_ids:
                         expected_ids = set(folder_ids)
                         current_ids = {item["id"] for folder_id in folder_ids
@@ -262,9 +271,12 @@ class LibraryEdits:
                         raise ValueError("视频的副视角或文件夹归属已变化，无法重做删除；原记录已保留")
                     video_ids = actual
                 if secondary_owner_id is not None and not video_ids:
-                    # A shared or ordinary video stays where it is. Keep other
-                    # owners and the redo stack intact for an unlink-only edit.
-                    connection.execute("DELETE FROM video_secondary_views WHERE video_id = ?", (secondary_owner_id,))
+                    before = self.secondary_binding(connection, secondary_owner_id)
+                    if before is not None:
+                        connection.execute("DELETE FROM video_secondary_views WHERE video_id = ?", (secondary_owner_id,))
+                        self.record_edit(connection, "secondary_binding", {
+                            "id": secondary_owner_id, "before": before, "after": None,
+                        })
                     return {"removed": True}
                 if before_recycle is not None:
                     before_recycle()
@@ -719,6 +731,17 @@ class LibraryEdits:
             positions.append({"type": kind, **dict(row)})
         return positions
 
+    @staticmethod
+    def clear_redo(connection: sqlite3.Connection) -> None:
+        connection.execute("DELETE FROM library_redo_history")
+
+    def record_edit(self, connection: sqlite3.Connection, kind: str, payload: dict) -> None:
+        self.clear_redo(connection)
+        connection.execute(
+            "INSERT INTO library_undo_history(operation_id, kind, payload_json) VALUES (?, ?, ?)",
+            (uuid.uuid4().hex, kind, json.dumps(payload, ensure_ascii=False)),
+        )
+
     def record_library_layout(
         self, connection: sqlite3.Connection, kind: str, before: list[dict[str, object]],
         visible_order: list[dict[str, object]],
@@ -726,14 +749,10 @@ class LibraryEdits:
         after = self.library_positions(connection, [(item["type"], item["id"]) for item in before])
         if before == after and (not before or visible_order == self.library_directory_order(connection, before[0]["parent_id"])):
             return
-        connection.execute("DELETE FROM library_redo_history")
-        connection.execute(
-            "INSERT INTO library_undo_history(operation_id, kind, payload_json) VALUES (?, ?, ?)",
-            (uuid.uuid4().hex, kind, json.dumps({
-                "before": before, "after": after, "visible_order": visible_order,
-                "after_order": self.library_directory_order(connection, after[0]["parent_id"]),
-            })),
-        )
+        self.record_edit(connection, kind, {
+            "before": before, "after": after, "visible_order": visible_order,
+            "after_order": self.library_directory_order(connection, after[0]["parent_id"]),
+        })
 
     @staticmethod
     def library_directory_order(connection: sqlite3.Connection, parent_id: int | None) -> list[dict[str, object]]:
@@ -766,11 +785,7 @@ class LibraryEdits:
 
     def _latest_library_history(self, *, redo=False) -> dict[str, object] | None:
         with self.connect() as connection:
-            row = connection.execute(
-                "SELECT h.* FROM library_undo_history h JOIN library_redo_history r USING(operation_id) "
-                "ORDER BY r.sequence DESC LIMIT 1" if redo else
-                "SELECT * FROM library_undo_history WHERE undone_at IS NULL ORDER BY sequence DESC LIMIT 1"
-            ).fetchone()
+            row = self._history_head(connection, redo)
             if row is None:
                 return None
             result = {"operation_id": row["operation_id"], "kind": row["kind"]}
@@ -782,30 +797,185 @@ class LibraryEdits:
                 result.update(videos=len(payload.get("videos", [])), folders=len(payload.get("folders", [])))
             return result
 
+    def _history_head(self, connection: sqlite3.Connection, redo: bool) -> sqlite3.Row | None:
+        query = (
+            "SELECT h.* FROM library_undo_history h JOIN library_redo_history r USING(operation_id) "
+            "WHERE h.sequence > ? ORDER BY r.sequence DESC LIMIT 1" if redo else
+            "SELECT * FROM library_undo_history WHERE undone_at IS NULL AND sequence > ? "
+            "ORDER BY sequence DESC LIMIT 1"
+        )
+        return connection.execute(query, (self._session_floor,)).fetchone()
+
+    @staticmethod
+    def _advance_edit(connection: sqlite3.Connection, operation_id: str, redo: bool) -> None:
+        connection.execute(
+            ("UPDATE library_undo_history SET undone_at = NULL WHERE operation_id = ?" if redo else
+             "UPDATE library_undo_history SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?"),
+            (operation_id,),
+        )
+        if redo:
+            connection.execute("DELETE FROM library_redo_history WHERE operation_id = ?", (operation_id,))
+        else:
+            connection.execute(
+                "INSERT OR REPLACE INTO library_redo_history(operation_id) VALUES (?)", (operation_id,),
+            )
+
+    def _apply_folder_edit(self, connection: sqlite3.Connection, kind: str, payload: dict, redo: bool) -> None:
+        folder_id = payload["id"]
+        current = connection.execute("SELECT * FROM video_folders WHERE id = ?", (folder_id,)).fetchone()
+        if kind == "rename_folder":
+            expected, target = (payload["before"], payload["after"]) if redo else (payload["after"], payload["before"])
+            if current is None or current["name"] != expected:
+                raise ValueError("文件夹名称已变化，无法执行此操作")
+            connection.execute("UPDATE video_folders SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                               (target, folder_id))
+        elif redo:
+            parent = payload["parent_id"]
+            if current is not None or (parent is not None and not connection.execute(
+                "SELECT 1 FROM video_folders WHERE id = ?", (parent,),
+            ).fetchone()):
+                raise ValueError("文件夹或上级目录已变化，无法重做新建")
+            self._insert_rows(connection, "video_folders", [payload])
+        else:
+            if current is None or any(current[key] != payload[key] for key in ("name", "parent_id")):
+                raise ValueError("文件夹已变化，无法撤销新建")
+            if connection.execute(
+                "SELECT 1 FROM video_folders WHERE parent_id = ? "
+                "UNION ALL SELECT 1 FROM videos WHERE library_folder_id = ? "
+                "UNION ALL SELECT 1 FROM study_courses WHERE folder_id = ? LIMIT 1", (folder_id,) * 3,
+            ).fetchone():
+                raise ValueError("文件夹已有内容或绑定课程，无法撤销新建")
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'material_collection_folders'"
+            ).fetchone() and connection.execute(
+                "SELECT 1 FROM material_collection_folders WHERE folder_id = ? LIMIT 1", (folder_id,)
+            ).fetchone():
+                raise ValueError("文件夹已关联复习资料，无法撤销新建")
+            connection.execute("DELETE FROM video_folders WHERE id = ?", (folder_id,))
+
+    @staticmethod
+    def secondary_binding(connection: sqlite3.Connection, video_id: int) -> dict | None:
+        row = connection.execute(
+            "SELECT secondary_video_id, offset_ms, use_primary_audio FROM video_secondary_views WHERE video_id = ?",
+            (video_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    @staticmethod
+    def course_binding(connection: sqlite3.Connection, course_id: str) -> dict | None:
+        row = connection.execute("SELECT folder_id, name FROM study_courses WHERE id = ?", (course_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def _apply_binding_edit(self, connection: sqlite3.Connection, kind: str, payload: dict, redo: bool) -> None:
+        identity = payload["id"]
+        expected, target = (payload["before"], payload["after"]) if redo else (payload["after"], payload["before"])
+        if kind == "course_binding":
+            current = self.course_binding(connection, identity)
+            if current is None or current["folder_id"] != expected["folder_id"]:
+                raise ValueError("课程绑定已变化，已保留当前绑定")
+            folder_id = target["folder_id"]
+            if folder_id is None:
+                connection.execute("UPDATE study_courses SET folder_id = NULL, name = ? WHERE id = ?",
+                                   (target["name"], identity))
+            else:
+                from classcue.course_identity import bind
+                try:
+                    bind(connection, identity, folder_id)
+                except KeyError as error:
+                    raise ValueError("原课程文件夹不存在，已保留当前绑定") from error
+            return
+        current = self.secondary_binding(connection, identity)
+        if not connection.execute("SELECT 1 FROM videos WHERE id = ?", (identity,)).fetchone():
+            raise ValueError("主视频已不存在，无法恢复副视角关联")
+        if current != expected:
+            if current is not None and expected is not None and current["secondary_video_id"] == expected["secondary_video_id"]:
+                raise ValueError("副视角的偏移或音频设置后来有变化，已保留当前设置，无法还原这条关联")
+            raise ValueError("副视角关联后来有变化，已保留当前关联")
+        if target is None:
+            connection.execute("DELETE FROM video_secondary_views WHERE video_id = ?", (identity,))
+            return
+        video = connection.execute("SELECT video_path FROM videos WHERE id = ?", (target["secondary_video_id"],)).fetchone()
+        if video is None or not Path(video["video_path"]).is_file():
+            raise ValueError("副视角文件不可用，已保留当前关联")
+        connection.execute(
+            "INSERT INTO video_secondary_views(video_id, secondary_video_id, offset_ms, use_primary_audio) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(video_id) DO UPDATE SET secondary_video_id = excluded.secondary_video_id, "
+            "offset_ms = excluded.offset_ms, use_primary_audio = excluded.use_primary_audio",
+            (identity, target["secondary_video_id"], target["offset_ms"], target["use_primary_audio"]),
+        )
+
     def undo_latest_library_edit(
         self, trash_root: str | Path, slide_root: str | Path | None = None,
         *, redo: bool = False, before_file_changes: Callable[[], None] | None = None,
+        library_root: str | Path | None = None,
+        expected_operation_id: str | None = None,
     ) -> dict[str, object]:
         with self.recovery.lock():
             self.recovery.recover_locked(before_file_changes=before_file_changes)
+            with self.connect() as connection:
+                row = self._history_head(connection, redo)
+            if expected_operation_id is not None and (row is None or row["operation_id"] != expected_operation_id):
+                raise ValueError("这一步已不是最新操作，请查看当前撤销与重做记录")
+            if row is not None and row["kind"] == "rename_video":
+                return self._replay_video_rename(row, redo, library_root, before_file_changes)
             return self._undo_latest_library_edit_locked(
                 trash_root, slide_root, redo=redo, before_file_changes=before_file_changes,
+                expected_operation_id=expected_operation_id,
             )
+
+    def _replay_video_rename(self, row, redo, library_root, before_file_changes):
+        from classcue.video_library import rename_managed_video
+
+        if before_file_changes is not None:
+            before_file_changes()
+        payload = json.loads(row["payload_json"])
+        expected, target = (payload["before"], payload["after"]) if redo else (payload["after"], payload["before"])
+
+        def advance(connection):
+            head = self._history_head(connection, redo)
+            if head is None or head["operation_id"] != row["operation_id"]:
+                raise ValueError("历史记录已变化，请刷新后重试")
+            self._advance_edit(connection, row["operation_id"], redo)
+
+        if library_root is None:
+            raise ValueError("视频库路径不可用，无法恢复文件名")
+        try:
+            renamed = rename_managed_video(
+                self.store, payload["id"], target["filename"], Path(library_root),
+                expected=expected, display_name=target["display_name"], finish_edit=advance,
+            )
+        except OSError as error:
+            if getattr(error, "winerror", None) in {32, 33}:
+                raise ValueError("视频文件正在使用，请停止播放或关闭占用它的程序后重试") from error
+            raise
+        if renamed is None:
+            raise ValueError("视频位置已变化，无法恢复文件名")
+        return {"operation_id": row["operation_id"], "kind": "rename_video"}
 
     def _undo_latest_library_edit_locked(
         self, trash_root: str | Path, slide_root: str | Path | None, *, redo: bool,
-        before_file_changes: Callable[[], None] | None,
+        before_file_changes: Callable[[], None] | None, expected_operation_id: str | None = None,
     ) -> dict[str, object]:
         verb = "重做" if redo else "撤销"
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                "SELECT h.* FROM library_undo_history h JOIN library_redo_history r USING(operation_id) "
-                "ORDER BY r.sequence DESC LIMIT 1" if redo else
-                "SELECT * FROM library_undo_history WHERE undone_at IS NULL ORDER BY sequence DESC LIMIT 1"
-            ).fetchone()
+            row = self._history_head(connection, redo)
+            if expected_operation_id is not None and (row is None or row["operation_id"] != expected_operation_id):
+                raise ValueError("这一步已不是最新操作，请查看当前撤销与重做记录")
             if row is None:
                 raise ValueError("没有可重做的视频库操作" if redo else "没有可撤销的视频库操作")
+            if row["kind"] in {"create_folder", "rename_folder"}:
+                payload = json.loads(row["payload_json"])
+                self._apply_folder_edit(connection, row["kind"], payload, redo)
+                self._advance_edit(connection, row["operation_id"], redo)
+                return {"operation_id": row["operation_id"], "kind": row["kind"],
+                        "folder_id": payload["id"], "parent_id": payload.get("parent_id")}
+            if row["kind"] in {"secondary_binding", "course_binding"}:
+                self._apply_binding_edit(connection, row["kind"], json.loads(row["payload_json"]), redo)
+                self._advance_edit(connection, row["operation_id"], redo)
+                return {"operation_id": row["operation_id"], "kind": row["kind"]}
+            if row["kind"] == "rename_video":
+                raise ValueError("历史记录已变化，请刷新后重试")
             if row["kind"] not in {"video", "folder"}:
                 payload = json.loads(row["payload_json"])
                 before, after = (payload["after"], payload["before"]) if redo else (payload["before"], payload["after"])
@@ -832,17 +1002,7 @@ class LibraryEdits:
                         f"UPDATE {table} SET {parent} = ?, library_order = ? WHERE id = ?",
                         (item["parent_id"], item["library_order"], item["id"]),
                     )
-                connection.execute(
-                    ("UPDATE library_undo_history SET undone_at = NULL WHERE operation_id = ?" if redo else
-                     "UPDATE library_undo_history SET undone_at = CURRENT_TIMESTAMP WHERE operation_id = ?"),
-                    (row["operation_id"],),
-                )
-                if redo:
-                    connection.execute("DELETE FROM library_redo_history WHERE operation_id = ?", (row["operation_id"],))
-                else:
-                    connection.execute(
-                        "INSERT OR REPLACE INTO library_redo_history(operation_id) VALUES (?)", (row["operation_id"],),
-                    )
+                self._advance_edit(connection, row["operation_id"], redo)
                 parent_id = before[0]["parent_id"]
                 current_order = self.library_directory_order(connection, parent_id)
                 known = {(item["type"], item["id"]) for item in current_order}

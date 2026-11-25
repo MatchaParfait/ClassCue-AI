@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { AlertCircle, Bookmark, BookmarkPlus, CheckCircle2, LoaderCircle, PanelRightClose, PanelRightOpen, RotateCcw, X } from "lucide-react";
 import { useShortcuts, matchesShortcut, isShortcutInput, isUndoShortcut, isRedoShortcut } from "../shortcuts";
-import { getAnalysisRuns } from "../api/client";
+import { changeSecondarySetting, getAnalysisRuns, type SecondarySetting } from "../api/client";
 import { TopBar } from "../components/TopBar";
 import { useReviewTabs } from "../components/ReviewTabs";
 import { parseSearchSeek } from "../searchNavigation";
@@ -14,7 +14,7 @@ import { captureVideoFrame } from "../utils/captureVideoFrame";
 import { captureQuestionImage, getQuestionVisual, setQuestionImage, type ImageSelection,
   type QuestionVisual } from "../api/questionVisuals";
 import { useCreateManualQuestionMutation, useMarkerImportanceMutation, useMarkerJumpTimeMutation, useMarkerStatusMutation, useQuestionEmphasisMutation, useRenameManualQuestionMutation, useStudyData } from "../hooks/useStudyData";
-import type { Marker, MarkerImportance, MarkerMode, ReviewFilter, ReviewStatus } from "../types";
+import type { Marker, MarkerImportance, MarkerMode, ReviewFilter, ReviewStatus, SecondaryView } from "../types";
 import { canOpenReview, captureJumpTime, filterMarkers, formatTime, markerJumpTime } from "../utils";
 import { AnimatePresence, AnimatedPopup } from "../components/Motion";
 import { useStudyProgress } from "../studyProgress/useStudyProgress";
@@ -29,15 +29,18 @@ type ReviewChange =
   | { kind: "importance"; previous: MarkerImportance; next: MarkerImportance }
   | { kind: "emphasis"; previous: boolean | null; next: boolean | null }
   | { kind: "image"; previous: ImageSelection; next: ImageSelection };
-type ReviewUndoAction = { sequence: number; marker: Marker } & (
+type MarkerUndoAction = { sequence: number; marker: Marker } & (
   | { kind: "create"; previous: ReviewStatus }
   | { kind: "remove"; previous: ReviewStatus }
   | ReviewChange
 );
+type SecondaryUndoAction = { sequence: number; secondaryId: number } & SecondarySetting;
+type ReviewUndoAction = MarkerUndoAction | SecondaryUndoAction;
 const undoLabels: Record<ReviewUndoAction["kind"], string> = {
   create: "已新增手动题目", remove: "重点已移除", time: "已调整跳转时间",
   title: "已修改题目名称", importance: "已修改重要程度", emphasis: "已修改题目强调",
   image: "已修改题图",
+  secondary_offset: "已调整副视角偏移", secondary_audio: "已修改副视角音频",
 };
 const SIDEBAR_PREFERENCE_KEY = "classroom-review-sidebar-collapsed";
 
@@ -117,6 +120,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
   const imageSavingRef = useRef(false);
   const [imageSaving, setImageSaving] = useState(false);
   const undoingRef = useRef(false);
+  const [replayedSecondary, setReplayedSecondary] = useState<{ view: SecondaryView }>();
   const nextUndoSequence = useRef(0);
   const pendingEditsRef = useRef(0);
   const [pendingEdits, setPendingEdits] = useState(0);
@@ -302,6 +306,23 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
     }
   }, [publishQuestionImage, replaceUndoHistory]);
 
+  const saveSecondarySetting = useCallback(async (secondaryId: number, change: SecondarySetting) => {
+    if (undoingRef.current || creatingQuestionRef.current || changingStatusRef.current) throw new Error("正在保存，请稍后重试");
+    const sequence = ++nextUndoSequence.current;
+    pendingEditsRef.current += 1;
+    setPendingEdits(pendingEditsRef.current);
+    try {
+      const view = await changeSecondarySetting(videoId, secondaryId, change);
+      if (change.previous !== change.next) {
+        replaceUndoHistory([...undoHistoryRef.current, { sequence, secondaryId, ...change }]);
+      }
+      return view;
+    } finally {
+      pendingEditsRef.current -= 1;
+      setPendingEdits(pendingEditsRef.current);
+    }
+  }, [replaceUndoHistory, videoId]);
+
   const undoReviewAction = useCallback(async (redo = false) => {
     const action = (redo ? redoHistoryRef : undoHistoryRef).current.at(-1);
     if (!action || undoingRef.current || changingStatusRef.current || creatingQuestionRef.current
@@ -309,8 +330,22 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
     undoingRef.current = true;
     setUndoing(true);
     setJumpTimeError(null);
-    const marker = allMarkers.find(item => item.id === action.marker.id) ?? action.marker;
     try {
+      if (!("marker" in action)) {
+        const view = await changeSecondarySetting(videoId, action.secondaryId, action, !redo);
+        setReplayedSecondary({ view });
+        if (redo) {
+          replaceRedoHistory(redoHistoryRef.current.slice(0, -1));
+          replaceUndoHistory([...undoHistoryRef.current, action], true);
+        } else {
+          replaceUndoHistory(undoHistoryRef.current.slice(0, -1), true);
+          replaceRedoHistory([...redoHistoryRef.current, action]);
+        }
+        const label = action.kind === "secondary_offset" ? "副视角偏移调整" : "副视角音频调整";
+        setNotice(`已${redo ? "重做" : "撤销"}${label}`);
+        return;
+      }
+      const marker = allMarkers.find(item => item.id === action.marker.id) ?? action.marker;
       if (action.kind === "create" || action.kind === "remove") {
         await markerMutation.mutateAsync({ marker, status: redo
           ? action.kind === "create" ? action.marker.review_status : "excluded"
@@ -347,7 +382,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
       undoingRef.current = false;
       setUndoing(false);
     }
-  }, [allMarkers, markerMutation.mutateAsync, applyChange, replaceUndoHistory, replaceRedoHistory]);
+  }, [allMarkers, markerMutation.mutateAsync, applyChange, replaceUndoHistory, replaceRedoHistory, videoId]);
 
   const moveToMarker = useCallback((direction: -1 | 1) => {
     const index = visibleMarkers.findIndex((marker) => marker.id === selectedMarkerId);
@@ -547,6 +582,8 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               videoRef={videoRef}
               timelineRef={timelineRef}
               headingAction={sidebarCollapsed ? sidebarToggle : undefined}
+              onSaveSecondarySetting={saveSecondarySetting}
+              replayedSecondary={replayedSecondary}
               onSecondaryRemoved={() => {
                 void queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] });
                 void queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] });

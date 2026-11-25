@@ -12,14 +12,20 @@ vi.mock("../api/client", () => ({
   getVideo: vi.fn(), getSubtitles: vi.fn(), getMarkers: vi.fn(), getAnalysisRuns: vi.fn(),
   getApiBaseUrl: () => "test-api",
   updateMarkerImportance: vi.fn(), updateMarkerJumpTime: vi.fn(), updateMarkerStatus: vi.fn(),
-  createManualQuestion: vi.fn(),
+  createManualQuestion: vi.fn(), changeSecondarySetting: vi.fn(),
 }));
 vi.mock("../components/TopBar", () => ({ TopBar: () => null }));
 vi.mock("../components/ReviewTabs", () => ({ useReviewTabs: () => ({ register: registerReview }) }));
 vi.mock("../components/VideoPanel", () => ({
-  VideoPanel: ({ videoRef, navigationSeek, headingAction }: {
+  VideoPanel: ({ videoRef, navigationSeek, headingAction, onSaveSecondarySetting, replayedSecondary }: {
     videoRef: RefObject<HTMLVideoElement>; navigationSeek?: { seconds: number }; headingAction?: ReactNode;
-  }) => <section>{headingAction}<video ref={videoRef} data-seek-seconds={navigationSeek?.seconds} /></section>,
+    onSaveSecondarySetting?: (id: number, change: api.SecondarySetting) => Promise<unknown>;
+    replayedSecondary?: { view: { offset_ms: number } };
+  }) => <section>{headingAction}<video ref={videoRef} data-seek-seconds={navigationSeek?.seconds}
+    data-replayed-offset={replayedSecondary?.view.offset_ms} />
+    <button type="button" onClick={() => void onSaveSecondarySetting?.(123, {
+      kind: "secondary_offset", previous: 100, next: 200,
+    })}>保存副视角偏移</button></section>,
 }));
 // Existing markers mean the sidebar does not mount RecallAnalysisPanel.
 vi.mock("../components/ReviewSidebar", () => ({
@@ -92,6 +98,26 @@ async function render(path = "/review/51") {
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+it("undoes and redoes a saved secondary offset through the review history", async () => {
+  vi.mocked(api.changeSecondarySetting).mockImplementation(async (_videoId, _secondaryId, change, undo) => ({
+    video_id: 123, filename: "camera.mp4", duration_ms: 3600000, offset_ms: Number(undo ? change.previous : change.next),
+  }));
+  await render();
+  const save = [...container.querySelectorAll("button")].find(button => button.textContent === "保存副视角偏移")!;
+  await act(async () => { save.click(); });
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
+  });
+  expect(api.changeSecondarySetting).toHaveBeenLastCalledWith(51, 123, expect.objectContaining({
+    kind: "secondary_offset", previous: 100, next: 200,
+  }), true);
+  expect(container.querySelector("video")?.dataset.replayedOffset).toBe("100");
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "y", code: "KeyY", ctrlKey: true, bubbles: true }));
+  });
+  expect(container.querySelector("video")?.dataset.replayedOffset).toBe("200");
+});
 
 it.each(["other-library", ""])("blocks a replay link from library %j without displaying or registering another video", async libraryId => {
   await render(`/review/51?start_ms=12345&library_id=${libraryId}`);

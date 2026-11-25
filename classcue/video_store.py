@@ -8,6 +8,8 @@ import sqlite3
 import os
 import stat
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
@@ -17,6 +19,8 @@ from classcue.library_search.literal import initialize_subtitle_search, search_s
 from classcue.bilibili_store import initialize_bilibili
 from classcue.course_identity import initialize as initialize_course_identity
 from classcue.library_edit.history import LibraryEdits
+
+_manual_import = ContextVar("manual_library_import", default=None)
 
 
 def source_directory_key(path: str | Path) -> str:
@@ -36,6 +40,18 @@ class VideoStore:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
         return connection
+
+    @contextmanager
+    def manual_library_import(self):
+        token = _manual_import.set(self)
+        try:
+            yield
+        finally:
+            _manual_import.reset(token)
+
+    def _import_changed(self, connection, changed: int = 1) -> None:
+        if changed and _manual_import.get() is self:
+            self._library_edits.clear_redo(connection)
 
     def _init_schema(self) -> None:
         with self.connect() as connection:
@@ -631,11 +647,13 @@ class VideoStore:
                 "INSERT INTO videos(content_hash, filename, display_name, video_path, source_folder, audio_path, duration_ms, source_size, source_mtime_ns, is_secondary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (content_hash, filename, display_name, video_path, source_folder, audio_path, duration_ms, source_size, source_mtime_ns, int(secondary_only)),
             )
+            self._import_changed(connection)
             return int(cursor.lastrowid)
 
     def promote_secondary_video(self, video_id: int) -> None:
         with self.connect() as connection:
-            connection.execute("UPDATE videos SET is_secondary = 0 WHERE id = ?", (video_id,))
+            changed = connection.execute("UPDATE videos SET is_secondary = 0 WHERE id = ? AND is_secondary != 0", (video_id,))
+            self._import_changed(connection, changed.rowcount)
 
     def get_video_by_path(self, video_path: str | Path) -> sqlite3.Row | None:
         resolved = str(Path(video_path).expanduser().resolve())
@@ -647,28 +665,37 @@ class VideoStore:
     ) -> None:
         resolved = str(Path(video_path).expanduser().resolve())
         with self.connect() as connection:
-            connection.execute(
+            changed = connection.execute(
                 """
                 UPDATE videos SET video_path = ?, source_folder = ?,
                     source_size = COALESCE(?, source_size),
                     source_mtime_ns = COALESCE(?, source_mtime_ns)
-                WHERE id = ?
+                WHERE id = ? AND (video_path IS NOT ? OR source_folder IS NOT ?
+                    OR source_size IS NOT COALESCE(?, source_size)
+                    OR source_mtime_ns IS NOT COALESCE(?, source_mtime_ns))
                 """,
-                (resolved, str(Path(resolved).parent), source_size, source_mtime_ns, video_id),
+                (resolved, str(Path(resolved).parent), source_size, source_mtime_ns, video_id,
+                 resolved, str(Path(resolved).parent), source_size, source_mtime_ns),
             )
+            self._import_changed(connection, changed.rowcount)
 
     def update_video_file(self, video_id: int, path: Path, *, source_folder: str | None = None,
-                          preserve_names: bool = False) -> None:
+                          preserve_names: bool = False, file_restored: bool = False) -> None:
         stat = path.stat()
         with self.connect() as connection:
-            connection.execute(
+            changed = connection.execute(
                 """UPDATE videos SET video_path = ?, filename = CASE WHEN ? THEN filename ELSE ? END,
                    display_name = CASE WHEN ? THEN display_name ELSE ? END,
                    source_size = ?, source_mtime_ns = ?,
-                   source_folder = COALESCE(?, source_folder) WHERE id = ?""",
+                   source_folder = COALESCE(?, source_folder) WHERE id = ? AND
+                   (video_path IS NOT ? OR (NOT ? AND (filename IS NOT ? OR display_name IS NOT ?))
+                    OR source_size IS NOT ? OR source_mtime_ns IS NOT ? OR
+                    source_folder IS NOT COALESCE(?, source_folder))""",
                 (str(path.resolve()), preserve_names, path.name, preserve_names, path.stem, stat.st_size, stat.st_mtime_ns,
-                 source_folder, video_id),
+                 source_folder, video_id, str(path.resolve()), preserve_names, path.name, path.stem,
+                 stat.st_size, stat.st_mtime_ns, source_folder),
             )
+            self._import_changed(connection, changed.rowcount or file_restored)
 
     def reset_video_content(
         self,
@@ -716,13 +743,17 @@ class VideoStore:
                     video_id,
                 ),
             )
+            self._import_changed(connection)
 
     def update_video_display_name(self, video_id: int, display_name: str) -> None:
         name = display_name.strip()
         if not name:
             raise ValueError("视频显示名称不能为空")
         with self.connect() as connection:
-            connection.execute("UPDATE videos SET display_name = ? WHERE id = ?", (name, video_id))
+            changed = connection.execute(
+                "UPDATE videos SET display_name = ? WHERE id = ? AND display_name IS NOT ?", (name, video_id, name),
+            )
+            self._import_changed(connection, changed.rowcount)
 
     def get_video(self, video_id: int) -> sqlite3.Row | None:
         with self.connect() as connection:
@@ -748,11 +779,15 @@ class VideoStore:
     # ``source_folder`` remains the actual filesystem parent.  These helpers
     # manage the logical library tree shown by the UI.
 
-    def create_folder(self, name: str, parent_id: int | None = None) -> int:
+    def begin_library_edit_session(self) -> None:
+        self._library_edits.begin_session()
+
+    def create_folder(self, name: str, parent_id: int | None = None, *, record_undo: bool = False) -> int:
         normalized = name.strip()
         if not normalized:
             raise ValueError("文件夹名称不能为空")
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             if parent_id is not None:
                 parent = connection.execute(
                     "SELECT id FROM video_folders WHERE id = ?", (int(parent_id),)
@@ -768,7 +803,11 @@ class VideoStore:
                 "INSERT INTO video_folders(name, parent_id, library_order) VALUES (?, ?, ?)",
                 (normalized, parent_id, int(next_order)),
             )
-            return int(cursor.lastrowid)
+            folder_id = int(cursor.lastrowid)
+            if record_undo:
+                folder = connection.execute("SELECT * FROM video_folders WHERE id = ?", (folder_id,)).fetchone()
+                self._library_edits.record_edit(connection, "create_folder", dict(folder))
+            return folder_id
 
     def get_folder(self, folder_id: int) -> sqlite3.Row | None:
         rows = self._folder_summaries("id = ?", (int(folder_id),))
@@ -868,17 +907,25 @@ class VideoStore:
                 (name, parent_id, order, key),
             ).lastrowid)
 
-    def update_folder(self, folder_id: int, name: str) -> None:
+    def update_folder(self, folder_id: int, name: str, *, record_undo: bool = False) -> None:
         normalized = name.strip()
         if not normalized:
             raise ValueError("文件夹名称不能为空")
         with self.connect() as connection:
-            updated = connection.execute(
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute("SELECT name FROM video_folders WHERE id = ?", (folder_id,)).fetchone()
+            if previous is None:
+                raise ValueError("文件夹不存在")
+            if previous["name"] == normalized:
+                return
+            connection.execute(
                 "UPDATE video_folders SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (normalized, int(folder_id)),
             )
-            if updated.rowcount == 0:
-                raise ValueError("文件夹不存在")
+            if record_undo:
+                self._library_edits.record_edit(connection, "rename_folder", {
+                    "id": folder_id, "before": previous["name"], "after": normalized,
+                })
 
     def set_folder_parent(
         self, folder_id: int, parent_id: int | None, *, record_undo: bool = False,
@@ -938,18 +985,40 @@ class VideoStore:
                 "WHERE s.video_id = ?", (video_id,),
             ).fetchone()
 
-    def set_secondary_view(self, video_id: int, secondary_video_id: int, offset_ms: int = 0) -> None:
+    def set_secondary_view(self, video_id: int, secondary_video_id: int, offset_ms: int = 0,
+                           *, record_undo: bool = False) -> None:
         if video_id == secondary_video_id:
             raise ValueError("副视角不能使用主视频本身，请选择另一个视频")
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            before = self._library_edits.secondary_binding(connection, video_id) if record_undo else None
             connection.execute(
                 "INSERT INTO video_secondary_views(video_id, secondary_video_id, offset_ms) VALUES (?, ?, ?) "
                 "ON CONFLICT(video_id) DO UPDATE SET secondary_video_id = excluded.secondary_video_id, "
                 "offset_ms = excluded.offset_ms", (video_id, secondary_video_id, offset_ms),
             )
+            if record_undo:
+                after = self._library_edits.secondary_binding(connection, video_id)
+                if before != after:
+                    self._library_edits.record_edit(connection, "secondary_binding", {
+                        "id": video_id, "before": before, "after": after,
+                    })
 
-    def set_secondary_view_offset(self, video_id: int, offset_ms: int | None, use_primary_audio: bool | None = None) -> None:
+    def set_secondary_view_offset(
+        self, video_id: int, offset_ms: int | None, use_primary_audio: bool | None = None, *,
+        expected_video_id: int | None = None, expected_offset_ms: int | None = None,
+        expected_use_primary_audio: bool | None = None,
+    ) -> None:
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._library_edits.secondary_binding(connection, video_id)
+            if current is None:
+                raise ValueError("尚未导入副视角视频")
+            if ((expected_video_id is not None and current["secondary_video_id"] != expected_video_id)
+                    or (expected_offset_ms is not None and current["offset_ms"] != expected_offset_ms)
+                    or (expected_use_primary_audio is not None
+                        and current["use_primary_audio"] != expected_use_primary_audio)):
+                raise RuntimeError("副视角设置已变化，已保留当前设置")
             if not connection.execute(
                 "UPDATE video_secondary_views SET offset_ms = COALESCE(?, offset_ms), "
                 "use_primary_audio = COALESCE(?, use_primary_audio) WHERE video_id = ?",
@@ -1002,10 +1071,12 @@ class VideoStore:
 
     def undo_latest_library_edit(
         self, trash_root: str | Path, slide_root: str | Path | None = None, *, redo: bool = False,
-        before_file_changes: Callable[[], None] | None = None,
+        before_file_changes: Callable[[], None] | None = None, library_root: str | Path | None = None,
+        expected_operation_id: str | None = None,
     ) -> dict[str, object]:
         return self._library_edits.undo_latest_library_edit(
-            trash_root, slide_root, redo=redo, before_file_changes=before_file_changes,
+            trash_root, slide_root, redo=redo, before_file_changes=before_file_changes, library_root=library_root,
+            expected_operation_id=expected_operation_id,
         )
 
     def set_video_folder(

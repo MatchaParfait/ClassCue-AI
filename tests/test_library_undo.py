@@ -40,6 +40,87 @@ def undo(client, kind):
     return response.json()
 
 
+def test_folder_edits_share_history_and_restart_hides_old_entries(library):
+    store, client, parent, videos, _ = library
+    created = client.post("/api/folders", json={"name": "New folder"})
+    assert created.status_code == 201, created.text
+    folder = created.json()["id"]
+    client.post(f"/api/videos/{videos[0]}/folder", json={"folder_id": parent}).raise_for_status()
+    client.patch(f"/api/folders/{folder}", json={"name": "Renamed"}).raise_for_status()
+    undo(client, "rename_folder")
+    assert store.get_folder(folder)["name"] == "New folder"
+    undo(client, "move_video")
+    assert store.get_video(videos[0])["library_folder_id"] is None
+    undo(client, "create_folder")
+    assert store.get_folder(folder) is None
+    redo(client, "create_folder")
+    assert store.get_folder(folder)["name"] == "New folder"
+
+    client.patch(f"/api/folders/{folder}", json={"name": "Another name"}).raise_for_status()
+    undo(client, "rename_folder")
+    assert client.get("/api/library/redo/latest").json()["kind"] == "rename_folder"
+
+
+def test_reopening_application_hides_previous_shortcut_history(tmp_path):
+    database = tmp_path / "project.db"
+    store = VideoStore(database)
+    with TestClient(create_app(store)) as client:
+        created = client.post("/api/folders", json={"name": "Saved folder"})
+        created.raise_for_status()
+        folder = created.json()["id"]
+        client.patch(f"/api/folders/{folder}", json={"name": "Another name"}).raise_for_status()
+        undo(client, "rename_folder")
+        assert client.get("/api/library/undo/latest").json()["kind"] == "create_folder"
+        assert client.get("/api/library/redo/latest").json()["kind"] == "rename_folder"
+
+    reopened = VideoStore(database)
+    with TestClient(create_app(reopened)) as client:
+        assert client.get("/api/library/undo/latest").json() is None
+        assert client.get("/api/library/redo/latest").json() is None
+        assert client.post("/api/library/undo").status_code == 409
+        assert client.post("/api/library/redo").status_code == 409
+        client.patch(f"/api/folders/{folder}", json={"name": "New session"}).raise_for_status()
+        undo(client, "rename_folder")
+    assert reopened.get_folder(folder)["name"] == "Saved folder"
+
+
+def test_restoring_an_old_recycle_entry_does_not_hide_current_session_redo(library):
+    store, client, _, videos, _ = library
+    client.delete(f"/api/videos/{videos[0]}").raise_for_status()
+    store.begin_library_edit_session()
+    client.delete(f"/api/videos/{videos[1]}").raise_for_status()
+    current = undo(client, "video")
+    client.post("/api/recycle-bin/undo").raise_for_status()
+    assert store.get_video(videos[0]) is not None
+    assert client.get("/api/library/redo/latest").json()["operation_id"] == current["operation_id"]
+    redo(client, "video")
+    assert store.get_video(videos[0]) is not None
+    assert store.get_video(videos[1]) is None
+
+
+def test_undo_create_does_not_remove_new_folder_contents(library):
+    store, client, _, videos, _ = library
+    response = client.post("/api/folders", json={"name": "New folder"})
+    folder = response.json()["id"]
+    store.set_video_folder(videos[0], folder)
+    latest = client.get("/api/library/undo/latest").json()
+    assert client.post("/api/library/undo").status_code == 409
+    assert client.get("/api/library/undo/latest").json() == latest
+    assert store.get_video(videos[0])["library_folder_id"] == folder
+
+
+def test_retry_of_an_old_undo_does_not_undo_a_newer_edit(library):
+    store, client, folder, _, _ = library
+    created = client.post("/api/folders", json={"name": "New folder"})
+    created.raise_for_status()
+    old = client.get("/api/library/undo/latest").json()
+    client.patch(f"/api/folders/{folder}", json={"name": "New name"}).raise_for_status()
+    result = client.post("/api/library/undo", json={"operation_id": old["operation_id"]})
+    assert result.status_code == 409
+    assert store.get_folder(folder)["name"] == "New name"
+    assert store.get_folder(created.json()["id"]) is not None
+
+
 def test_mixed_move_order_and_delete_undo_in_persisted_reverse_order(library):
     store, client, folder, videos, _ = library
     original = positions(store)

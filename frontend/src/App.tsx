@@ -437,7 +437,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
   const [createBusy, setCreateBusy] = useState(false);
   const creatingFolder = useRef(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [operationError, setOperationError] = useState<{ text: string; retry: () => void } | null>(null);
+  const [operationError, setOperationError] = useState<{ text: string; retry?: () => void } | null>(null);
   const [trashBusyKey, setTrashBusyKey] = useState<string | null>(null);
   const [recycleTarget, setRecycleTarget] = useState<
     { kind: "video"; video: Video } | { kind: "folder"; folder: VideoLibraryFolder } | null
@@ -849,6 +849,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         folderOrders: folder.parentId ? { ...state.folderOrders,
           [folder.parentId]: [...(state.folderOrders[folder.parentId] ?? []), folderKey(folder)] } : state.folderOrders }));
       void queryClient.invalidateQueries({ queryKey: ["library"] });
+      void queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] });
+      void queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] });
+      setOperationError(null);
       setNewFolderName("");
       setIsCreatingFolder(false);
       setNotice(`已创建文件夹“${name}”`);
@@ -937,7 +940,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         ...state,
         folders: state.folders.map((folder) => folder.id === renamingFolder.id ? { ...folder, name } : folder),
       }));
-      if (apiId !== null) await queryClient.invalidateQueries({ queryKey: ["library"] });
+      if (apiId !== null) await Promise.all(["library", "library-undo-latest", "library-redo-latest", "study-courses"]
+        .map(key => queryClient.invalidateQueries({ queryKey: [key] })));
+      setOperationError(null);
       setRenamingFolder(null);
       setNotice(`文件夹已重命名为“${name}”`);
     } catch (error) {
@@ -963,7 +968,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         current?.map((video) => video.id === savedVideo.id ? savedVideo : video));
       for (const queryKey of [
         ["videos"], ["library"], ["process", "video", savedVideo.id], ["study", "video", savedVideo.id],
+        ["library-undo-latest"], ["library-redo-latest"],
       ]) void queryClient.invalidateQueries({ queryKey });
+      setOperationError(null);
       setRenamingVideo(null);
       setNotice(savedVideo.storage_warning || `视频已重命名为“${savedVideo.filename}”`);
     } catch (error) {
@@ -974,7 +981,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
     }
   };
 
-  const undoLibraryAction = async (redo = false) => {
+  const undoLibraryAction = async (redo = false, retryId?: string) => {
     if (!workspaceSettled || !(redo ? canRedoLibrary : canUndoLibrary) || libraryChangingRef.current || recycleTarget || renamingFolder
       || isCreatingFolder || renamingVideo || pptVideo || draggedKey) return;
     libraryChangingRef.current = true;
@@ -982,15 +989,31 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
     if (redo) setRedoingLibrary(true);
     else setUndoingLibrary(true);
     setOperationError(null);
+    const historyQuery = redo ? libraryRedoLatest : libraryUndoLatest;
+    let operationId = retryId ?? historyQuery.data?.operation_id;
     try {
-      const restored = await (redo ? redoLibraryEdit() : undoLibraryEdit());
+      if (!operationId) {
+        const latest = await historyQuery.refetch();
+        operationId = latest.data?.operation_id;
+        if (!operationId) return;
+      }
+      const restored = await (redo ? redoLibraryEdit(operationId) : undoLibraryEdit(operationId));
       const layoutEdit = ["move_video", "move_folder", "reorder"].includes(restored.kind);
-      if (layoutEdit || redo) {
+      if (!redo && restored.kind === "create_folder" && parseFolderId(folderId) === restored.folder_id) {
+        setFolderId(restored.parent_id == null ? null : `folder-${restored.parent_id}`);
+      }
+      if (layoutEdit || (redo && ["video", "folder"].includes(restored.kind))) {
         setFolderId(restored.parent_id == null ? null : `folder-${restored.parent_id}`);
         if (restored.parent_id == null) setSortMode("manual");
         else setFolderSortMode("manual");
       }
-      const label = redo ? restored.kind === "reorder" ? "已重做排序" : layoutEdit ? "已重做移动" : "已重做删除"
+      const editLabels: Partial<Record<typeof restored.kind, string>> = {
+        create_folder: "新建文件夹", rename_folder: "文件夹改名", rename_video: "视频改名",
+        course_binding: "课程改绑", secondary_binding: "副视角关联",
+      };
+      const editLabel = editLabels[restored.kind];
+      const label = editLabel ? `已${redo ? "重做" : "撤销"}${editLabel}`
+        : redo ? restored.kind === "reorder" ? "已重做排序" : layoutEdit ? "已重做移动" : "已重做删除"
         : layoutEdit ? restored.kind === "reorder" ? "已撤销排序" : "已撤销移动"
         : (restored.videos ?? 0) > 1 ? `已恢复 ${restored.videos} 个视频` : "已恢复到视频库";
       setNotice([label, ...(restored.warnings ?? [])].join("。"));
@@ -1003,6 +1026,8 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["recycle-bin-latest"] }),
+        queryClient.invalidateQueries({ queryKey: ["process", "video"] }),
+        queryClient.invalidateQueries({ queryKey: ["study", "video"] }),
       ]);
       if (restored.ordered_items) {
         const order = restored.ordered_items.map(item => `${item.type}-${item.id}`);
@@ -1010,7 +1035,12 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           : { ...state, folderOrders: { ...state.folderOrders, [`folder-${restored.parent_id}`]: order } });
       }
     } catch (error) {
-      setOperationError({ text: `${redo ? "重做" : "撤销"}失败：${errorMessage(error)}`, retry: () => { void undoLibraryAction(redo); } });
+      setOperationError({
+        text: `${redo ? "重做" : "撤销"}失败：${errorMessage(error)}`,
+        retry: operationId ? () => { void undoLibraryAction(redo, operationId); } : undefined,
+      });
+      void libraryUndoLatest.refetch();
+      void libraryRedoLatest.refetch();
     } finally {
       libraryChangingRef.current = false;
       setLibraryChanging(false);
@@ -1059,8 +1089,8 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
       setCanUndoLibrary(true);
       setCanRedoLibrary(false);
       setNotice(target.kind === "folder"
-        ? result.videos ? `文件夹已移入 Windows 回收站（${result.videos} 个视频），清空前可按 Ctrl+Z 撤销` : "文件夹已移入 Windows 回收站，清空前可按 Ctrl+Z 撤销"
-        : result.message || "视频已移入 Windows 回收站，清空前可按 Ctrl+Z 撤销");
+        ? result.videos ? `文件夹已移入 Windows 回收站（${result.videos} 个视频），本次使用期间可按 Ctrl+Z 撤销` : "文件夹已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销"
+        : result.message || "视频已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销");
       if (target.kind === "folder") {
         if (folderId === target.folder.id) setFolderId(null);
         void queryClient.invalidateQueries({ queryKey: ["study-courses"] });
@@ -1360,12 +1390,13 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
   };
 
   const libraryReady = rootLibrary.data !== undefined;
-  const libraryUndoLabel = libraryUndoLatest.data?.kind === "reorder" ? "撤销排序"
-    : libraryUndoLatest.data?.kind === "move_video" ? "撤销移动视频"
-    : libraryUndoLatest.data?.kind === "move_folder" ? "撤销移动文件夹" : "撤销删除";
-  const libraryRedoLabel = libraryRedoLatest.data?.kind === "reorder" ? "重做排序"
-    : libraryRedoLatest.data?.kind === "move_video" ? "重做移动视频"
-    : libraryRedoLatest.data?.kind === "move_folder" ? "重做移动文件夹" : "重做删除";
+  const historyLabels = {
+    reorder: "排序", move_video: "移动视频", move_folder: "移动文件夹", video: "删除", folder: "删除",
+    create_folder: "新建文件夹", rename_folder: "文件夹改名", rename_video: "视频改名",
+    course_binding: "课程改绑", secondary_binding: "副视角关联",
+  };
+  const libraryUndoLabel = `撤销${historyLabels[libraryUndoLatest.data?.kind ?? "video"]}`;
+  const libraryRedoLabel = `重做${historyLabels[libraryRedoLatest.data?.kind ?? "video"]}`;
   const libraryHistoryControls = <>
     <button className="icon-button library-undo" type="button"
       title={`${libraryUndoLabel}（Ctrl+Z）`} aria-label={libraryUndoLabel} aria-keyshortcuts="Control+Z Meta+Z"
@@ -1380,7 +1411,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
     </button>
   </>;
   const operationErrorView = operationError && <div className="library-operation-error" role="alert"><AlertCircle size={17} /><span>{operationError.text}</span>
-    <button className="secondary-button compact" onClick={operationError.retry}><RotateCcw size={14} />重试</button>
+    {operationError.retry && <button className="secondary-button compact" onClick={operationError.retry}><RotateCcw size={14} />重试</button>}
     <button className="icon-button" aria-label="关闭错误提示" title="关闭错误提示" onClick={() => setOperationError(null)}><X size={15} /></button></div>;
 
   return (

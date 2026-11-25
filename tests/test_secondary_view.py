@@ -76,6 +76,35 @@ def test_secondary_audio_choice_persists_independently_of_offset(secondary_libra
     assert client.patch(endpoint, json={"use_primary_audio": False}).json()["offset_ms"] == -2000
 
 
+def test_secondary_setting_replay_keeps_newer_offset_and_binding(secondary_library):
+    client, _, ids = secondary_library
+    endpoint = f"/api/videos/{ids[0]}/secondary-view"
+    client.put(endpoint, json={"secondary_video_id": ids[1], "offset_ms": 100}).raise_for_status()
+    client.patch(endpoint, json={"expected_video_id": ids[1], "expected_offset_ms": 100,
+                                 "offset_ms": 200}).raise_for_status()
+    client.patch(endpoint, json={"offset_ms": 300, "use_primary_audio": True}).raise_for_status()
+    stale = client.patch(endpoint, json={"expected_video_id": ids[1], "expected_offset_ms": 200,
+                                        "offset_ms": 100})
+    assert stale.status_code == 409
+    preserved = client.get(endpoint).json()
+    assert (preserved["offset_ms"], preserved["use_primary_audio"]) == (300, 1)
+    client.put(endpoint, json={"secondary_video_id": ids[2], "offset_ms": 300}).raise_for_status()
+    assert client.patch(endpoint, json={"expected_video_id": ids[1], "expected_offset_ms": 300,
+                                        "offset_ms": 100}).status_code == 409
+    assert client.get(endpoint).json()["video_id"] == ids[2]
+
+
+def test_secondary_binding_undo_keeps_an_offset_saved_after_binding(secondary_library):
+    client, store, ids = secondary_library
+    endpoint = f"/api/videos/{ids[0]}/secondary-view"
+    client.put(endpoint, json={"secondary_video_id": ids[1], "offset_ms": 100}).raise_for_status()
+    store.set_secondary_view_offset(ids[0], 500)
+    blocked = client.post("/api/library/undo")
+    assert blocked.status_code == 409
+    assert "偏移或音频设置" in blocked.json()["detail"]
+    assert client.get(endpoint).json()["offset_ms"] == 500
+
+
 def test_remove_secondary_view_preserves_both_recordings_and_resets_new_offset(secondary_library):
     client, store, ids = secondary_library
     endpoint = f"/api/videos/{ids[0]}/secondary-view"
@@ -170,7 +199,7 @@ def test_controlled_secondary_binding_failure_keeps_registered_file_and_reports_
     original = store.set_secondary_view
     operation = client.post("/api/videos/imports", params=query).json()["id"]
 
-    def fail_binding(*_args):
+    def fail_binding(*_args, **_kwargs):
         client.post(f"/api/videos/imports/{operation}/cancel").raise_for_status()
         raise OSError("synthetic binding failure")
 
@@ -307,7 +336,7 @@ def test_local_secondary_failed_link_keeps_original_and_valid_copy(secondary_upl
     client, store, ids = secondary_upload_library
     source = Path(store.get_video(ids[1])["video_path"])
 
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise ValueError("synthetic link failure")
 
     monkeypatch.setattr(store, "set_secondary_view", fail)
@@ -637,7 +666,13 @@ def test_secondary_settings_only_unlinks_shared_or_ordinary_recordings(secondary
     assert store.get_secondary_view(primary) is None
     assert store.get_secondary_view(other)["video_id"] == secondary
     assert store.get_video(secondary) is not None and original.is_file()
-    assert client.get("/api/library/undo/latest").json() is None
+    assert client.get("/api/library/undo/latest").json()["kind"] == "secondary_binding"
+    assert client.post("/api/library/undo").is_success
+    assert store.get_secondary_view(primary)["video_id"] == secondary
+    assert client.post("/api/library/redo").is_success
+    assert store.get_secondary_view(primary) is None
+    assert store.get_secondary_view(other)["video_id"] == secondary
+    assert original.is_file()
 
 
 def test_secondary_undo_keeps_new_owner_binding_and_redo_cannot_delete_it(secondary_upload_library):
@@ -707,6 +742,7 @@ def test_delete_secondary_with_open_stream_reports_retry_and_preserves_attachmen
     original = Path(store.get_video(secondary)["video_path"])
     stream = api_main._iter_file(original, 0, original.stat().st_size - 1, chunk_size=1)
     endpoint = f"/api/videos/{primary}/secondary-view"
+    history = client.get("/api/library/undo/latest").json()
     try:
         assert next(stream) == b"s"
         blocked = client.delete(endpoint)
@@ -714,7 +750,7 @@ def test_delete_secondary_with_open_stream_reports_retry_and_preserves_attachmen
         assert "再点删除" in blocked.json()["detail"]
         assert original.read_bytes() == b"synthetic secondary upload"
         assert store.get_secondary_view(primary)["video_id"] == secondary
-        assert client.get("/api/library/undo/latest").json() is None
+        assert client.get("/api/library/undo/latest").json() == history
     finally:
         stream.close()
     deleted = client.delete(endpoint)

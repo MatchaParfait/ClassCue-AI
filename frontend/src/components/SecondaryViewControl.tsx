@@ -4,7 +4,7 @@ import {
   acknowledgeVideoImport, createPicker, getSecondaryView, importSecondaryView, listVideoImports,
   pollPicker, removeSecondaryView, resolveSecondaryViewImport, SecondaryImportExpired, SecondaryImportFailed, SecondaryImportPending,
   setSecondaryViewAudio, setSecondaryViewOffset, startSecondaryAlignment, uploadSecondaryView,
-  type VideoImportState,
+  type SecondarySetting, type VideoImportState,
 } from "../api/client";
 import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { readAutoAlignSecondary } from "../secondaryViewPreferences";
@@ -22,9 +22,11 @@ interface Props {
   onSwitch: () => void;
   onBeforeRemove?: () => void;
   onRemoved?: () => void;
+  onSaveSetting?: (id: number, change: SecondarySetting) => Promise<SecondaryView>;
 }
 
-export function SecondaryViewControl({ videoId, demo, secondary, active, switching, onChange, onSwitch, onBeforeRemove, onRemoved }: Props) {
+export function SecondaryViewControl({ videoId, demo, secondary, active, switching, onChange, onSwitch,
+  onBeforeRemove, onRemoved, onSaveSetting }: Props) {
   const id = useId();
   const desktop = useDesktopAPI();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -258,7 +260,9 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
           event.preventDefault();
           if (!validOffset || busy || switching) return;
           void run(async () => {
-            const view = await setSecondaryViewOffset(videoId, offsetMs);
+            const view = await (onSaveSetting
+              ? onSaveSetting(secondary.video_id, { kind: "secondary_offset", previous: secondary.offset_ms, next: offsetMs })
+              : setSecondaryViewOffset(videoId, offsetMs));
             if (alive.current) onChangeRef.current(view);
           });
         }}>
@@ -283,7 +287,10 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
             onChange={event => {
               const enabled = event.target.checked;
               void run(async () => {
-                const view = await setSecondaryViewAudio(videoId, enabled);
+                const view = await (onSaveSetting
+                  ? onSaveSetting(secondary.video_id, { kind: "secondary_audio",
+                    previous: Boolean(secondary.use_primary_audio), next: enabled })
+                  : setSecondaryViewAudio(videoId, enabled));
                 if (alive.current && videoIdRef.current === videoId) onChangeRef.current(view);
               });
             }} />

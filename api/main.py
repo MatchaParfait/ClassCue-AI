@@ -363,10 +363,17 @@ class SecondaryViewSettingsPayload(BaseModel):
 
     offset_ms: int | None = Field(default=None, ge=-MAX_SQLITE_INTEGER, le=MAX_SQLITE_INTEGER, strict=True)
     use_primary_audio: bool | None = Field(default=None, strict=True)
+    expected_video_id: int | None = Field(default=None, gt=0, le=MAX_SQLITE_INTEGER, strict=True)
+    expected_offset_ms: int | None = Field(default=None, ge=-MAX_SQLITE_INTEGER, le=MAX_SQLITE_INTEGER, strict=True)
+    expected_use_primary_audio: bool | None = Field(default=None, strict=True)
 
 
 class FolderRenamePayload(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class LibraryReplayPayload(BaseModel):
+    operation_id: str = Field(min_length=1, max_length=128)
 
 
 class LibraryOrderItem(BaseModel):
@@ -1269,6 +1276,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 await asyncio.to_thread(provider.get().recover_pending_recycle)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 log_exception(LOGGER, "Video delete recovery requires attention; files preserved", exc=exc)
+            provider.get().begin_library_edit_session()
             if before_recovery != asr_storage.storage_root(DIRECTORY_PROJECT_ROOT):
                 # Modules may already have captured the uncommitted model path.
                 recovery_needs_restart.set()
@@ -2460,7 +2468,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     @api.post("/api/folders", status_code=201)
     def create_folder(payload: FolderCreatePayload) -> dict[str, object]:
         try:
-            folder_id = provider.get().create_folder(payload.name, payload.parent_id)
+            folder_id = provider.get().create_folder(payload.name, payload.parent_id, record_undo=True)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return folder_payload(folder_or_404(folder_id))
@@ -2479,7 +2487,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def rename_folder(folder_id: int, payload: FolderRenamePayload) -> dict[str, object]:
         folder_or_404(folder_id)
         try:
-            provider.get().update_folder(folder_id, payload.name)
+            provider.get().update_folder(folder_id, payload.name, record_undo=True)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return folder_payload(folder_or_404(folder_id))
@@ -2511,7 +2519,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"id": folder_id, "deleted": True, **result, "message": "已移入 Windows 回收站，清空前可使用 Ctrl+Z 撤销"}
+        return {"id": folder_id, "deleted": True, **result, "message": "已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销"}
 
     @api.delete("/api/videos/{video_id}")
     def delete_video(video_id: int) -> dict[str, object]:
@@ -2525,7 +2533,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"id": video_id, "deleted": True, **result, "message": "已移入 Windows 回收站，清空前可使用 Ctrl+Z 撤销"}
+        return {"id": video_id, "deleted": True, **result, "message": "已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销"}
 
     @api.post("/api/recycle-bin/undo")
     def undo_recycle_bin() -> dict[str, object]:
@@ -2548,7 +2556,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         return provider.get().latest_library_undo()
 
     @api.post("/api/library/undo")
-    def undo_library_edit() -> dict[str, object]:
+    def undo_library_edit(payload: LibraryReplayPayload | None = None) -> dict[str, object]:
         with jobs._lock:
             store = provider.get()
             try:
@@ -2556,6 +2564,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
                     asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
                     before_file_changes=ensure_file_changes_allowed,
+                    library_root=asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    expected_operation_id=payload.operation_id if payload else None,
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2565,7 +2575,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         return provider.get().latest_library_redo()
 
     @api.post("/api/library/redo")
-    def redo_library_edit() -> dict[str, object]:
+    def redo_library_edit(payload: LibraryReplayPayload | None = None) -> dict[str, object]:
         with jobs._lock:
             store = provider.get()
             try:
@@ -2573,6 +2583,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
                     asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()), redo=True,
                     before_file_changes=ensure_file_changes_allowed,
+                    library_root=asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    expected_operation_id=payload.operation_id if payload else None,
                 )
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2607,11 +2619,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             ensure_file_changes_allowed()
             try:
                 video_id, _path, existed, warning = import_video(payload.path or "", payload.filename)
-                if payload.display_name is not None:
-                    provider.get().update_video_display_name(video_id, payload.display_name)
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return video_import_receipt(video_id, existed, warning)
+            try:
+                return video_import_receipt(video_id, existed, warning, payload.display_name)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def import_operation(identity: str) -> ImportOperation:
         try:
@@ -2678,7 +2691,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if secondary_for is not None and (secondary is None or secondary["video_id"] != video_id):
             return None
         if display_name is not None:
-            store.update_video_display_name(video_id, display_name)
+            with store.manual_library_import():
+                store.update_video_display_name(video_id, display_name)
         video = video_payload(_video_or_404(store, video_id))
         video["storage_warning"] = warning
         return {"video": video, "video_id": video_id, "existed": existed,
@@ -2810,7 +2824,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise ValueError("副视角不能使用主视频本身，请选择另一个视频")
 
         def bind_secondary(secondary_id: int) -> None:
-            store.set_secondary_view(video_id, secondary_id)
+            store.set_secondary_view(video_id, secondary_id, record_undo=True)
             if operation is not None:
                 operation.mark_secondary_bound()
 
@@ -2862,7 +2876,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             if not Path(secondary["video_path"]).is_file():
                 raise HTTPException(status_code=404, detail="副视角视频源文件不存在")
             try:
-                store.set_secondary_view(video_id, payload.secondary_video_id, payload.offset_ms)
+                store.set_secondary_view(video_id, payload.secondary_video_id, payload.offset_ms, record_undo=True)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return secondary_view_response(store, video_id)
@@ -2873,9 +2887,15 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             store = provider.get()
             _video_or_404(store, video_id)
             try:
-                store.set_secondary_view_offset(video_id, payload.offset_ms, payload.use_primary_audio)
+                store.set_secondary_view_offset(
+                    video_id, payload.offset_ms, payload.use_primary_audio,
+                    expected_video_id=payload.expected_video_id, expected_offset_ms=payload.expected_offset_ms,
+                    expected_use_primary_audio=payload.expected_use_primary_audio,
+                )
             except ValueError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             return secondary_view_response(store, video_id)
 
     @api.delete("/api/videos/{video_id}/secondary-view")
@@ -2913,19 +2933,21 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                      validate_content=None, _verified_source=None, operation=None):
         root = provider.data_root()
         audio, library = video_import_directories()
-        return register_managed_video(
-            provider.get(), path, audio, library, filename, on_registered=on_registered,
-            delete_source_after_import=(
-                rename or asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, root)
-            ),
-            source_folder="" if browser_upload else None,
-            secondary_only=secondary_only,
-            validate_content=validate_content,
-            _verified_source=_verified_source,
-            _consume_upload=browser_upload,
-            rename=rename,
-            **({"operation": operation} if operation else {}),
-        )
+        store = provider.get()
+        with store.manual_library_import():
+            return register_managed_video(
+                store, path, audio, library, filename, on_registered=on_registered,
+                delete_source_after_import=(
+                    rename or asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, root)
+                ),
+                source_folder="" if browser_upload else None,
+                secondary_only=secondary_only,
+                validate_content=validate_content,
+                _verified_source=_verified_source,
+                _consume_upload=browser_upload,
+                rename=rename,
+                **({"operation": operation} if operation else {}),
+            )
 
     def register_import_source(path, filename, *, browser_upload, operation):
         if operation.secondary_for is not None:
@@ -2951,7 +2973,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 if not path.is_file():
                     raise ValueError("视频源文件不存在，请先重新选择文件")
                 _audio, library = video_import_directories()
-                renamed = rename_managed_video(provider.get(), video_id, payload.filename, library)
+                renamed = rename_managed_video(provider.get(), video_id, payload.filename, library, record_undo=True)
                 warning = None
                 if renamed is None:
                     if provider.get().file_hash(path) != video["content_hash"]:
@@ -2960,6 +2982,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             except sqlite3.Error as exc:
                 raise HTTPException(status_code=409, detail="保存文件名失败，原视频已保留，请稍后重试") from exc
             except (OSError, ValueError) as exc:
+                if getattr(exc, "winerror", None) in {32, 33}:
+                    raise HTTPException(status_code=409, detail="视频文件正在使用，请停止播放或关闭占用它的程序后重试") from exc
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             result = video_payload(_video_or_404(provider.get(), video_id))
             result["storage_warning"] = warning
