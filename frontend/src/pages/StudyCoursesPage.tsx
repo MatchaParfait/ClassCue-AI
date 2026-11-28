@@ -133,7 +133,8 @@ export function StudyCoursesPage({ active = true, scope = "default", libraryId =
     </form>}
     {!courseId && !unassigned && !courses.isPending && <div className="study-course-list" aria-label="课程资料夹">
       {courses.data?.map(row => <button className="study-course-row" key={row.id} onClick={() => open(row.id)}>
-        <Folder size={26} /><span><strong>{row.name}</strong><small>{row.document_count} 份资料 · {row.question_count} 道资料题{row.folder_id === null ? " · 视频文件夹已移除" : ""}</small></span>
+        <Folder size={26} /><span><strong>{row.name}</strong><small>{row.document_count === null || row.question_count === null
+          ? "资料统计暂不可用" : `${row.document_count} 份资料 · ${row.question_count} 道资料题`}{row.folder_id === null ? " · 视频文件夹已移除" : ""}</small></span>
       </button>)}
       {!!legacy.data?.length && <button className="study-course-row" onClick={() => navigateWithin({ view: "unassigned" })}><FileText size={26} /><span><strong>待归属资料</strong><small>{legacy.data.length} 份</small></span></button>}
       {!courses.data?.length && !legacy.data?.length && <div className="study-empty"><FolderPlus size={32} /><span>暂无课程资料夹</span></div>}

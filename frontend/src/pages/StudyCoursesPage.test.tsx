@@ -57,6 +57,14 @@ async function click(label: string) {
   await act(async () => node.click()); await settle();
 }
 
+it("keeps courses accessible when material counts are unavailable", async () => {
+  vi.mocked(api.getStudyCourses).mockResolvedValue([{ ...database, document_count: null, question_count: null }]);
+  await mount();
+  expect(container.textContent).toContain("资料统计暂不可用");
+  await click("数据库");
+  expect(container.querySelector("[data-course-reader]")?.getAttribute("data-course-reader")).toBe("db");
+});
+
 it("shows course folders first and opens a reader scoped to the chosen course", async () => {
   vi.mocked(api.getStudyCourseFolders).mockResolvedValue([
     { id: 1, name: "数据库", parent_id: null, course_id: "db" },

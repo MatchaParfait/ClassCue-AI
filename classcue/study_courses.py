@@ -5,10 +5,14 @@
 
 from __future__ import annotations
 
+from sqlite3 import DatabaseError
 from uuid import uuid4
 
 from classcue import course_identity
+from classcue.diagnostics import get_logger, log_exception
 
+
+LOGGER = get_logger(__name__)
 
 COURSE_SELECT = """SELECT c.*,
     (SELECT COUNT(*) FROM study_documents d WHERE d.course_id=c.id AND d.deleted=0) document_count,
@@ -33,7 +37,12 @@ class StudyCourseStore:
 
     def courses(self):
         with self.store.connect() as db:
-            rows = db.execute(COURSE_SELECT + " ORDER BY c.created_at,c.rowid").fetchall()
+            try:
+                rows = db.execute(COURSE_SELECT + " ORDER BY c.created_at,c.rowid").fetchall()
+            except DatabaseError as error:
+                rows = db.execute("SELECT * FROM study_courses ORDER BY created_at,rowid").fetchall()
+                log_exception(LOGGER, "Course material counts are unavailable", exc=error)
+                return [{**dict(row), "document_count": None, "question_count": None} for row in rows]
         return [dict(row) for row in rows]
 
     def course(self, course_id):
@@ -42,7 +51,14 @@ class StudyCourseStore:
 
     @staticmethod
     def _course_with_counts(db, course_id):
-        row = db.execute(COURSE_SELECT + " WHERE c.id=?", (course_id,)).fetchone()
+        try:
+            row = db.execute(COURSE_SELECT + " WHERE c.id=?", (course_id,)).fetchone()
+        except DatabaseError as error:
+            row = db.execute("SELECT * FROM study_courses WHERE id=?", (course_id,)).fetchone()
+            if row is None:
+                raise KeyError("课程资料夹不存在") from None
+            log_exception(LOGGER, "Course material counts are unavailable", exc=error)
+            return {**dict(row), "document_count": None, "question_count": None}
         if row is None:
             raise KeyError("课程资料夹不存在")
         return dict(row)
@@ -63,8 +79,8 @@ class StudyCourseStore:
                 after = edits.course_binding(db, course_id)
                 if before != after:
                     edits.record_edit(db, "course_binding", {"id": course_id, "before": before, "after": after})
-            # Roll back the binding if the materials response cannot be built.
-            return self._course_with_counts(db, course_id)
+        # The binding and its undo record commit before the optional materials read.
+        return self.course(course_id)
 
     def for_folder(self, folder_id):
         with self.store.connect() as db:

@@ -10,7 +10,7 @@ export interface StudyDocument {
   course_id?: string | null;
 }
 export interface StudyCourse {
-  id: string; name: string; folder_id: number | null; document_count: number; question_count: number;
+  id: string; name: string; folder_id: number | null; document_count: number | null; question_count: number | null;
 }
 export interface StudyCourseFolder { id: number; name: string; parent_id: number | null; course_id: string | null }
 export interface CourseVideoQuestion {

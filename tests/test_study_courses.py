@@ -95,7 +95,7 @@ def test_course_identity_binds_folder_and_survives_rename_delete_restart(courses
     assert restarted.bind(course["id"], target)["id"] == course["id"]
 
 
-def test_rebinding_rolls_back_when_course_material_counts_cannot_be_read(courses, monkeypatch):
+def test_rebinding_and_undo_work_when_course_material_counts_cannot_be_read(courses, monkeypatch):
     original = courses.create(name="原课程")
     target = courses.store.create_folder("新课程文件夹")
     connect = courses.store.connect
@@ -112,12 +112,15 @@ def test_rebinding_rolls_back_when_course_material_counts_cannot_be_read(courses
 
     with monkeypatch.context() as patch:
         patch.setattr(courses.store, "connect", connect_without_material_reads)
-        with pytest.raises(sqlite3.DatabaseError, match="access to study_(documents|questions)"):
-            courses.bind(original["id"], target)
+        rebound = courses.bind(original["id"], target, record_undo=True)
+        assert rebound == {**original, "folder_id": target, "name": "新课程文件夹",
+                           "document_count": None, "question_count": None}
+        assert courses.courses() == [rebound]
+        assert courses.for_folder(target) == rebound
+        courses.store.undo_latest_library_edit(courses.store.path.parent / "trash")
+        assert courses.for_folder(original["folder_id"])["id"] == original["id"]
 
     assert courses.course(original["id"]) == original
-    rebound = courses.bind(original["id"], target)
-    assert rebound == {**original, "folder_id": target, "name": "新课程文件夹"}
 
 
 def test_nested_courses_have_one_nearest_owner_and_different_ids_even_same_name(courses, tmp_path):
