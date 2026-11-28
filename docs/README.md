@@ -45,8 +45,7 @@ docs/
   screenshots/              经审阅的产品截图
 ```
 
-B 站的三份随包说明仍保留原路径：`bilibili-study.md`、
-`bilibili-harness-plan.md`、`bilibili-visual-verification.md`。
+应用内旧 B 站面板已退役，按题查讲解请使用[独立 B 站插件](../integrations/bilibili/README.md)。
 它们属于现行实现说明；保留路径是为了沿用既有发行清单，
 其中带 `plan` 的文件名不表示该功能尚未开发。
 上游许可证文件同样保留在原位置。
@@ -68,10 +67,8 @@ B 站的三份随包说明仍保留原路径：`bilibili-study.md`、
 | 分享资料 | [学习资料分享](features/study-sharing.md) | 分享包、视频身份、导入与一致性 |
 | 有线交换 | [USB 课程交换](features/device-transfers.md) | 设备连接、Windows 向平板发送及中断续传 |
 | 学习修改同步 | [考点与考题同步](features/study-sync.md) | 离线增删改、共同版本、冲突选择与事务回执 |
-| B 站讲解 | [检索与字幕核验](bilibili-study.md) | 操作、任务、平台访问及来源许可 |
-| 检索控制 | [Harness 设计](bilibili-harness-plan.md) | 候选队列、证据综合、预算和停止 |
-| 视觉复核 | [候选截图与题型复核](bilibili-visual-verification.md) | 两版提示词、取帧、判断依据与安全边界 |
-| 题目分析 | [题目理解与字幕核验](features/question-evidence-framework.md) | 题图材料、图文分析与搜索接入 |
+| B 站讲解 | [独立插件](../integrations/bilibili/README.md) | 视频、分 P、字幕及按题检索 |
+| 题目分析 | [题目证据](../classcue/question_evidence/README.md) | 题图材料、分析历史与指纹兼容 |
 
 ## 处理流程
 

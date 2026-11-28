@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from api.main import create_app
 from classcue.ai_provider import ProviderProfile, ProviderSettings
 from classcue.question_visuals import question_marker, source_snapshot
-from tests.test_bilibili_api import wait
+from tests.test_question_api import wait
 from tests.test_question_visuals import Model, visual
 
 

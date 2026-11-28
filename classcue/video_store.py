@@ -16,7 +16,7 @@ from typing import Callable
 from classcue.core import TranscriptSegment, TriggerMatch, format_time
 from classcue.sqlite_connection import ClosingConnection
 from classcue.library_search.literal import initialize_subtitle_search, search_subtitles
-from classcue.bilibili_store import initialize_bilibili
+from classcue.library_edit.legacy_search import initialize_legacy_search_history
 from classcue.course_identity import initialize as initialize_course_identity
 from classcue.library_edit.history import LibraryEdits
 
@@ -374,10 +374,10 @@ class VideoStore:
             initialize_phonetic_search(connection)
             from classcue.library_search.semantic_index import initialize_semantic_index
             initialize_semantic_index(connection)
-            initialize_bilibili(connection)
+            initialize_legacy_search_history(connection)
             from classcue.study_bookmarks import initialize_study_bookmarks
             initialize_study_bookmarks(connection)
-            from classcue.question_store import initialize_questions
+            from classcue.question_evidence.analysis_history import initialize_questions
             initialize_questions(connection)
             initialize_course_identity(connection)
             from classcue.material_store import initialize_materials

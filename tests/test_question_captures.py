@@ -4,10 +4,10 @@ from threading import Event, Thread
 
 from api.main import create_app
 from fastapi.testclient import TestClient
-from classcue.question_analysis import MAX_IMAGE_BYTES, QuestionMaterial
+from classcue.question_evidence.analysis import MAX_IMAGE_BYTES, QuestionMaterial
 from classcue.question_captures import QuestionCaptures
-from classcue.question_service import load_slide_images
-from classcue.question_store import QuestionStore
+from classcue.question_evidence.analysis_request import load_slide_images
+from classcue.question_evidence.analysis_history import QuestionStore
 from tests.test_question_analysis import png, questions, completed
 from tests.test_question_api import api
 
@@ -115,7 +115,6 @@ def test_capture_becomes_actual_model_image_and_invalidates_old_analysis(questio
     images = load_slide_images(repo.store, snapshot, tmp_path / "unused-slides")
     assert images[0].data == png()
     assert images[0].content()[1]["image_url"]["url"].startswith("data:image/png;base64,")
-    assert repo.search_projection(marker, snapshot["classroom"])["status"] == "needs_analysis"
 
 
 def test_cross_marker_capture_is_never_read_selected_or_deleted(api):
@@ -212,8 +211,8 @@ def test_capture_source_can_be_cited_by_analysis(api, monkeypatch):
     capture = upload(client, marker).json()
     repo.save_material(marker, QuestionMaterial(capture_ids=[capture["id"]]))
     from tests.test_question_analysis import analysis
-    from classcue.question_analysis import QuestionAnalysis
-    from tests.test_bilibili_api import wait
+    from classcue.question_evidence.analysis import QuestionAnalysis
+    from tests.test_question_api import wait
     def analyze(self, snapshot, images):
         assert images[0].data == png()
         return QuestionAnalysis.model_validate(analysis(f"capture:{capture['id']}"))

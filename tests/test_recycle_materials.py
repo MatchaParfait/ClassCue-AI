@@ -1,27 +1,37 @@
 """Recycling a video or folder must preserve question and Bilibili evidence."""
 
 import hashlib
+import io
 import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from PIL import Image, ImageDraw
 
-from classcue.bilibili_frames import FrameStore
-from classcue.bilibili_store import BilibiliStore, StudyContext
+from classcue.library_edit.legacy_search import LegacySearchFrames
+from classcue.question_evidence.storage import classroom_context, encode
 from classcue.core import TranscriptSegment
 from classcue.question_captures import QuestionCaptures
-from classcue.question_analysis import QuestionMaterial
-from classcue.question_store import QuestionStore
+from classcue.question_evidence.analysis import QuestionMaterial
+from classcue.question_evidence.analysis_history import QuestionStore
 import classcue.video_store as video_store
 from classcue.library_edit.recovery import FileRecovery
 from classcue.video_store import VideoStore
-from tests.bilibili_visual_fakes import synthetic_frame
 from tests.test_question_analysis import png
 
 
-UNIT = {"id": "BV1synthetic:7", "bvid": "BV1synthetic", "cid": 7, "page": 1, "duration_ms": 10000}
+def synthetic_frame(time_ms=0):
+    image = Image.new("RGB", (960, 540), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((30, 30, 930, 100), fill=(20, 90, 100))
+    draw.text((60, 150), "SYNTHETIC EXERCISE - " + str(time_ms), fill="black")
+    draw.rectangle((60, 220, 400 + time_ms % 400, 350), outline="red", width=4)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
 
 
 @pytest.fixture
@@ -47,18 +57,27 @@ def add_video(library, name, content):
 def add_evidence(store, video):
     store.mark_transcribed(video, [TranscriptSegment(1, 0, 5000, "合成课堂材料")])
     marker = store.add_marker(video, 0, 5000, "候选键", "", "合成课堂材料", "重点", .8)
-    repo = BilibiliStore(store)
-    repo.save_context(marker, StudyContext(course="数据库"))
     question = QuestionStore(store)
+    with store.connect() as connection:
+        connection.execute("INSERT INTO bili_marker_context VALUES (?, ?)", (marker, encode({"course": "数据库"})))
     question.save_material(marker, QuestionMaterial(text="求候选键"))
     question_run = question.create_run(question.snapshot(marker), {"model": "fake-vision"})
     capture = QuestionCaptures(store).add(marker, 0, png())
-    run = repo.create_run(repo.snapshot(marker), {"model": "synthetic"})
-    run["candidates"] = [{"units": [dict(UNIT)]}]
-    run["trace"] = [{"seq": 1, "event": "planned"}]
-    repo.save_run(run)
-    frame = FrameStore(store).add(run, UNIT, 1000, 1000, synthetic_frame(), "decoded_frame")
-    repo.cache_put(f"cache:{video}", {"video": video}, video_id=video)
+    run = {"id": uuid4().hex, "candidates": [{"units": [{"cid": 7}]}]}
+    data = synthetic_frame()
+    frame = {"id": uuid4().hex, "image_hash": hashlib.sha256(data).hexdigest()}
+    file = LegacySearchFrames(store).path(frame["id"])
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(data)
+    with store.connect() as connection:
+        connection.execute("""INSERT INTO bili_study_runs(id, video_id, marker_id, input_hash, payload_json)
+                              VALUES (?, ?, ?, ?, ?)""", (run["id"], video, marker, "legacy-hash", encode(run)))
+        connection.execute("INSERT INTO bili_run_trace VALUES (?, ?, ?)", (run["id"], 1, '{"event":"planned"}'))
+        connection.execute("""INSERT INTO bili_frames VALUES (?, ?, ?, ?, 'BV1synthetic:7', 'BV1synthetic',
+            7, 1, 1000, 1000, 'decoded_frame', ?, 'image/png', 960, 540)""",
+            (frame["id"], marker, video, run["id"], frame["image_hash"]))
+        connection.execute("INSERT INTO bili_read_cache VALUES (?, ?, 0, ?)",
+                           (f"cache:{video}", encode({"video": video}), video))
     return SimpleNamespace(marker=marker, question_run=question_run, capture=capture, run=run, frame=frame)
 
 
@@ -72,7 +91,7 @@ def test_video_trash_and_undo_restore_all_related_tables_and_images(library):
     assert not video_file.exists() and not audio_file.exists()
     assert QuestionCaptures(store).list(evidence.marker) == []
     assert not QuestionCaptures(store).path(evidence.capture["id"]).exists()
-    assert not FrameStore(store).path(evidence.frame["id"]).exists()
+    assert not LegacySearchFrames(store).path(evidence.frame["id"]).exists()
 
     result = store.undo_latest_recycle(library.trash)
     assert result["videos"] == 1
@@ -91,17 +110,14 @@ def test_video_trash_and_undo_restore_all_related_tables_and_images(library):
     assert [run["id"] for run in question_runs] == [evidence.question_run["id"]]
     assert question_runs[0]["stale"] is False
 
-    repo = BilibiliStore(store)
-    assert repo.context(evidence.marker)["course"] == "数据库"
-    runs = repo.runs(evidence.marker)
-    assert [run["id"] for run in runs] == [evidence.run["id"]]
-    assert runs[0]["stale"] is False
-    assert runs[0]["candidates"][0]["units"][0]["cid"] == UNIT["cid"]
-    frame = FrameStore(store).get(evidence.marker, evidence.run["id"], evidence.frame["id"])
-    frame_bytes = FrameStore(store).path(frame["id"]).read_bytes()
+    assert classroom_context(store, evidence.marker)["course"] == "数据库"
+    frame_bytes = LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes()
     assert frame_bytes == synthetic_frame()
-    assert hashlib.sha256(frame_bytes).hexdigest() == frame["image_hash"]
     with store.connect() as connection:
+        run = connection.execute("SELECT payload_json FROM bili_study_runs WHERE id=?", (evidence.run["id"],)).fetchone()
+        frame = connection.execute("SELECT image_hash FROM bili_frames WHERE id=?", (evidence.frame["id"],)).fetchone()
+        assert json.loads(run["payload_json"]) == evidence.run
+        assert hashlib.sha256(frame_bytes).hexdigest() == frame["image_hash"]
         trace = connection.execute(
             "SELECT seq FROM bili_run_trace WHERE run_id = ? ORDER BY seq", (evidence.run["id"],)
         ).fetchall()
@@ -117,17 +133,18 @@ def test_other_video_evidence_and_global_state_stay_untouched(library):
     second, second_file, _ = add_video(library, "second.mp4", b"second video")
     first_evidence = add_evidence(store, first)
     second_evidence = add_evidence(store, second)
-    BilibiliStore(store).set_control("budget", {"units": 5})
-    BilibiliStore(store).cache_put("global-cache", {"shared": True})
+    with store.connect() as connection:
+        connection.execute("INSERT INTO bili_controls VALUES (?, ?)", ("budget", '{"units":5}'))
+        connection.execute("INSERT INTO bili_read_cache VALUES (?, ?, 0, NULL)", ("global-cache", '{"shared":true}'))
 
     store.trash_video(first, library.trash)
     assert QuestionCaptures(store).path(second_evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(second_evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(second_evidence.frame["id"]).read_bytes() == synthetic_frame()
 
     store.undo_latest_recycle(library.trash)
     assert QuestionCaptures(store).path(first_evidence.capture["id"]).read_bytes() == png()
     assert QuestionCaptures(store).path(second_evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(second_evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(second_evidence.frame["id"]).read_bytes() == synthetic_frame()
     assert second_file.read_bytes() == b"second video"
     with store.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM bili_controls").fetchone()[0] == 1
@@ -159,7 +176,7 @@ def test_folder_trash_and_undo_restore_nested_videos_and_empty_folders(library):
     assert store.get_video(video)["library_folder_id"] == chapter
     assert video_file.read_bytes() == b"video fixture"
     assert QuestionCaptures(store).path(evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
 
 
 def test_empty_folder_trash_and_undo(library):
@@ -227,7 +244,7 @@ def test_failed_capture_restore_keeps_unrestorable_screenshots(library, monkeypa
     video, video_file, audio_file = add_video(library, "lesson.mp4", b"video fixture")
     evidence = add_evidence(store, video)
     capture_path = QuestionCaptures(store).path(evidence.capture["id"])
-    frame_path = FrameStore(store).path(evidence.frame["id"])
+    frame_path = LegacySearchFrames(store).path(evidence.frame["id"])
     real_move = FileRecovery._move_without_overwrite
 
     def conflicting_move(recovery, source, destination, record):
@@ -258,7 +275,7 @@ def test_failed_move_without_conflict_restores_everything_and_clears_trash(libra
     video, video_file, audio_file = add_video(library, "lesson.mp4", b"video fixture")
     evidence = add_evidence(store, video)
     capture_path = QuestionCaptures(store).path(evidence.capture["id"])
-    frame_path = FrameStore(store).path(evidence.frame["id"])
+    frame_path = LegacySearchFrames(store).path(evidence.frame["id"])
     real_move = FileRecovery._move_without_overwrite
 
     def failing_move(recovery, source, destination, record):
@@ -318,7 +335,7 @@ def test_failed_undo_commit_returns_all_files_to_recycle_and_allows_retry(librar
     assert video_file.read_bytes() == b"video fixture"
     assert audio_file.read_bytes() == b"audio fixture lesson.mp4"
     assert QuestionCaptures(store).path(evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
     assert store.latest_recycle() is None
 
 
@@ -343,9 +360,9 @@ def test_undo_clears_restored_screenshot_garbage_so_later_collect_keeps_files(li
         assert connection.execute(
             "SELECT COUNT(*) FROM bili_frame_garbage").fetchone()[0] == 0
     QuestionCaptures(store).collect()
-    FrameStore(store).collect()
+    LegacySearchFrames(store).collect()
     assert QuestionCaptures(store).path(evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
 
 
 def test_failed_undo_compensation_keeps_original_and_allows_retry(library, monkeypatch):
@@ -384,7 +401,7 @@ def test_failed_undo_compensation_keeps_original_and_allows_retry(library, monke
     assert video_file.read_bytes() == b"video fixture"
     assert audio_file.read_bytes() == b"audio fixture lesson.mp4"
     assert QuestionCaptures(store).path(evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
     assert store.latest_recycle() is None
 
 
@@ -491,7 +508,7 @@ def test_legacy_payload_double_failure_retry_uses_backfilled_identity(library, m
     assert video_file.read_bytes() == b"video fixture"
     assert audio_file.read_bytes() == b"audio fixture lesson.mp4"
     assert QuestionCaptures(store).path(evidence.capture["id"]).read_bytes() == png()
-    assert FrameStore(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
+    assert LegacySearchFrames(store).path(evidence.frame["id"]).read_bytes() == synthetic_frame()
     assert store.latest_recycle() is None
 
 

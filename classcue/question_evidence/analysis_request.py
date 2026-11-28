@@ -1,14 +1,17 @@
-"""One bounded visual analysis request, followed by deterministic target validation."""
+"""Analyze selected question evidence and validate the model result.
+根据所选题目证据执行分析，并校验模型结论。
+"""
 
 from __future__ import annotations
 
 import json
 
-from classcue.bilibili_store import encode
+from classcue.ai_provider import ProviderProfile
+from classcue.openai_judge import OpenAICompatibleJudge
+from classcue.question_evidence.storage import encode
 from classcue.question_captures import QuestionCaptures
-from classcue.bilibili_study import StudyModel
 from classcue.processing_control import ProcessingCancelled
-from classcue.question_analysis import (
+from classcue.question_evidence.analysis import (
     LIGHT_SYSTEM, LightSearchPlan, light_analysis,
     MAX_IMAGE_BYTES, QuestionAnalysis, QuestionImage, SYSTEM, allowed_sources, to_target,
 )
@@ -48,7 +51,21 @@ def load_slide_images(store, snapshot: dict, slide_root) -> list[QuestionImage]:
     return result
 
 
-class QuestionModel(StudyModel):
+class QuestionModel:
+    def __init__(self, profile: ProviderProfile, api_key: str, *, client=None):
+        self.adapter = OpenAICompatibleJudge(
+            api_key, profile.model, base_url=profile.base_url,
+            max_tokens=profile.max_tokens, token_parameter=profile.token_parameter,
+            json_mode=profile.json_mode, timeout_seconds=profile.timeout_seconds,
+            max_retries=0, reasoning_effort=profile.reasoning_effort, client=client,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.adapter.close()
+
     def analyze(self, snapshot, images) -> QuestionAnalysis:
         expected = {item["source"]: item["image_hash"] for item in snapshot["question"]["images"]}
         if len(images) != len(expected) or {item.source: item.sha256 for item in images} != expected:

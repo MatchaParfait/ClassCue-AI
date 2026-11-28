@@ -9,7 +9,6 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from classcue.bilibili_harness import Query, QuestionComparison, Requirement, Target
 from classcue.question_evidence.models import (
     MAX_IMAGE_BYTES as MAX_IMAGE_BYTES,
     MAX_IMAGE_PIXELS as MAX_IMAGE_PIXELS,
@@ -52,6 +51,53 @@ class Criterion(Strict):
         description="候选视频自身应提供的条件、方法与步骤证据，不是要求候选复述原题答案",
     )
     basis: list[Identifier] = Field(min_length=1, max_length=12)
+
+
+class Requirement(Strict):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    text: str = Field(min_length=1, max_length=500)
+    required: bool = True
+    depth: Literal["concept", "method", "example"] = "example"
+    sources: list[str] = Field(min_length=1, max_length=20)
+
+
+ComparisonText = Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class QuestionComparison(Strict):
+    kind: Literal["exercise", "topic"]
+    conditions: list[ComparisonText] = Field(default_factory=list, max_length=30)
+    tasks: list[ComparisonText] = Field(default_factory=list, max_length=30)
+    knowledge_points: list[ComparisonText] = Field(default_factory=list, max_length=12)
+    inferred_methods: list[ComparisonText] = Field(default_factory=list, max_length=8)
+    allowed_variations: list[ComparisonText] = Field(default_factory=list, max_length=8)
+    unknowns: list[ComparisonText] = Field(default_factory=list, max_length=12)
+
+
+class Target(Strict):
+    course: str = Field(default="", max_length=200)
+    requirements: list[Requirement] = Field(min_length=1, max_length=8)
+    keywords: list[str] = Field(default_factory=list, max_length=12)
+    unknowns: list[str] = Field(default_factory=list, max_length=8)
+    comparison: QuestionComparison | None = None
+
+    @model_validator(mode="after")
+    def validate_requirements(self):
+        if len({r.id for r in self.requirements}) != len(self.requirements) or not any(r.required for r in self.requirements):
+            raise ValueError("目标必须包含唯一编号及至少一个核心要求")
+        return self
+
+
+class Query(Strict):
+    text: str = Field(min_length=1, max_length=160, pattern=r"^[^\x00-\x1f]+$")
+    purpose: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def clean(self):
+        self.text = self.text.strip()
+        if not self.text:
+            raise ValueError("搜索词不能为空")
+        return self
 
 
 class LightSearchPlan(Strict):

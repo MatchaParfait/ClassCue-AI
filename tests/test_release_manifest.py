@@ -110,8 +110,6 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
             if path.is_file()} <= files
     assert {name for name in files if name.startswith("docs/")} == {
         "docs/dolphin_upstream_LICENSE.txt", "docs/dsh_bili_humanism_LICENSE.txt",
-        "docs/bilibili-study.md", "docs/bilibili-harness-plan.md",
-        "docs/bilibili-visual-verification.md",
         "docs/features/clip-discussion-mcp.md",
     }
     assert not any(name.startswith(("tests/", "experiments/", ".github/")) for name in files)

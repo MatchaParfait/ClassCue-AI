@@ -12,8 +12,8 @@ from classcue.ai_provider import ProviderProfile
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled
 from classcue.question_captures import QuestionCaptures
-from classcue.question_store import QuestionStore
-from classcue.question_analysis import QuestionMaterial
+from classcue.question_evidence.analysis_history import QuestionStore
+from classcue.question_evidence.analysis import QuestionMaterial
 from classcue.question_visuals import (
     QuestionVisualStore, VisualDecision, VisualQuestionModel, question_marker, select_images, source_snapshot,
     verify_after_extraction, verify_one, verify_video,

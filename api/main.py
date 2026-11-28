@@ -104,7 +104,6 @@ from classcue.recall_schemes import ModeId, RecallPromptInput, RecallSchemeInput
 from classcue.library_search.literal import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, validate_query
 from classcue.sqlite_connection import MAX_SQLITE_INTEGER
 from api.denoise import router as denoise_router
-from api.bilibili import router as bilibili_router
 from api.questions import router as question_router
 from api.materials import router as materials_router
 from api.study_materials import router as study_materials_router
@@ -1262,8 +1261,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             provider.get().mark_jobs_interrupted()
             from classcue.question_captures import QuestionCaptures
             QuestionCaptures(provider.get()).collect()
-            from classcue.bilibili_frames import FrameStore
-            FrameStore(provider.get()).collect()
+            from classcue.library_edit.legacy_search import LegacySearchFrames
+            LegacySearchFrames(provider.get()).collect()
             before_recovery = asr_storage.storage_root(DIRECTORY_PROJECT_ROOT)
             storage_migration.recover_migration(DIRECTORY_PROJECT_ROOT, provider.get())
             try:
@@ -1324,10 +1323,6 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api = FastAPI(title="课堂视频重点复习 API", version=VERSION, lifespan=lifespan)
     api.include_router(cache_routes)
     api.include_router(denoise_router)
-    from classcue.app_storage import DATA_DIR
-    api.include_router(bilibili_router(
-        provider, jobs, store.path.parent if store is not None else DATA_DIR,
-    ))
     api.include_router(question_router(
         provider, jobs, lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
     ))

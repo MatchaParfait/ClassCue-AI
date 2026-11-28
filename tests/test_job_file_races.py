@@ -21,7 +21,8 @@ import api.main as api_main
 from classcue.video_processing import transcription
 import api.questions as api_questions
 from classcue.ai_provider import ProviderProfile, ProviderSettings
-from classcue.bilibili_store import BilibiliStore
+from classcue.question_evidence import analysis_history as question_store
+from classcue.question_evidence.storage import lookup_marker
 from classcue.core import TranscriptSegment
 from classcue import question_captures
 from classcue.slides import extraction
@@ -477,7 +478,7 @@ def test_question_analysis_validates_and_submits_inside_the_job_lock(library, mo
     lab = library
     check_reached, request_sent = Event(), Event()
     ownership: list[bool] = []
-    real_marker = BilibiliStore.marker
+    real_marker = lookup_marker
 
     def recording_marker(self, marker_id):
         marker = real_marker(self, marker_id)
@@ -489,7 +490,7 @@ def test_question_analysis_validates_and_submits_inside_the_job_lock(library, mo
             check_reached.set()
         return marker
 
-    monkeypatch.setattr(BilibiliStore, "marker", recording_marker)
+    monkeypatch.setattr(question_store, "lookup_marker", recording_marker)
     assert lab.jobs._lock.acquire(blocking=False)
     try:
         box = {}
@@ -507,7 +508,7 @@ def test_question_analysis_validates_and_submits_inside_the_job_lock(library, mo
     drain(lab.jobs)
 
 
-def park_marker_once(lab, lookup=BilibiliStore.marker):
+def park_marker_once(lab, lookup=lookup_marker):
     """Park the next marker lookup after it succeeds, inside a locked write path."""
     entered, proceed = Event(), Event()
     armed = {"active": True}
@@ -573,15 +574,11 @@ def test_capture_upload_after_a_delete_that_won_the_lock_is_rejected(library):
         assert connection.execute("SELECT COUNT(*) FROM question_captures").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("kind", ["question", "bilibili"])
-def test_material_save_wins_against_a_waiting_delete(library, monkeypatch, kind):
+def test_material_save_wins_against_a_waiting_delete(library, monkeypatch):
     lab = library
     parked_marker, entered, proceed = park_marker_once(lab)
-    monkeypatch.setattr(BilibiliStore, "marker", parked_marker)
-    if kind == "question":
-        path, payload = f"/api/markers/{lab.marker_id}/question", {"text": "题目"}
-    else:
-        path, payload = f"/api/markers/{lab.marker_id}/bilibili/context", {"course": "课程", "notes": "备注"}
+    monkeypatch.setattr(question_store, "lookup_marker", parked_marker)
+    path, payload = f"/api/markers/{lab.marker_id}/question", {"text": "题目"}
 
     save_box, save_worker = request_in_thread(lab.client.put, path, json=payload)
     assert entered.wait(5), "save must park inside its marker validation"
@@ -594,13 +591,9 @@ def test_material_save_wins_against_a_waiting_delete(library, monkeypatch, kind)
     assert lab.store.get_video(lab.video_id) is None
 
 
-@pytest.mark.parametrize("kind", ["question", "bilibili"])
-def test_material_save_after_a_delete_that_won_the_lock_is_rejected(library, kind):
+def test_material_save_after_a_delete_that_won_the_lock_is_rejected(library):
     lab = library
-    if kind == "question":
-        path, payload = f"/api/markers/{lab.marker_id}/question", {"text": "题目"}
-    else:
-        path, payload = f"/api/markers/{lab.marker_id}/bilibili/context", {"course": "课程", "notes": "备注"}
+    path, payload = f"/api/markers/{lab.marker_id}/question", {"text": "题目"}
     assert lab.client.delete(f"/api/videos/{lab.video_id}").status_code == 200
     assert lab.client.put(path, json=payload).status_code == 404
 

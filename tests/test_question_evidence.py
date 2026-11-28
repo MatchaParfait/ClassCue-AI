@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 def blocked(name):
-    return name.startswith("classcue.bilibili") or name == "classcue.question_analysis"
+    return name.startswith("classcue.bilibili") or name == "classcue.question_evidence.analysis"
 
 class LocalEvidenceOnly(MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
@@ -48,7 +48,7 @@ sys.addaudithook(reject_io)
 question_visuals.OpenAICompatibleJudge = Mock(side_effect=AssertionError("unexpected model"))
 provider.load_provider_settings = Mock(side_effect=AssertionError("unexpected provider settings"))
 
-# The full application assembles Bilibili storage as well. Open the same
+# The subprocess opens the same
 # synthetic library using only the SQLite operations the two modules need.
 class Library:
     path = Path(sys.argv[1])
@@ -106,9 +106,9 @@ provider.load_provider_settings.assert_not_called()
 
 
 def test_legacy_aliases_and_snapshot_fingerprint(visual):
-    from classcue import bilibili_store, question_analysis
+    from classcue.question_evidence import analysis as question_analysis
     from classcue.question_evidence import models
-    from classcue.question_evidence.storage import lookup_marker
+    from classcue.question_evidence.storage import classroom_snapshot, lookup_marker
 
     snapshot = {
         "version": "question-analysis-v2",
@@ -125,14 +125,17 @@ def test_legacy_aliases_and_snapshot_fingerprint(visual):
     )
     assert encode(snapshot) == legacy_json
     assert digest(snapshot) == "f2a4fba23b984047ae5dfcf62e550bc38acc92f5a9fce382b3ea46a7c9e91f74"
-    assert bilibili_store.encode is encode
-    assert bilibili_store.digest is digest
     for name in ("QuestionImage", "QuestionMaterial", "MAX_IMAGES", "MAX_IMAGE_BYTES", "MAX_IMAGE_PIXELS"):
         assert getattr(question_analysis, name) is getattr(models, name)
-    legacy_store = bilibili_store.BilibiliStore(visual.store)
-    assert legacy_store.marker(visual.marker) == lookup_marker(visual.store, visual.marker)
+    legacy_context = {"course": "数据库", "notes": "旧备注", "ignored_field": "旧格式字段"}
+    with visual.store.connect() as connection:
+        connection.execute("INSERT INTO bili_marker_context VALUES (?, ?)", (visual.marker, encode(legacy_context)))
+    restored = classroom_snapshot(visual.store, visual.marker)
+    assert restored["version"] == "bilibili-study-v1"
+    assert restored["marker"]["id"] == lookup_marker(visual.store, visual.marker)["id"]
+    assert restored["context"] == {"course": "数据库", "notes": "旧备注"}
     with pytest.raises(KeyError, match="考点不存在或已被重新分析替换"):
-        legacy_store.marker(-1)
+        classroom_snapshot(visual.store, -1)
 
 
 def test_image_pixel_limit_applies_to_small_compressed_upload():

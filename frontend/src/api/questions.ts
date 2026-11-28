@@ -1,5 +1,4 @@
 import { request } from "./client";
-import type { BiliTarget } from "./bilibili";
 
 export interface QuestionMaterial { text: string; slide_ids: number[]; capture_ids?: string[] }
 export interface QuestionCapture {
@@ -23,10 +22,18 @@ export interface QuestionAnalysis {
   unknowns: string[];
   keywords: string[];
 }
+export interface QuestionTarget {
+  course: string; keywords: string[]; unknowns: string[];
+  requirements: { id: string; text: string; required: boolean; depth: "concept" | "method" | "example"; sources: string[] }[];
+  comparison?: {
+    kind: "exercise" | "topic"; conditions: string[]; tasks: string[]; knowledge_points: string[];
+    inferred_methods: string[]; allowed_variations: string[]; unknowns: string[];
+  } | null;
+}
 export interface QuestionRun {
   id: string; job_id: string; version: string; input_hash: string;
   status: "queued" | "analyzing" | "completed" | "failed" | "interrupted";
-  analysis: QuestionAnalysis | null; target: BiliTarget | null; error: string; stale: boolean;
+  analysis: QuestionAnalysis | null; target: QuestionTarget | null; error: string; stale: boolean;
   profile?: { model: string; base_url?: string };
   input?: {
     classroom: {

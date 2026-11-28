@@ -1,6 +1,6 @@
 import { useShortcuts, shortcutTitle, shortcutAria } from "../shortcuts";
 import { AnimatePresence, AnimatedListItem, AnimatedQuote, Collapse, FadeRegion, SelectionIndicator, useEntryMotion, useSelectionScope } from "./Motion";
-import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, LoaderCircle, Pencil, Plus, Redo2, Save, Search, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, LoaderCircle, Pencil, Plus, Redo2, Save, Sparkles, Star, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AnalysisRun, Marker, MarkerImportance, MarkerMode, RecallMode, ReviewFilter, ReviewStatus } from "../types";
 import { recallLabel, useRecallSchemes } from "../hooks/useRecallSchemes";
@@ -13,7 +13,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { assignQuestionImages, getQuestionVisuals } from "../api/questionVisuals";
 import { QuestionVisualButton } from "./QuestionVisualButton";
 import "./ReviewModeGroups.css";
-import { BILIBILI_STUDY_ENABLED } from "../featureFlags";
 
 interface ReviewSidebarProps {
   headingAction?: ReactNode;
@@ -53,7 +52,6 @@ interface ReviewSidebarProps {
   onSaveTime: (marker: Marker, timeMs: number | null) => Promise<void>;
   onChangeImportance: (marker: Marker, importance: MarkerImportance) => Promise<void>;
   onChangeQuestionEmphasis?: (marker: Marker, emphasized: boolean) => Promise<void>;
-  onSearchBilibili?: (marker: Marker) => void;
   onCaptureQuestion?: (marker: Marker) => Promise<void>;
   onRemoveQuestionImage?: (marker: Marker) => Promise<void>;
   imageSaving?: boolean;
@@ -97,7 +95,6 @@ export function ReviewSidebar({
   onSaveTime,
   onChangeImportance,
   onChangeQuestionEmphasis,
-  onSearchBilibili,
   onCaptureQuestion,
   onRemoveQuestionImage,
   imageSaving = false,
@@ -329,10 +326,6 @@ export function ReviewSidebar({
                 onClick={() => setExpandedQuotes((current) => { const next = new Set(current); if (next.has(marker.id)) next.delete(marker.id); else next.add(marker.id); return next; })}>{expandedQuotes.has(marker.id) ? "收起原文" : "展开原文"}<ChevronDown size={14} /></button>}
             </div>}
             <div className="marker-actions">
-              {BILIBILI_STUDY_ENABLED && onSearchBilibili && <button className="text-button compact" type="button"
-                title={`查找 B 站讲解：${marker.title}`} onClick={() => onSearchBilibili(marker)}>
-                <Search size={14} /><span>B 站讲解</span>
-              </button>}
               <button className="danger-action" type="button" disabled={timeSaving} onClick={() => onChangeStatus(marker, "excluded")} title="移除这个重点">
                 <Trash2 size={14} />
                 <span>移除</span>

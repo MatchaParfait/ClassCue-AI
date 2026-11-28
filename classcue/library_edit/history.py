@@ -357,10 +357,10 @@ class LibraryEdits:
                 # Marker-owned screenshots join the same recycle record so undo
                 # restores their bytes through the shared file rollback below.
                 from classcue.question_captures import QuestionCaptures
-                from classcue.bilibili_frames import FrameStore
+                from classcue.library_edit.legacy_search import LegacySearchFrames
                 for role, table, owner in (
                     ("capture", "question_captures", QuestionCaptures(self.store)),
-                    ("frame", "bili_frames", FrameStore(self.store)),
+                    ("frame", "bili_frames", LegacySearchFrames(self.store)),
                 ):
                     for row in snapshot["related"].get(table, []):
                         source = owner.path(str(row["id"]))
@@ -437,8 +437,8 @@ class LibraryEdits:
         self.recovery.finish_attempt(pending)
         from classcue.question_captures import QuestionCaptures
         QuestionCaptures(self.store).collect()
-        from classcue.bilibili_frames import FrameStore
-        FrameStore(self.store).collect()
+        from classcue.library_edit.legacy_search import LegacySearchFrames
+        LegacySearchFrames(self.store).collect()
         return {
             "operation_id": operation_id,
             "kind": kind,

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import hashlib
 import io
 import json
@@ -10,16 +9,15 @@ import pytest
 from PIL import Image
 
 from classcue.ai_provider import ProviderProfile
-from classcue.bilibili_harness import HarnessService, Target, validate_sources
-from classcue.bilibili_store import BilibiliStore, StudyContext
+from classcue.question_evidence.storage import encode
 from classcue.core import TranscriptSegment
 from classcue.processing_control import ProcessingCancelled
-from classcue.question_analysis import (
+from classcue.question_evidence.analysis import (
     LIGHT_SYSTEM, LightSearchPlan, light_analysis,
-    MAX_IMAGE_BYTES, SYSTEM, VERSION, QuestionAnalysis, QuestionImage, QuestionMaterial, to_target, validate_analysis,
+    MAX_IMAGE_BYTES, Target, SYSTEM, VERSION, QuestionAnalysis, QuestionImage, QuestionMaterial, to_target, validate_analysis,
 )
-from classcue.question_service import QuestionModel, analyze_question, load_slide_images
-from classcue.question_store import QuestionStore
+from classcue.question_evidence.analysis_request import QuestionModel, analyze_question, load_slide_images
+from classcue.question_evidence.analysis_history import QuestionStore
 from classcue.video_store import VideoStore
 
 
@@ -45,6 +43,11 @@ def analysis(source="question.text"):
     }
 
 
+def write_legacy_context(store, marker_id, **value):
+    with store.connect() as connection:
+        connection.execute("INSERT OR REPLACE INTO bili_marker_context VALUES (?, ?)", (marker_id, encode(value)))
+
+
 @pytest.fixture
 def questions(tmp_path):
     store = VideoStore(tmp_path / "library.db")
@@ -53,7 +56,7 @@ def questions(tmp_path):
     marker = store.add_marker(video, 0, 5000, "候选键", "", "重点是求候选键", "重点", .8)
     repo = QuestionStore(store)
     repo.save_material(marker, QuestionMaterial(text="已知关系模式及函数依赖，求候选键。"))
-    BilibiliStore(store).save_context(marker, StudyContext(course="数据库"))
+    write_legacy_context(store, marker, course="数据库")
     return repo, marker, video
 
 
@@ -94,10 +97,9 @@ def test_question_target_preserves_example_depth_and_source(questions):
     assert target.comparison.conditions == ["已知关系模式与函数依赖"]
     assert target.comparison.allowed_variations == ["允许属性名称变化及其他有效解法"]
     assert "条件、求解步骤" in target.requirements[0].text
-    snapshot = BilibiliStore(repo.store).snapshot(marker)
-    validate_sources(target, snapshot)
+    assert target.requirements[0].sources == [f"question:{run['id']}:r1"]
     assert dict(repo.store.list_markers(1)[0]) == original
-    assert snapshot["question"]["analysis"]["methods"][0]["basis"] == ["f1", "f2"]
+    assert run["analysis"]["methods"][0]["basis"] == ["f1", "f2"]
 
 
 def test_similar_problem_target_keeps_instance_facts_out_of_generic_requirements(questions):
@@ -153,7 +155,7 @@ def test_unclear_question_never_becomes_search_target(questions):
     assert run["status"] == "completed"
     assert run["target"] is None
     repo, marker, _ = questions
-    assert BilibiliStore(repo.store).snapshot(marker)["question"]["status"] == "needs_clarification"
+    assert repo.runs(marker)[0]["target"] is None
 
 
 def test_topic_can_request_example_without_inventing_question(questions):
@@ -202,7 +204,7 @@ def light_plan():
             "course_queries": [{"text": "数据库 课程"}], "unknowns": []}
 
 
-def test_light_image_plan_only_sends_images_and_course_and_reuses_queries(questions):
+def test_light_image_plan_only_sends_images_and_course(questions):
     repo, marker, _ = questions
     image = QuestionImage.from_bytes("slide:1", png())
     snapshot = repo.snapshot(marker)
@@ -230,16 +232,6 @@ def test_light_image_plan_only_sends_images_and_course_and_reuses_queries(questi
     validate_analysis(result, snapshot)
     run = repo.create_run(snapshot, {"model": "fake"})
     analyze_question(repo, run, FakeModel(result.model_dump()), [image])
-    bili = BilibiliStore(repo.store)
-    # Use the exact analyzed snapshot, without mutating the marker or classroom fixture.
-    search_input = bili.snapshot(marker, include_question=False)
-    search_input["question"] = {
-        "status": "ready", "analysis": run["analysis"], "target": run["target"],
-    }
-    search = bili.create_run(search_input, {"model": "fake"})
-    HarnessService(bili, SimpleNamespace(), SimpleNamespace()).plan(search)
-    assert search["queries"] == [q.model_dump() for q in result.search_plan.exact_queries]
-    assert search["prompt_style"] == "light" and search["budget"]["llm"] == 0
 
 
 def test_light_unclear_input_does_not_create_search_target():
@@ -303,20 +295,16 @@ def test_slide_read_validates_owner_content_and_path(questions, tmp_path):
 
 
 @pytest.mark.parametrize("change", ["material", "context", "subtitles", "slide"])
-def test_changed_inputs_invalidate_question_and_bilibili_history(questions, tmp_path, change):
+def test_changed_inputs_invalidate_question_history(questions, tmp_path, change):
     repo, marker, video = questions
     if change == "slide":
         slide = add_slide(repo, video, tmp_path / "slides")
         repo.save_material(marker, QuestionMaterial(text="题目", slide_ids=[slide]))
     completed(questions)
-    bili = BilibiliStore(repo.store)
-    run = bili.create_run(bili.snapshot(marker), {})
-    run.update(status="ready")
-    bili.save_run(run)
     if change == "material":
         repo.save_material(marker, QuestionMaterial(text="修改后的题目"))
     elif change == "context":
-        bili.save_context(marker, StudyContext(notes="修改后的要求"))
+        write_legacy_context(repo.store, marker, notes="修改后的要求")
     elif change == "subtitles":
         with repo.store.connect() as connection:
             connection.execute("UPDATE video_transcript_segments SET text = '修改字幕' WHERE video_id = ?", (video,))
@@ -324,17 +312,11 @@ def test_changed_inputs_invalidate_question_and_bilibili_history(questions, tmp_
         with repo.store.connect() as connection:
             connection.execute("UPDATE video_slides SET image_hash = 'updated' WHERE id = ?", (slide,))
     assert repo.runs(marker)[0]["stale"]
-    assert bili.runs(marker)[0]["stale"]
-    assert bili.snapshot(marker)["question"]["status"] == "needs_analysis"
 
 
 def test_old_over_specific_analysis_is_preserved_but_cannot_supply_new_search_target(questions):
     repo, marker, _ = questions
     current = completed(questions)
-    bili = BilibiliStore(repo.store)
-    search = bili.create_run(bili.snapshot(marker), {})
-    search.update(version="bilibili-harness-v2", status="ready")
-    bili.save_run(search)
     current["version"] = "question-analysis-v1"
     repo.save_run(current)
     history = repo.runs(marker)[0]
@@ -342,12 +324,9 @@ def test_old_over_specific_analysis_is_preserved_but_cannot_supply_new_search_ta
     assert history["id"] == current["id"]
     assert history["analysis"] == current["analysis"]
     assert history["stale"]
-    assert bili.snapshot(marker)["question"]["status"] == "needs_analysis"
-    assert bili.runs(marker)[0]["stale"]
-    assert bili.runs(marker)[0]["legacy"]
     updated = completed(questions)
     assert not repo.runs(marker)[0]["stale"]
-    assert bili.snapshot(marker)["question"]["analysis_id"] == updated["id"]
+    assert repo.runs(marker)[0]["id"] == updated["id"]
 
 
 def test_question_history_survives_restart_and_deletes_with_marker(questions):
@@ -391,19 +370,3 @@ def test_invalid_response_saved_without_raw_content(questions):
     saved = repo.runs(marker)[0]
     assert saved["status"] == "failed" and saved["analysis"] is None
     assert "private-invalid-reference" not in str(saved)
-
-
-def test_search_planner_cannot_silently_weaken_question_target(questions):
-    repo, marker, _ = questions
-    completed(questions)
-    bili = BilibiliStore(repo.store)
-    run = bili.create_run(bili.snapshot(marker), {"model": "fake", "max_tokens": 1024})
-
-    class Planner:
-        def ask(self, task, material, schema):
-            target = copy.deepcopy(material["question"]["target"])
-            target["requirements"][0]["depth"] = "concept"
-            return schema(target=target, exact_queries=[{"text": "候选键 例题", "purpose": "例题"}])
-
-    HarnessService(bili, Planner(), SimpleNamespace()).plan(run)
-    assert run["target"]["requirements"][0]["depth"] == "example"

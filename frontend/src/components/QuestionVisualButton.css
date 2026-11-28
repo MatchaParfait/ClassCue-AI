@@ -9,6 +9,7 @@
 .question-visual-backdrop { z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .question-visual-dialog { display: flex; flex-direction: column; width: min(960px, 100%); max-height: calc(100dvh - 40px); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-surface); box-shadow: var(--ui-shadow-overlay); color: var(--ui-text); overflow: hidden; }
 .question-visual-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--ui-border); }
+.question-visual-status { color: var(--ui-muted); }
 .question-visual-heading > div { min-width: 0; }
 .question-visual-heading h2 { margin: 0 0 6px; font-size: 18px; overflow-wrap: anywhere; }
 .question-visual-content { overflow-y: auto; min-height: 0; padding: 20px; }

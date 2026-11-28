@@ -2,16 +2,25 @@ from __future__ import annotations
 
 import importlib
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
 from classcue.ai_provider import ProviderProfile, ProviderSettings
-from classcue.question_analysis import QuestionMaterial
-from tests.test_bilibili_api import Model as BiliModel, Network, wait
+from classcue.question_evidence.analysis import QuestionMaterial
 from tests.test_question_analysis import FakeModel, add_slide, questions
-from tests.bilibili_visual_fakes import FakeFrameReader
+
+
+def wait(client, job_id):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        result = client.get("/api/jobs/" + job_id).json()
+        if result["status"] not in {"queued", "running"}:
+            return result
+        time.sleep(.02)
+    pytest.fail("Synthetic question job did not complete")
 
 
 @pytest.fixture
@@ -91,12 +100,6 @@ def test_question_analysis_uses_existing_global_job_lock(api):
         wait(client, job)
 
 
-def test_search_rejects_unanalyzed_question_before_model(api):
-    client, repo, marker, _, model = api
-    assert client.post(f"/api/markers/{marker}/bilibili/plan", json={"consent": True}).status_code == 409
-    assert model.calls == 0
-
-
 def test_missing_selected_image_does_not_submit_job(api, tmp_path):
     client, repo, marker, video, model = api
     slide = add_slide(repo, video, tmp_path / "different-root")
@@ -107,56 +110,8 @@ def test_missing_selected_image_does_not_submit_job(api, tmp_path):
     assert model.calls == 0 and repo.runs(marker) == []
 
 
-def test_question_target_flows_through_search_to_cited_example(api, monkeypatch):
-    client, repo, marker, _, _ = api
-    module = importlib.import_module("api.bilibili")
-    settings = ProviderSettings(profile=ProviderProfile(model="fake", base_url="https://model.example/v1"))
-    monkeypatch.setattr(module, "load_provider_settings", lambda: settings)
-    monkeypatch.setattr(module, "resolve_interface_key", lambda *_: "synthetic-key")
-
-    class SearchModel(BiliModel):
-        def ask(self, task, material, schema):
-            if schema.__name__ == "Plan":
-                return schema(target=material["question"]["target"],
-                              exact_queries=[{"text": "候选键 例题", "purpose": "寻找同类题"}])
-            if schema.__name__ == "EvidenceExtraction":
-                assert material["target"]["comparison"]["tasks"] == ["求候选键"]
-                return schema(findings=[{"requirement_id": "r1", "kind": "support", "depth": "example",
-                                         "reason": "同题型实例", "segment_ids": [1, 2, 3]}])
-            if schema.__name__ == "EvidenceAssessment":
-                return schema(reason="例题覆盖目标操作", assessments=[{
-                    "requirement_id": "r1", "status": "supported", "depth": "example", "reason": "有条件及步骤",
-                    "evidence_ids": [row["id"] for row in material["findings"]],
-                    "same_example": True, "condition_ids": [1], "method_ids": [2], "step_ids": [3],
-                }])
-            return super().ask(task, material, schema)
-
-    class Subtitles(Network):
-        def subtitles(self, unit):
-            return {"status": "available", "language": "zh-CN", "automatic": False, "segments": [
-                {"id": i, "text": text, "start_ms": i * 1000, "end_ms": (i + 1) * 1000}
-                for i, text in enumerate(["给定关系模式与依赖", "下面计算属性闭包", "据此求得候选键"], 1)
-            ]}
-
-    monkeypatch.setattr(module, "StudyModel", SearchModel)
-    monkeypatch.setattr(module, "BilibiliClient", Subtitles)
-    monkeypatch.setattr(module, "BrowserFrameReader", FakeFrameReader)
-    monkeypatch.setattr(
-        "classcue.bilibili_frames.library_scope", lambda _project, database: database.parent / "cache"
-    )
-    analyzed = client.post(f"/api/markers/{marker}/question/analyze").json()
-    assert wait(client, analyzed["job_id"])["status"] == "completed"
-    planned = client.post(f"/api/markers/{marker}/bilibili/plan", json={"consent": True}).json()
-    assert wait(client, planned["job_id"])["status"] == "completed"
-    plan = client.get(f"/api/markers/{marker}/bilibili").json()["runs"][0]
-    started = client.post(f"/api/markers/{marker}/bilibili/search", json={
-        "consent": True, "run_id": plan["id"], "queries": plan["queries"],
-    }).json()
-    assert wait(client, started["job_id"])["status"] == "completed"
-    result = client.get(f"/api/markers/{marker}/bilibili").json()["runs"][0]
-    assert result["input"]["question"]["analysis_id"] == analyzed["analysis_id"]
-    unit = result["candidates"][0]["units"][0]
-    assert unit["verdict"] == "covers"
-    assert unit["evidence"][0]["start_ms"] == 1000
-    assert unit["evidence"][0]["url"].endswith("p=1&t=1")
-    assert result["target"]["comparison"]["allowed_variations"]
+def test_retired_search_endpoints_are_unavailable(api):
+    client, _, marker, _, model = api
+    assert client.get("/api/bilibili/account").status_code == 404
+    assert client.post(f"/api/markers/{marker}/bilibili/plan", json={"consent": True}).status_code == 404
+    assert model.calls == 0

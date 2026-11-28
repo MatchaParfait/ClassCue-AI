@@ -7,10 +7,10 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from classcue.ai_provider import load_provider_settings, resolve_interface_key
-from classcue.question_analysis import MAX_IMAGE_BYTES, QuestionMaterial
+from classcue.question_evidence.analysis import MAX_IMAGE_BYTES, QuestionMaterial
 from classcue.question_captures import QuestionCaptures
-from classcue.question_service import QuestionModel, analyze_question, load_slide_images
-from classcue.question_store import QuestionStore
+from classcue.question_evidence.analysis_request import QuestionModel, analyze_question, load_slide_images
+from classcue.question_evidence.analysis_history import QuestionStore
 from classcue import question_visuals
 from classcue.question_visuals import (
     QuestionVisualStore, VisualQuestionModel, question_marker, source_snapshot, verify_one,

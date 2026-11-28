@@ -1,5 +1,7 @@
 # B 站候选截图与题型复核
 
+> 历史设计记录。应用内 B 站面板已退役，当前检索方式见[独立 B 站插件](../integrations/bilibili/README.md)。
+
 ## 工作流程
 
 后端保留两条可比较路径，不改前端接入。原版使用 `question-analysis-v2`、

@@ -110,7 +110,6 @@ describe("recall review navigation", () => {
       editingMarkerId: null, timeSaving: false, onEditMarker: vi.fn(), durationMs: 10000, currentTimeMs: 0,
       getCurrentTimeMs: () => 0, onSaveTime: vi.fn().mockResolvedValue(undefined),
       onChangeImportance: vi.fn().mockResolvedValue(undefined),
-      onSearchBilibili: vi.fn(),
     };
     try {
       render(<ReviewSidebar {...props} />);
@@ -130,7 +129,6 @@ describe("recall review navigation", () => {
       props.onSelectMarker.mockClear();
       expect(container.querySelector('[title^="查找 B 站讲解"]')).toBeNull();
       expect(container.textContent).not.toContain("B 站讲解");
-      expect(props.onSearchBilibili).not.toHaveBeenCalled();
       expect(props.onSelectMarker).not.toHaveBeenCalled();
       for (const selector of [".marker-main strong", ".marker-note", ".marker-quote", ".marker-evidence", ".marker-item"]) {
         act(() => container.querySelector<HTMLElement>(selector)!.click());

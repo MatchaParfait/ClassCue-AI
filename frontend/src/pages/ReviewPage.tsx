@@ -8,7 +8,6 @@ import { TopBar } from "../components/TopBar";
 import { useReviewTabs } from "../components/ReviewTabs";
 import { parseSearchSeek } from "../searchNavigation";
 import { ReviewSidebar } from "../components/ReviewSidebar";
-import { BilibiliStudyPanel } from "../components/BilibiliStudyPanel";
 import { VideoPanel, type PlayerTimeline } from "../components/VideoPanel";
 import { captureVideoFrame } from "../utils/captureVideoFrame";
 import { captureQuestionImage, getQuestionVisual, setQuestionImage, type ImageSelection,
@@ -21,7 +20,6 @@ import { useStudyProgress } from "../studyProgress/useStudyProgress";
 import { StudyBookmarksDialog, type BookmarkScope } from "../components/StudyBookmarks";
 import { VideoClipDiscussion } from "../components/VideoClipDiscussion";
 import type { ClipRange } from "../components/ClipRangeSelector";
-import { BILIBILI_STUDY_ENABLED } from "../featureFlags";
 
 type ReviewChange =
   | { kind: "time"; previous: number | null; next: number | null }
@@ -131,7 +129,6 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
   const [undoing, setUndoing] = useState(false);
   const [createdMarkerId, setCreatedMarkerId] = useState<number | null>(null);
   const [editingMarkerId, setEditingMarkerId] = useState<number | null>(null);
-  const [bilibiliMarkerId, setBilibiliMarkerId] = useState<number | null>(null);
   const [clipRange, setClipRange] = useState<ClipRange | null>(null);
   const reviewBackground = useRef<HTMLDivElement>(null);
   const [noticeState, setNoticeState] = useState<{ text: string | null }>({ text: null });
@@ -214,7 +211,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
 
   const publishQuestionImage = useCallback((marker: Marker, value: QuestionVisual) => {
     queryClient.setQueryData(["question-visual", marker.id], value);
-    for (const queryKey of [["question-visuals", marker.video_id], ["question", marker.id], ["bilibili", marker.id]])
+    for (const queryKey of [["question-visuals", marker.video_id], ["question", marker.id]])
       void queryClient.invalidateQueries({ queryKey });
   }, [queryClient]);
 
@@ -646,7 +643,6 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               onSaveTime={saveJumpTime}
               onChangeImportance={(marker, importance) => saveChange(marker, { kind: "importance", previous: marker.importance ?? "standard", next: importance })}
               onChangeQuestionEmphasis={(marker, emphasized) => saveChange(marker, { kind: "emphasis", previous: marker.question_emphasis_override ?? null, next: emphasized })}
-              onSearchBilibili={mockMode || !BILIBILI_STUDY_ENABLED ? undefined : marker => setBilibiliMarkerId(marker.id)}
               onCaptureQuestion={mockMode ? undefined : captureQuestion}
               onRemoveQuestionImage={mockMode ? undefined : removeQuestionImage}
               imageSaving={imageSaving || undoing}
@@ -666,10 +662,6 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
         </div>
       </main>
       </div>
-      {BILIBILI_STUDY_ENABLED && !mockMode && allMarkers.some(marker => marker.id === bilibiliMarkerId) && <BilibiliStudyPanel
-        key={bilibiliMarkerId} marker={allMarkers.find(marker => marker.id === bilibiliMarkerId)!}
-        onCaptureFrame={captureFrame}
-        backgroundRef={reviewBackground} onClose={() => setBilibiliMarkerId(null)} />}
       <AnimatePresence>{bookmarkScope && video.library_id && <StudyBookmarksDialog key={`${video.library_id}:${videoId}`}
         libraryId={video.library_id} scope={bookmarkScope}
         onClose={() => setBookmarkScope(null)} onSeek={position => seekTo(position / 1000)} />}</AnimatePresence>

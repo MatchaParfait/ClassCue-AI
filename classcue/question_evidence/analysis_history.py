@@ -1,12 +1,14 @@
-"""Question material and analysis history, scoped to an existing marker."""
+"""Store question materials and analysis history for an existing marker.
+保存已有考点的题目材料和分析历史。
+"""
 
 from __future__ import annotations
 
 import json
 import uuid
 
-from classcue.bilibili_store import BilibiliStore, digest, encode
-from classcue.question_analysis import LIGHT_VERSION, VERSION, QuestionMaterial
+from classcue.question_evidence.storage import classroom_snapshot, digest, encode, lookup_marker
+from classcue.question_evidence.analysis import LIGHT_VERSION, VERSION, QuestionMaterial
 from classcue.question_captures import QuestionCaptures, initialize_captures
 
 
@@ -34,13 +36,13 @@ class QuestionStore:
         self.store = store
 
     def material(self, marker_id: int) -> dict:
-        BilibiliStore(self.store).marker(marker_id)
+        lookup_marker(self.store, marker_id)
         with self.store.connect() as connection:
             row = connection.execute("SELECT payload_json FROM question_materials WHERE marker_id = ?", (marker_id,)).fetchone()
         return QuestionMaterial.model_validate(json.loads(row[0]) if row else {}).model_dump()
 
     def save_material(self, marker_id: int, material: QuestionMaterial) -> dict:
-        marker = BilibiliStore(self.store).marker(marker_id)
+        marker = lookup_marker(self.store, marker_id)
         for slide_id in material.slide_ids:
             slide = self.store.get_slide(slide_id)
             if slide is None or slide["video_id"] != marker["video_id"]:
@@ -56,9 +58,8 @@ class QuestionStore:
                                (marker_id, encode(value)))
         return value
 
-    def snapshot(self, marker_id: int, classroom: dict | None = None) -> dict:
-        if classroom is None:
-            classroom = BilibiliStore(self.store).snapshot(marker_id, include_question=False)
+    def snapshot(self, marker_id: int) -> dict:
+        classroom = classroom_snapshot(self.store, marker_id)
         material = self.material(marker_id)
         images = []
         for slide_id in material["slide_ids"]:
@@ -116,19 +117,3 @@ class QuestionStore:
                 run["status"] = "interrupted"
             result.append(run)
         return result
-
-    def search_projection(self, marker_id: int, classroom: dict) -> dict | None:
-        material = self.material(marker_id)
-        snapshot = self.snapshot(marker_id, classroom)
-        runs = self.runs(marker_id, snapshot)
-        if not runs and not material["text"] and not material["slide_ids"] and not material["capture_ids"]:
-            return None
-        current = next((run for run in runs if not run["stale"] and run["status"] == "completed"), None)
-        if current is None:
-            return {"status": "needs_analysis", "input_hash": digest(snapshot)}
-        projection = {"status": "ready" if current["target"] else "needs_clarification",
-                      "analysis_id": current["id"], "input_hash": current["input_hash"],
-                      "analysis": current["analysis"], "target": current["target"]}
-        if current["analysis"].get("prompt_style") == "light":
-            projection["images"] = current["input"]["question"]["images"]
-        return projection

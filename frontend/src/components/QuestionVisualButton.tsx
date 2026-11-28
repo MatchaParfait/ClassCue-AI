@@ -41,7 +41,7 @@ function QuestionImageDialog({ marker, busy, onCapture, onRemove, onClose }: Omi
     queryFn: () => getQuestionVisual(marker.id), retry: false });
   const automatic = useMutation({ mutationFn: () => autoQuestionImage(marker.id), onSuccess: value => {
     queryClient.setQueryData(["question-visual", marker.id], value);
-    for (const queryKey of [["question-visuals", marker.video_id], ["question", marker.id], ["bilibili", marker.id]])
+    for (const queryKey of [["question-visuals", marker.video_id], ["question", marker.id]])
       void queryClient.invalidateQueries({ queryKey });
   } });
   const value = state.data;
@@ -55,7 +55,7 @@ function QuestionImageDialog({ marker, busy, onCapture, onRemove, onClose }: Omi
       aria-labelledby={`question-visual-title-${marker.id}`} tabIndex={-1}>
       <header className="question-visual-heading">
         <div><h2 id={`question-visual-title-${marker.id}`}>{marker.title}</h2>
-          <span className="bili-muted">{visualLabel(value)}</span></div>
+          <span className="question-visual-status">{visualLabel(value)}</span></div>
         <button ref={closeRef} className="icon-button" type="button" title="关闭题图" aria-label="关闭题图"
           onClick={onClose}><X size={20} /></button>
       </header>

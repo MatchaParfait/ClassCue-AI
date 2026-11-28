@@ -1,5 +1,7 @@
 # 题目理解与字幕核验框架
 
+> 历史设计记录。应用内 B 站面板已退役，当前检索方式见[独立 B 站插件](../../integrations/bilibili/README.md)。
+
 ## 本轮范围
 
 已建立后端框架，并接入复习页的考点级宽弹层，打通：
@@ -22,9 +24,9 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| `classcue/question_analysis.py` | 输入与输出协议、图片校验、来源校验、核验目标转换 |
-| `classcue/question_service.py` | 读取已选 PPT、图文请求、取消检查、保存结果 |
-| `classcue/question_store.py` | 考点材料、输入快照、分析历史、结果过期 |
+| `classcue/question_evidence/analysis.py` | 输入与输出协议、图片校验、来源校验、核验目标转换 |
+| `classcue/question_evidence/analysis_request.py` | 读取已选 PPT、图文请求、取消检查、保存结果 |
+| `classcue/question_evidence/analysis_history.py` | 考点材料、输入快照、分析历史、结果过期 |
 | `classcue/question_captures.py` | 播放器截图、时间点、考点隔离与本地文件清理 |
 | `api/questions.py` | 考点级读写、启动分析任务 |
 | `frontend/src/api/questions.ts` | 前端类型、材料保存和分析请求 |

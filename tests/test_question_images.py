@@ -9,7 +9,7 @@ from PIL import Image
 
 from api.main import create_app
 from classcue.question_captures import QuestionCaptures
-from classcue.question_store import QuestionStore
+from classcue.question_evidence.analysis_history import QuestionStore
 from classcue.question_visuals import (
     IMAGE_ALGORITHM, assign_after_extraction, assign_question_image, choose_question_slide,
 )
