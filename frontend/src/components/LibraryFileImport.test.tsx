@@ -89,7 +89,9 @@ it("imports multiple files sequentially, blocks overlapping drops, and refreshes
   await act(async () => finish({ video: saved, existed: false }));
   await settle(() => expect(container.textContent).toContain("已导入 2 个文件，剩余 0 个文件未导入"));
   expect(uploadVideo).toHaveBeenCalledTimes(2);
-  expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([["videos"], ["library"], ["library-status"]]);
+  expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
+    ["videos"], ["library"], ["library-status"], ["library-undo-latest"], ["library-redo-latest"],
+  ]);
 });
 
 it("reports unsupported, empty, oversized files and directories without making requests", async () => {
@@ -176,7 +178,9 @@ it("keeps the cancel spinner and blocks imports until backend cleanup is confirm
   await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 2 个文件未导入"));
   expect(container.textContent).toContain("first.mp4：已取消，未导入");
   expect(container.textContent).toContain("queued.mp4：已取消，尚未开始导入");
-  expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([["videos"], ["library"], ["library-status"]]);
+  expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
+    ["videos"], ["library"], ["library-status"], ["library-undo-latest"], ["library-redo-latest"],
+  ]);
   drag("drop", [video("new.mp4")]);
   await settle(() => expect(container.textContent).toContain("已导入 1 个文件"));
   expect(uploadVideo).toHaveBeenCalledTimes(2);
