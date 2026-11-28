@@ -47,23 +47,9 @@ export const copyCodexImages = (requestId: string) =>
 export const attachCodexDiscussion = (requestId: string) =>
   request<CodexDiscussion>(`/api/codex-bridge/requests/${encodeURIComponent(requestId)}/attach`, { method: "POST" });
 
-export interface CodexClipRange { video_id: number; start_ms: number; end_ms: number }
-export interface CodexClipPreview extends CodexClipRange {
-  video_title: string;
-  fingerprint: string;
-  subtitle_srt: string;
-  subtitles: { id: number; start_ms: number; end_ms: number; text: string }[];
-  images: { slide_id: number; image_hash: string; image_url: string;
-    time_instances: { visible_from_ms: number; visible_until_ms: number; representative_ms: number }[] }[];
-}
-export const previewCodexClip = (range: CodexClipRange) =>
-  request<CodexClipPreview>("/api/codex-bridge/video-clips/preview", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(range),
-  });
-export const prepareCodexClip = (value: CodexClipRange & {
-  fingerprint: string; slide_ids: number[]; new_discussion?: boolean;
-}) => request<CodexDiscussion>("/api/codex-bridge/video-clips", {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value),
-});
 export const getCodexClipDiscussions = (videoId: number) =>
   request<CodexDiscussion[]>(`/api/codex-bridge/videos/${videoId}/discussions`);
+export const openSavedCodexClip = (requestId: string) =>
+  request<{ opened: boolean }>(`/api/codex-bridge/video-clips/history/${encodeURIComponent(requestId)}/open`, {
+    method: "POST",
+  });

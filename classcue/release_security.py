@@ -162,6 +162,8 @@ def managed_name(name):
         "pipe.mjs", "client.js", "install.ps1",
     }:
         return name
+    if name in {"integrations/agent/connect.ps1", "integrations/agent/skills/classcue-clip/SKILL.md"}:
+        return name
     if parts[:2] == ("integrations", "codex-desktop") and "/".join(parts[2:]) in {
         "package.json", "package-lock.json", ".mcp.json",
         "plugin.json", "mcp.json",

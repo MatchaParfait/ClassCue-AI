@@ -378,6 +378,7 @@ def test_native_codex_restarts_and_keeps_unicode_title_and_images(tmp_path):
     home.mkdir()
     import shutil
     import subprocess
+    import sys
     node = os.getenv("CODEX_MCP_NODE_PATH") or shutil.which("node")
     source = Path(__file__).resolve().parents[1] / "integrations/codex-desktop"
     destination = tmp_path / "plugins" / "classcue"
@@ -390,6 +391,7 @@ def test_native_codex_restarts_and_keeps_unicode_title_and_images(tmp_path):
         "-WorkspaceRoot", str(root), "-Destination", str(destination),
         "-MarketplaceRoot", str(tmp_path), "-CodexHome", str(home),
         "-NodeExecutable", node, "-NpmExecutable", shutil.which("npm.cmd"),
+        "-PythonExecutable", sys.executable,
     ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     assert installed.returncode == 0, installed.stdout + installed.stderr
     assert not (destination / "plugin.json").exists()

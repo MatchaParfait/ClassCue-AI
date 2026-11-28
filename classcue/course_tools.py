@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-from io import BytesIO
 import json
 from pathlib import Path
 from typing import Annotated, Literal
@@ -19,7 +17,7 @@ from classcue.library_search.unified import LibrarySearch, search_library
 from classcue.processing_control import ProcessingCancelled, ResourcePaused
 from classcue.playback_links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_schemes import ModeId
-from classcue.slides.read import list_saved_slides, locate_slide_image
+from classcue.slides.read import encode_mcp_image, list_saved_slides, locate_slide_image
 from classcue.video_transcription.transcriber import check_asr_preparation_consent, require_prepared_asr_model
 from classcue.video_transcription.execution import ensure_video_transcript
 
@@ -641,23 +639,6 @@ class CourseTools:
         return {"video_id": args.video_id, **self._page(items, args),
                 "extracted_slide_count": len(store.list_slides(args.video_id, include_auxiliary=True))}
 
-    @staticmethod
-    def _image(path):
-        from PIL import Image, ImageOps
-        try:
-            with Image.open(path) as source:
-                image = ImageOps.exif_transpose(source).convert("RGB")
-                for bound in (1600, 1024):
-                    image.thumbnail((bound, bound))
-                    output = BytesIO()
-                    image.save(output, format="JPEG", quality=82)
-                    if output.tell() <= 1024 * 1024:
-                        return {"mime_type": "image/jpeg", "data": base64.b64encode(output.getvalue()).decode("ascii"),
-                                "width": image.width, "height": image.height}
-        except OSError:
-            raise ValueError("图片缺失或无法解码，请检查 PPT 提取结果或视频文件") from None
-        raise ValueError("图片超过工具返回上限")
-
     def read_slide(self, args):
         return self._read_image(args, frame=False)
 
@@ -701,7 +682,7 @@ class CourseTools:
             identity = self._file_identity(source)
         # Decoding and JPEG encoding may wait on disk or decoder slots; keep task controls available.
         try:
-            image = self._image(reader())
+            image = encode_mcp_image(reader())
         except OSError:
             raise ValueError("图像来源无法读取，请检查视频或 PPT 文件后重试") from None
         with self.jobs._lock:

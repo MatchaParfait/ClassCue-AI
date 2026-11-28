@@ -18,6 +18,7 @@
 | 开发资料阅读、课程归属和手动选题 | [学习资料与手动选题](features/study-materials.md) |
 | 安装、调试 DSH 插件及讨论记录同步 | [单题 DSH 桌面桥接](features/dsh-desktop-bridge.md) |
 | 安装 Codex 插件、准备原题上下文并回到原讨论 | [Codex 桌面讨论插件](features/codex-desktop-bridge.md) |
+| 复制课堂片段指令并连接 Codex 或 DeepSeek Harness | [用 Agent 讲解课堂片段](features/clip-discussion-mcp.md) |
 | 单独安装、连接或更新可选 Codex 配套 | [Codex 配套安装与更新](features/codex-plugin-install.md) |
 | 在 Codex 检索本地课程、读取字幕和管理转写 | [Codex 课程工具](features/codex-course-tools.md) |
 | 查阅 Codex 课程工具的首版设计与修复记录 | [Codex 课程工具第一版草案](plans/codex-course-tools.md) |

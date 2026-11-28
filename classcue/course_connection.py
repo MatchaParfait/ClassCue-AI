@@ -131,7 +131,8 @@ def _navigate_desktop(url, project):
 
 def call_tool(name, arguments):
     origin, library = ensure_service()
-    result = http_json(origin + "/api/course-tools/" + name, method="POST",
+    path = "/api/clip-discussion/read" if name == "read_clip" else "/api/course-tools/" + name
+    result = http_json(origin + path, method="POST",
                        payload={"library_id": library, "arguments": arguments},
                        token=connection_token(),
                        timeout=SEMANTIC_SEARCH_TIMEOUT_SECONDS

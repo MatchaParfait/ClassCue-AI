@@ -2,6 +2,8 @@
 读取已保存的 PPT 元数据，并定位视频库中的截图。
 """
 
+import base64
+from io import BytesIO
 import json
 from pathlib import Path
 from sqlite3 import Row
@@ -80,3 +82,22 @@ def locate_slide_image(
     if not image.is_file():
         raise SlideImageNotFound("PPT 图片文件不存在")
     return image, row
+
+
+def encode_mcp_image(source):
+    """Render a saved image or verified bytes within the tool transport budget."""
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(source) as picture:
+            image = ImageOps.exif_transpose(picture).convert("RGB")
+            for bound in (1600, 1024):
+                image.thumbnail((bound, bound))
+                output = BytesIO()
+                image.save(output, format="JPEG", quality=82)
+                if output.tell() <= 1024 * 1024:
+                    return {"mime_type": "image/jpeg", "data": base64.b64encode(output.getvalue()).decode("ascii"),
+                            "width": image.width, "height": image.height}
+    except OSError:
+        raise ValueError("图片缺失或无法解码，请检查 PPT 提取结果或视频文件") from None
+    raise ValueError("图片超过工具返回上限")

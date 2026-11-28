@@ -1,9 +1,9 @@
 """Desktop entry points for the public Codex conversation bridge."""
 
+import json
 import os
 import sqlite3
 from threading import RLock
-from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
 from filelock import Timeout
@@ -11,8 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from classcue.codex_bridge import CodexBridge
 from classcue.discussion.shared import BridgeFailure
-from classcue import asr_storage
-from classcue.paths import PROJECT_ROOT
 
 
 class SettingsPayload(BaseModel):
@@ -36,12 +34,6 @@ class ClipRange(BaseModel):
     end_ms: int = Field(strict=True, gt=0)
 
 
-class ClipPayload(ClipRange):
-    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    slide_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(max_length=23)
-    new_discussion: bool = False
-
-
 def router(provider, *, bridge_factory=CodexBridge, desktop=None):
     routes = APIRouter(prefix="/api/codex-bridge", tags=["codex-bridge"])
     lock = RLock()
@@ -63,6 +55,14 @@ def router(provider, *, bridge_factory=CodexBridge, desktop=None):
         except (ValueError, OSError):
             raise HTTPException(400, "目录、学习快照或 Codex 路径不可用，请检查后重试") from None
 
+    def resume(bridge, request_id, **transfer):
+        if json.loads(bridge.request(request_id)["snapshot"]).get("source_kind") == "video_clip":
+            if transfer:
+                raise BridgeFailure("legacy_clip_read_only", "旧片段可打开原讨论。分享材料请复制新的讲解指令。")
+            bridge.open_saved_clip(request_id)
+            return bridge.discussion(request_id)
+        return bridge.resume(request_id, **transfer)
+
     @routes.get("/settings")
     def settings():
         return use(lambda bridge: bridge.settings())
@@ -79,15 +79,14 @@ def router(provider, *, bridge_factory=CodexBridge, desktop=None):
     def preview_clip(payload: ClipRange):
         return use(lambda bridge: bridge.preview_clip(**payload.model_dump()))
 
-    @routes.post("/video-clips", status_code=202)
-    def prepare_clip(payload: ClipPayload):
-        return use(lambda bridge: bridge.prepare_clip(
-            **payload.model_dump(),
-            slide_root=asr_storage.slide_directory(PROJECT_ROOT, provider.data_root())))
-
     @routes.get("/videos/{video_id}/discussions")
     def video_history(video_id: int):
         return use(lambda bridge: bridge.clip_history(video_id))
+
+    @routes.post("/video-clips/history/{request_id}/open")
+    def open_saved_clip(request_id: str):
+        use(lambda bridge: bridge.open_saved_clip(request_id))
+        return {"opened": True}
 
     @routes.get("/questions/{question_id}/discussions")
     def history(question_id: str):
@@ -95,7 +94,7 @@ def router(provider, *, bridge_factory=CodexBridge, desktop=None):
 
     @routes.post("/requests/{request_id}/open")
     def open_discussion(request_id: str):
-        return use(lambda bridge: bridge.resume(request_id))
+        return use(lambda bridge: resume(bridge, request_id))
 
     @routes.get("/requests/{request_id}")
     def discussion(request_id: str):
@@ -103,10 +102,10 @@ def router(provider, *, bridge_factory=CodexBridge, desktop=None):
 
     @routes.post("/requests/{request_id}/copy-images")
     def copy_images(request_id: str):
-        return use(lambda bridge: bridge.resume(request_id, copy_images=True))
+        return use(lambda bridge: resume(bridge, request_id, copy_images=True))
 
     @routes.post("/requests/{request_id}/attach")
     def attach_discussion(request_id: str):
-        return use(lambda bridge: bridge.resume(request_id, attach_again=True))
+        return use(lambda bridge: resume(bridge, request_id, attach_again=True))
 
     return routes

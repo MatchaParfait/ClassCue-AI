@@ -3,7 +3,7 @@
 核对日期：2026-11-11；2026-11-17 补充资料退出及视频区间讨论边界。
 本文描述当前源码工作区的主要边界，不是重构完成记录。
 两套资料库仍接入应用，退出方向已确定，拆除尚未执行；
-保留视频区间讨论，Codex 已实现，DSH 区间待接入。
+视频区间讲解通过独立片段 MCP 接入 Codex 和 DSH，旧讨论保留历史入口。
 用途与实施边界见[资料库退役报告](plans/material-library-retirement.md)。
 具体功能参数与使用规则从[文档索引](README.md)进入对应说明。
 
@@ -15,7 +15,7 @@
 ```mermaid
 flowchart LR
     UI["React 页面"] --> API["本地 HTTP API"]
-    Agent["外部 Agent"] --> MCP["课程 MCP 插件"]
+    Agent["外部 Agent"] --> MCP["片段与课程 MCP"]
     MCP --> Connection["本机连接与认证"]
     Connection --> API
     API --> Tools["CourseTools 课程服务"]
@@ -32,9 +32,9 @@ flowchart LR
 [API 装配](../api/main.py)中仍同时定义任务管理、处理接口和其他业务路由；
 [课程服务](../classcue/course_tools.py)还承担多种任务的调度。
 
-课程 MCP 和桌面讨论共用 Codex 插件安装包，但使用不同的调用分支。
-课程工具通过 `callCourseTool()` 进入本地 API；保存讨论上下文与准备原生草稿由另一组工具处理。
-移除桌面讨论时不能把整个 `integrations/codex-desktop/` 一并删除。
+片段 MCP 和课程 MCP 可分别直接接入外部 Agent，使用同一 stdio 构建产物的两个模式。
+旧 Codex 插件继续承载原题讨论、历史上下文和已有课程连接。它们均通过本机应用提供数据，
+片段模式只开放当前分享的读取入口。参见[独立连接说明](features/clip-discussion-mcp.md)。
 
 ## 功能定位
 
@@ -58,7 +58,8 @@ flowchart LR
 | 课程 MCP | [course-tools.mjs](../integrations/codex-desktop/course-tools.mjs)、[course_tools API](../api/course_tools.py) | [course_connection.py](../classcue/course_connection.py)、[CourseTools](../classcue/course_tools.py)、[播放链接](../classcue/playback_links.py)、[命令行桥接入口](../scripts/codex_course_tools.py) | 连接登记、库身份、课程范围、字幕/PPT/任务；默认整份字幕及多视频分析读取，超容量续读；`play_url` 直接打开网页端，`open_video` 通过 IPC 打开桌面；不是 DSH 的工具代理 |
 | B 站讲解检索 | 可选 Codex 插件及找题 Skill，见[安装说明](../integrations/bilibili/README.md) | [MCP 入口](../integrations/bilibili/server.py)、[批量浏览服务](../integrations/bilibili/bili_mcp/service.py)、[字幕匹配](../integrations/bilibili/bili_mcp/subtitle_search.py) | 直接读取 B 站视频元数据和字幕，独立管理缓存、扫码登录和请求预算 |
 | MCP 看图 | `list_slides`、`read_slide`、`read_video_frame`、`read_analysis` | `CourseTools._read_image()`、[MCP 服务](../integrations/codex-desktop/server.mjs) 的图片返回分支 | 已提取 PPT、实际视频帧、已保存题目；图片交给外部 Agent 理解，不先存入资料库 |
-| Codex 原题与讲解片段讨论 | [CodexDiscussion](../frontend/src/components/CodexDiscussion.tsx)、[CodexVideoClip](../frontend/src/components/CodexVideoClip.tsx)、[Codex API](../api/codex_bridge.py) | [CodexBridge](../classcue/codex_bridge.py)、[codex_video_clip.py](../classcue/codex_video_clip.py)、[原生草稿适配](../classcue/codex_native_draft.py) | `codex_bridge_*`、学习工作区、原题/字幕快照及原生讨论绑定；当前仍复用 DSH 公共代码 |
+| 片段讲解 | [视频片段界面](../frontend/src/components/CodexVideoClip.tsx)、[片段路由](../api/clip_discussion.py)、`read_clip` | [片段分享](../classcue/discussion/clip_share.py)、[片段预览](../classcue/codex_video_clip.py) | `clip_shares` 保存选区、授权范围、资料版本和所选图片，Agent 按需读取 |
+| Codex 原题和旧片段讨论 | [原题界面](../frontend/src/components/CodexDiscussion.tsx)、[Codex 路由](../api/codex_bridge.py) | [CodexBridge](../classcue/codex_bridge.py)、[原生草稿适配](../classcue/codex_native_draft.py) | `codex_bridge_*`、学习工作区、快照及原生讨论绑定，旧片段入口用于打开历史会话 |
 | DSH 桌面讨论 | [DiscussionSettings](../frontend/src/components/DiscussionSettings.tsx)、[DshQuestionActions](../frontend/src/components/DshQuestionActions.tsx)、[DSH API](../api/dsh_bridge.py) | [DshBridge](../classcue/dsh_bridge.py)、[命名管道客户端](../classcue/dsh_pipe.py)、[DSH 插件](../integrations/dsh-desktop/package.json) | `dsh_bridge_*`、DSH 会话与目录绑定；当前为单题，视频区间待接入，不整体随资料库退出 |
 | 学习资料与手动选题 | `/study-materials`、[StudyMaterialsPage](../frontend/src/pages/StudyMaterialsPage.tsx)、[资料 API](../api/study_materials.py) | [StudyMaterialStore](../classcue/study_materials.py)、[study_material_parser.py](../classcue/study_material_parser.py)、[StudyCourseStore](../classcue/study_courses.py) | `study_documents`、`study_questions` 等表及资料文件；课程身份已被其他功能复用 |
 | 旧分类复习资料库 | `/materials`；[构建开关](../frontend/src/featureFlags.ts)默认关闭 | [materials API](../api/materials.py)、[MaterialStore](../classcue/material_store.py)、[material_agent.py](../classcue/material_agent.py) | `material_*` 表及 `materials` 资源；与上一行是两套实现 |

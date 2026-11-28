@@ -289,15 +289,19 @@ def test_api_validates_clip_range_and_desktop_boundary(clip, tmp_path, monkeypat
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     store, video_id, root = clip
     native = FakeCodex()
-    bridge = CodexBridge(store, "synthetic", client_factory=lambda *_: native, opener=lambda _: None,
-                         native_inserter=lambda **_: {"status": "pasted"})
+    opened = []
+    bridge = CodexBridge(store, "synthetic", client_factory=lambda *_: native, opener=opened.append,
+                         native_inserter=lambda **_: pytest.fail("history must not paste"))
     bridge.configure(str(tmp_path), executable=__file__)
     class Provider:
         def get(self): return store
         def library_id(self): return "synthetic"
         def data_root(self): return tmp_path
-    import api.codex_bridge as api_module
-    monkeypatch.setattr(api_module.asr_storage, "slide_directory", lambda *_: root)
+    legacy = bridge.prepare_clip(
+        **{"video_id": video_id, "start_ms": 15_000, "end_ms": 30_000},
+        slide_root=root, fingerprint=preview_clip(store, video_id, 15_000, 30_000)["fingerprint"],
+        slide_ids=[], open_window=False,
+    )
     app = FastAPI()
     app.include_router(router(Provider(), bridge_factory=lambda *_: bridge, desktop=lambda: True))
     api = TestClient(app)
@@ -314,8 +318,13 @@ def test_api_validates_clip_range_and_desktop_boundary(clip, tmp_path, monkeypat
     sent = api.post("/api/codex-bridge/video-clips", json={
         **body, "fingerprint": preview.json()["fingerprint"], "slide_ids": [],
     })
-    assert sent.status_code == 202, sent.text
+    assert sent.status_code == 404
     assert len(api.get(f"/api/codex-bridge/videos/{video_id}/discussions").json()) == 1
+    history = api.post(f"/api/codex-bridge/video-clips/history/{legacy['request_id']}/open")
+    assert history.json() == {"opened": True}
+    attach = api.post(f"/api/codex-bridge/requests/{legacy['request_id']}/attach")
+    assert attach.headers["X-ClassCue-Bridge-Error"] == "legacy_clip_read_only"
+    assert opened == [f"codex://threads/{legacy['thread_id']}"]
     web = FastAPI()
     web.include_router(router(Provider(), desktop=lambda: False))
     assert TestClient(web).post("/api/codex-bridge/video-clips/preview", json=body).status_code == 404

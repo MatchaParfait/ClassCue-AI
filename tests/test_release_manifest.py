@@ -112,6 +112,7 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
         "docs/dolphin_upstream_LICENSE.txt", "docs/dsh_bili_humanism_LICENSE.txt",
         "docs/bilibili-study.md", "docs/bilibili-harness-plan.md",
         "docs/bilibili-visual-verification.md",
+        "docs/features/clip-discussion-mcp.md",
     }
     assert not any(name.startswith(("tests/", "experiments/", ".github/")) for name in files)
     assert not {f"scripts/{name}" for name in source_only_scripts} & files
@@ -141,7 +142,7 @@ def test_application_manifest_paths_are_accepted_without_requiring_staging():
 
 
 def test_application_manifest_is_accepted_by_update_path_validation():
-    files = source_files(ROOT)
+    files = source_files(ROOT, include_untracked=True)
     assert "integrations/dsh-desktop/bridge.mjs" in files
     for name in files:
         assert managed_name(name) == name

@@ -485,6 +485,11 @@ AI 题目显示带星光图标的“AI 识别”标签及实线边框。
 
 ### 按课堂片段发起讲解
 
+2026-11-28 更新。预览改为显示起止时间和两端附近的教师原话，继续提供 PPT 勾选。
+点击「复制讲解指令」后可以粘贴到 Codex 或 DeepSeek Harness，自行补充问题并发送。
+Agent 从本地 MCP 读所选材料，并可按需补读同一视频中选区前后各两分钟的字幕。
+旧片段历史仍可打开原会话。参见[片段讲解与首次连接](features/clip-discussion-mcp.md)。
+
 2026-11-07 · 关联源码：[片段讲解](../frontend/src/components/CodexVideoClip.tsx)、
 [片段快照](../classcue/codex_video_clip.py)
 

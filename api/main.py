@@ -1339,6 +1339,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api.include_router(secondary_alignment_router(provider, jobs, storage_migrating.is_set))
     api.include_router(dsh_bridge_router(provider))
     api.include_router(codex_bridge_router(provider))
+    from api.clip_discussion import router as clip_discussion_router
+    api.include_router(clip_discussion_router(
+        provider, jobs._lock,
+        lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+    ))
     api.include_router(update_router(update_center, jobs, provider, storage_migrating, updating))
     api.state.update_center = update_center
     api.state.updating = updating

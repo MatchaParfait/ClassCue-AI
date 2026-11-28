@@ -349,9 +349,8 @@ export const legacyCourseTools = allCourseTools.filter(tool =>
   ["search_subtitles", "search_bookmarks"].includes(tool.name));
 export const courseTools = allCourseTools.filter(tool =>
   !["search_subtitles", "search_bookmarks"].includes(tool.name));
-export async function callCourseTool(name, args, env = process.env) {
-  const connection = await readConnection(env);
-  const app = connection.application;
+export async function callCourseTool(name, args, env = process.env, application = null) {
+  const app = application ?? (await readConnection(env)).application;
   if (!app || typeof app.project_root !== "string" || !isAbsolute(app.project_root)
       || typeof app.python !== "string" || !isAbsolute(app.python))
     throw new Error("请在 ClassCue 中重新保存 Codex 连接，登记课程工具。");

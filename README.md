@@ -107,11 +107,14 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 
 请仅处理你有权使用的教学内容，并尊重教师、学生及其他相关人员的隐私。
 
-## 可选：在 Codex 中学习
+## 可选：用 Agent 讲解课堂片段
+
+在课堂视频里框选一段，复制讲解指令，粘贴到 Codex 或 DeepSeek Harness 后发送。
+Agent 通过本机 MCP 读取所选 PPT 和字幕。[首次连接与使用说明](docs/features/clip-discussion-mcp.md)。
 
 使用 Codex Desktop 的用户可以额外安装 ClassCue 插件，让 Agent 搜索已有字幕、
 查看指定时刻的 PPT 或视频画面，读取考点题目，或按需提交转写和批处理任务。
-也可以从 APP 的题目或课堂片段打开持续讨论。
+也可以从 APP 的题目打开持续讨论。
 
 插件与 APP 在同一仓库维护，单独安装、单独更新；不安装插件也能正常使用 APP。
 安装步骤、连接方式与更新说明见[Codex 可选配套](docs/features/codex-plugin-install.md)。

@@ -238,6 +238,20 @@ class CodexBridge:
                               (video_id,)).fetchall()
         return [{**json.loads(row["receipt"]), "created_at": row["created_at"]} for row in rows]
 
+    def open_saved_clip(self, request_id):
+        row = self.request(request_id)
+        snapshot = json.loads(row["snapshot"])
+        receipt = json.loads(row["receipt"])
+        thread_id = receipt.get("thread_id")
+        if snapshot.get("source_kind") != "video_clip" or not isinstance(thread_id, str):
+            raise KeyError(request_id)
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", thread_id):
+            raise KeyError(request_id)
+        default_home = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
+        if receipt["home"] != str(default_home):
+            raise BridgeFailure("custom_profile_navigation", "请在原 Codex 数据目录打开这条历史讨论。")
+        self.opener(f"codex://threads/{thread_id}")
+
     def prepare_clip(self, video_id, start_ms, end_ms, *, slide_root, fingerprint, slide_ids,
                      new_discussion=False, open_window=True):
         from classcue.codex_video_clip import clip_snapshot
