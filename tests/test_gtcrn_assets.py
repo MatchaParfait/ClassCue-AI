@@ -15,10 +15,9 @@ def test_fresh_distribution_prepares_and_loads_offline_without_runtime_data(tmp_
     release = tmp_path / "release"
     (release / "scripts").mkdir(parents=True)
     root = PROJECT_ROOT
-    package = release / "classcue"
-    package.mkdir()
-    for name in ("__init__.py", "paths.py", "playback_denoise.py"):
-        shutil.copyfile(root / "classcue" / name, package / name)
+    (release / "classcue" / "playback").mkdir(parents=True)
+    for name in ("__init__.py", "paths.py", "playback/__init__.py", "playback/denoise.py"):
+        shutil.copyfile(root / "classcue" / name, release / "classcue" / name)
     shutil.copyfile(root / "scripts" / "prepare_gtcrn.py", release / "scripts" / "prepare_gtcrn.py")
     shutil.copytree(root / "assets" / "gtcrn", release / "assets" / "gtcrn")
     code = """
