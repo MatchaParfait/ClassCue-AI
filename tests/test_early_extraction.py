@@ -9,14 +9,14 @@ from types import SimpleNamespace
 import pytest
 
 from classcue.video_transcription import media as transcription_media
-from classcue.ai_provider import ProviderProfile
-from classcue.api_failure import ApiUnavailable
+from classcue.ai_connection.provider import ProviderProfile
+from classcue.ai_connection.failure import ApiUnavailable
 from classcue.core import TranscriptSegment
-from classcue.early_extraction import early_analysis
-from classcue.exam_point_judge import ExamPointJudge
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.recall_analysis.early_extraction import early_analysis
+from classcue.recall_analysis.exam_point_judge import ExamPointJudge
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.transcript_events import emit_transcript, transcript_requested
-from classcue.video_pipeline import process_video_once
+from classcue.video_processing.pipeline import process_video_once
 from classcue.video_store import VideoStore
 
 
@@ -86,7 +86,7 @@ def adapter(lesson, client=None, mode="medium_recall"):
 
 
 def test_validated_chunk_preview_precedes_publication_and_retains_overlap(lesson):
-    from classcue.analysis_events import analysis_observer
+    from classcue.recall_analysis.events import analysis_observer
     lesson.store.mark_transcribed(lesson.video_id, lesson.segments)
     events = []
     def preview(video_id, mode, **state):
@@ -107,7 +107,7 @@ def test_validated_chunk_preview_precedes_publication_and_retains_overlap(lesson
 
 
 def test_failed_chunk_keeps_only_previously_validated_preview(lesson):
-    from classcue.analysis_events import analysis_observer
+    from classcue.recall_analysis.events import analysis_observer
     lesson.store.mark_transcribed(lesson.video_id, lesson.segments)
     client, events = Client(), []
     def respond(request):
@@ -124,7 +124,7 @@ def test_failed_chunk_keeps_only_previously_validated_preview(lesson):
 
 
 def test_empty_chunk_preview_is_real_progress_not_fake_hits(lesson):
-    from classcue.analysis_events import analysis_observer
+    from classcue.recall_analysis.events import analysis_observer
     lesson.store.mark_transcribed(lesson.video_id, lesson.segments)
     events = []
     with analysis_observer(lambda *args, **state: events.append(copy.deepcopy(state))):

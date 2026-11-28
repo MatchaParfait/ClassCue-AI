@@ -63,7 +63,7 @@ def stream_decode_audio_to_wav(
     import wave
     import logging
     import math
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
 
     def check_stop():
         if should_stop and should_stop():

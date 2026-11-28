@@ -9,7 +9,7 @@ import pytest
 from classcue.video_transcription import hardware
 
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 import classcue.video_transcription.qwen.resilience as qr
 
 

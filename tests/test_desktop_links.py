@@ -12,9 +12,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from classcue import course_connection
-from classcue.desktop_runtime import SingleInstance
-from classcue.playback_links import desktop_review_url, playback_url
+from classcue.course_mcp import connection as course_connection
+from classcue.desktop.runtime import SingleInstance
+from classcue.playback.links import desktop_review_url, playback_url
 from tests.test_course_tools import fixture, video, call
 
 

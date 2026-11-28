@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 def digest(value):

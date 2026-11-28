@@ -12,7 +12,7 @@ import subprocess
 from threading import Thread
 import time
 
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.diagnostics import get_logger, log_exception
 
 

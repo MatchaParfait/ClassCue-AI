@@ -9,10 +9,10 @@ import pytest
 import api.main as api_main
 from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
-import classcue.batch_processing as batch_processing
+import classcue.video_processing.cli_batch as batch_processing
 from classcue.core import TranscriptSegment
 import classcue.video_transcription.firered.resilience as fr
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from tests.test_qwen_resource_integration import configure_judge, wait_for
 from classcue.video_store import VideoStore
 
@@ -136,7 +136,7 @@ def test_shared_batch_retains_firered_limits_and_resets_next_queue(tmp_path, sto
 
 def test_api_batch_resume_resets_firered_limits_and_supports_skip(store, monkeypatch, tmp_path):
     from classcue.video_processing import batch as web_batch
-    from classcue.ai_provider import ProviderProfile
+    from classcue.ai_connection.provider import ProviderProfile
     configure_judge(monkeypatch)
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: SimpleNamespace(
         active_profile=ProviderProfile(base_url="https://unused.example/v1", model="fixture"),

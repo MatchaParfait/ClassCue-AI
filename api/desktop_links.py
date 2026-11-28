@@ -12,10 +12,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from classcue import course_connection
+from classcue.course_mcp import connection as course_connection
 from classcue.diagnostics import redact_text
 from classcue.paths import PROJECT_ROOT
-from classcue.playback_links import playback_url
+from classcue.playback.links import playback_url
 
 
 ASSETS = PROJECT_ROOT / "assets"

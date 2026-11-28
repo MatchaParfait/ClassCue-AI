@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from classcue.library_search import embedding_runtime as embeddings
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 @pytest.fixture

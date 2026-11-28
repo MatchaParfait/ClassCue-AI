@@ -7,7 +7,7 @@ from threading import Event
 from classcue.library_search import embedding_runtime as embeddings
 from classcue.core import TranscriptSegment
 from classcue.library_search.unified import LibrarySearch
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.library_search.semantic_index import build_index, coverage, subtitle_chunks
 from tests.test_course_tools import fixture, video, call, settle
 

@@ -5,15 +5,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
-from classcue.ai_provider import ProviderProfile, ProviderSettings
-from classcue.question_visuals import question_marker, source_snapshot
+from classcue.ai_connection.provider import ProviderProfile, ProviderSettings
+from classcue.question_evidence.visuals import question_marker, source_snapshot
 from tests.test_question_api import wait
 from tests.test_question_visuals import Model, visual
 
 
 @pytest.fixture
 def api(visual, monkeypatch):
-    monkeypatch.setattr("classcue.question_visuals.LLM_VISUAL_REVIEW_ENABLED", True)
+    monkeypatch.setattr("classcue.question_evidence.visuals.LLM_VISUAL_REVIEW_ENABLED", True)
     module = importlib.import_module("api.questions")
     main = importlib.import_module("api.main")
     settings = ProviderSettings(profile=ProviderProfile(model="fake-vision", base_url="https://model.example/v1"))
@@ -93,7 +93,7 @@ def test_ppt_extraction_never_starts_visual_review(api, monkeypatch):
                         lambda *args, **kwargs: {"status": "completed", "count": 3})
     def automatic(store, video_id, **kwargs):
         calls.append(video_id)
-    monkeypatch.setattr("classcue.question_visuals.verify_after_extraction", automatic)
+    monkeypatch.setattr("classcue.question_evidence.visuals.verify_after_extraction", automatic)
     result = client.post(f"/api/videos/{v.video}/slides/extract", json={})
     assert result.status_code == 202
     assert wait(client, result.json()["job_id"])["status"] == "completed"
@@ -105,7 +105,7 @@ def test_disabled_review_rejects_old_clients_and_preserves_saved_images(api, mon
     url = f"/api/markers/{v.marker}/question/visual"
     assert client.put(url + "/binding", json={"slide_id": v.slides[0]["id"]}).status_code == 200
     before = v.repo.get(v.marker)
-    monkeypatch.setattr("classcue.question_visuals.LLM_VISUAL_REVIEW_ENABLED", False)
+    monkeypatch.setattr("classcue.question_evidence.visuals.LLM_VISUAL_REVIEW_ENABLED", False)
     def unexpected():
         pytest.fail("Disabled API must not load credentials")
     monkeypatch.setattr("api.questions.load_provider_settings", unexpected)

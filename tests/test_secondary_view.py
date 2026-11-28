@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 import api.main as api_main
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.core import TranscriptSegment
 from classcue.video_store import VideoStore
 

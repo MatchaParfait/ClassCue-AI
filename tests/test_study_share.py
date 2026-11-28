@@ -7,7 +7,7 @@ import pytest
 
 import api.main as api_main
 from classcue.core import TranscriptSegment
-import classcue.study_share as sharing
+import classcue.device_exchange.share as sharing
 from classcue.video_store import VideoStore
 
 

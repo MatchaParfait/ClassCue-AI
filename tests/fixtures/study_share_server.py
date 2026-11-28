@@ -12,7 +12,7 @@ import uvicorn
 
 import api.main as api_main
 from classcue.core import TranscriptSegment
-from classcue.study_share import export_package
+from classcue.device_exchange.share import export_package
 from classcue.video_store import VideoStore
 
 

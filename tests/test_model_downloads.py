@@ -6,7 +6,7 @@ import pytest
 
 import classcue.video_transcription.models as asr_models
 import classcue.video_transcription.model_downloads as downloads
-from classcue.preparation_progress import preparation_events, stage
+from classcue.video_transcription.preparation_progress import preparation_events, stage
 
 
 @pytest.fixture

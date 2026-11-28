@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Callable
 
 from classcue.video_transcription.models import ModelBusyError, get_model, selected_model_id
-from classcue.asr_storage import configured_audio_directory
+from classcue.storage.directories import configured_audio_directory
 from classcue.core import TranscriptSegment
 from classcue.media import extract_audio
 from classcue.paths import PROJECT_ROOT
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.transcriber import ASRSetupError, transcribe_audio
 from classcue.video_store import VideoStore
 

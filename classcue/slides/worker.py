@@ -20,7 +20,7 @@ def main():
     sys.path.insert(0, options.site_packages)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
     from .cuda import CudaDifference
     from .extractor import extract_slides
     from .models import SlideRoi

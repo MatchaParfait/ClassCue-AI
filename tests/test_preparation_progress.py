@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-import classcue.preparation_progress as telemetry
+import classcue.video_transcription.preparation_progress as telemetry
 
 
 def test_device_probe_reports_verification_instead_of_dependency_installation():

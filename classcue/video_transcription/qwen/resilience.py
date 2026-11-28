@@ -16,7 +16,7 @@ import unicodedata
 import wave
 
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
 from classcue.video_transcription.checkpoint_io import (
     atomic_json, digest, file_digest, model_identity, read_json,

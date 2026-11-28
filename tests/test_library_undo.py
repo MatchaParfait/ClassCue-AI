@@ -394,7 +394,7 @@ def test_folder_delete_redo_rejects_new_descendants_and_preserves_retry(library)
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("existing_course", [False, True])
 def test_folder_delete_redo_protects_new_course_bindings_and_keeps_retry(library, nested, existing_course):
-    from classcue.study_courses import StudyCourseStore
+    from classcue.study_material_library.courses import StudyCourseStore
 
     store, client, folder, videos, _ = library
     child = store.create_folder("Child", folder)
@@ -488,7 +488,7 @@ def test_delete_redo_keeps_files_and_history_on_failure_and_checks_changed_bytes
 
 
 def test_folder_undo_restores_nested_course_binding_unless_course_was_rebound(library):
-    from classcue.study_courses import StudyCourseStore
+    from classcue.study_material_library.courses import StudyCourseStore
 
     store, client, folder, videos, _ = library
     child = store.create_folder("Nested course", folder)

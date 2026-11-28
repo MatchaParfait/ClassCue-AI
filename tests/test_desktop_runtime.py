@@ -7,9 +7,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from classcue.desktop_runtime import Lifecycle, Services, SingleInstance, http_json
-from classcue.desktop_windows import normalize_hotkey
-from classcue.frontend_host import mount_frontend
+from classcue.desktop.runtime import Lifecycle, Services, SingleInstance, http_json
+from classcue.desktop.windows import normalize_hotkey
+from classcue.desktop.frontend_host import mount_frontend
 
 
 class UI:
@@ -64,7 +64,7 @@ def exit_timers(monkeypatch):
             # Also simulate a callback already queued when cancel() runs.
             self.callback()
 
-    monkeypatch.setattr("classcue.desktop_runtime.Timer", ControlledTimer)
+    monkeypatch.setattr("classcue.desktop.runtime.Timer", ControlledTimer)
     return timers
 
 
@@ -349,7 +349,7 @@ def test_static_frontend_has_spa_fallback_without_masking_api_errors_or_leaking_
 
 
 def test_shutdown_cancels_whole_queue_and_waits_for_idle_before_owned_launcher_stops(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
@@ -380,7 +380,7 @@ def test_shutdown_cancels_whole_queue_and_waits_for_idle_before_owned_launcher_s
 
 
 def test_cancel_shutdown_seals_queue_even_when_initially_idle(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
@@ -403,8 +403,8 @@ def test_desktop_stop_all_reaches_real_api_and_never_starts_queued_job(
     from threading import Event
     from urllib.parse import urlsplit
     import api.main as api_main
-    import classcue.desktop_runtime as desktop_runtime
-    from classcue.processing_control import ProcessingCancelled, ResourcePaused
+    import classcue.desktop.runtime as desktop_runtime
+    from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
     from classcue.video_store import VideoStore
     from scripts import start_frontend
 
@@ -584,7 +584,7 @@ def test_cross_origin_stop_all_request_never_seals_job_queue(tmp_path, monkeypat
 
 
 def test_cancel_shutdown_checks_service_identity_before_mutating_jobs(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.status = lambda: (_ for _ in ()).throw(RuntimeError("服务身份已变化"))
@@ -597,7 +597,7 @@ def test_cancel_shutdown_checks_service_identity_before_mutating_jobs(tmp_path, 
 
 
 def test_stop_all_migration_conflict_never_authorizes_launcher_shutdown(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
@@ -615,7 +615,7 @@ def test_stop_all_migration_conflict_never_authorizes_launcher_shutdown(tmp_path
 
 
 def test_stop_all_uncertain_connection_never_authorizes_launcher_shutdown(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
@@ -630,7 +630,7 @@ def test_stop_all_uncertain_connection_never_authorizes_launcher_shutdown(tmp_pa
 
 
 def test_stop_all_wait_timeout_preserves_launcher_and_worker(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.status = lambda: {"processing": True}
@@ -656,7 +656,7 @@ def test_desktop_start_uses_launcher_resolved_port(tmp_path, monkeypatch):
 
 
 def test_busy_shutdown_without_explicit_cancel_never_stops_service(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.status = lambda: {"processing": True}
@@ -668,7 +668,7 @@ def test_busy_shutdown_without_explicit_cancel_never_stops_service(tmp_path, mon
 
 
 def test_migration_status_waits_for_owned_launcher_identity_commit(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
     records = iter([
@@ -723,7 +723,7 @@ def test_unknown_listening_server_is_not_treated_as_stopped(tmp_path):
 
 
 def test_network_timeout_does_not_authorize_offline_shutdown(tmp_path, monkeypatch):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     monkeypatch.setattr(desktop_runtime.socket, "create_connection", lambda *_a, **_kw:
                         (_ for _ in ()).throw(TimeoutError("unreachable")))
     service = Services(tmp_path)
@@ -746,7 +746,7 @@ def test_loopback_ipc_ignores_system_proxy(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("phase", ["cancel", "poll"])
 def test_backend_death_during_cancel_still_finishes_owned_cleanup(tmp_path, monkeypatch, phase):
-    import classcue.desktop_runtime as desktop_runtime
+    import classcue.desktop.runtime as desktop_runtime
     from scripts import start_frontend
     service = Services(tmp_path)
     service.origin = "http://127.0.0.1:8765"
@@ -829,7 +829,7 @@ def test_preference_write_failure_keeps_window_visible(lifecycle):
 
 
 def test_close_preference_persists_without_overwriting_hotkey(tmp_path, monkeypatch):
-    import classcue.desktop_windows as desktop_windows
+    import classcue.desktop.windows as desktop_windows
     monkeypatch.setattr(desktop_windows, "application_config_directory", lambda _project: tmp_path)
     path = tmp_path / "desktop_settings.json"
     path.write_text(json.dumps({"hotkey": "CTRL+ALT+K", "shortcuts_installed": True}))

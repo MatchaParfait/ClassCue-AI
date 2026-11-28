@@ -35,10 +35,10 @@ class LocalEvidenceOnly(MetaPathFinder):
 
 sys.meta_path.insert(0, LocalEvidenceOnly())
 from PIL import Image
-from classcue import question_visuals
-import classcue.ai_provider as provider
-from classcue.question_captures import QuestionCaptures
-from classcue.sqlite_connection import ClosingConnection
+from classcue.question_evidence import visuals as question_visuals
+import classcue.ai_connection.provider as provider
+from classcue.question_evidence.captures import QuestionCaptures
+from classcue.storage.sqlite_connection import ClosingConnection
 
 def reject_io(event, args):
     if event in {"socket.connect", "socket.getaddrinfo"}:

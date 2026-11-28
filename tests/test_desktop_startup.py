@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from classcue.desktop_startup import (
+from classcue.desktop.startup import (
     MAX_ARTWORK_BYTES, MAX_MANIFEST_BYTES, load_startup_scenes,
     select_startup_scene, startup_background, startup_html, startup_transition_script,
 )
@@ -256,7 +256,7 @@ def test_legacy_startup_view_bridge_still_checks_origin():
 
 
 def test_delayed_start_cannot_create_services_after_the_window_has_closed():
-    from classcue.desktop_runtime import Lifecycle
+    from classcue.desktop.runtime import Lifecycle
     services = SimpleNamespace(start=Mock())
     lifecycle = Lifecycle(services, SimpleNamespace(destroy=Mock()))
     lifecycle.destroy()
@@ -267,7 +267,7 @@ def test_delayed_start_cannot_create_services_after_the_window_has_closed():
 @pytest.mark.parametrize("actual_url", ["http://127.0.0.1:8765/", "http://127.0.0.1:8765/review/1"])
 def test_retry_reloads_the_actual_root_page_and_finishes_startup(project, monkeypatch, actual_url):
     from scripts import desktop_app
-    from classcue.desktop_runtime import Lifecycle
+    from classcue.desktop.runtime import Lifecycle
     monkeypatch.setattr(desktop_app, "PROJECT", project)
     monkeypatch.setattr(desktop_app, "install_startup_transition", Mock(return_value=Mock()))
     reload_window = Mock()
@@ -295,7 +295,7 @@ def test_retry_reloads_the_actual_root_page_and_finishes_startup(project, monkey
 
 def test_blocked_page_script_cannot_keep_retry_starting_or_accumulate_workers(project, monkeypatch):
     from scripts import desktop_app
-    from classcue.desktop_runtime import Lifecycle
+    from classcue.desktop.runtime import Lifecycle
     monkeypatch.setattr(desktop_app, "PROJECT", project)
     monkeypatch.setattr(desktop_app, "PAGE_SCRIPT_TIMEOUT_SECONDS", .01)
     monkeypatch.setattr(desktop_app, "install_startup_transition", Mock(return_value=None))
@@ -336,7 +336,7 @@ def test_blocked_page_script_cannot_keep_retry_starting_or_accumulate_workers(pr
 @pytest.mark.parametrize("cancel", [False, True])
 def test_stalled_snapshot_replays_latest_dialog_and_media_pause_without_extra_workers(project, monkeypatch, cancel):
     from scripts import desktop_app
-    from classcue.desktop_runtime import Lifecycle
+    from classcue.desktop.runtime import Lifecycle
     monkeypatch.setattr(desktop_app, "PROJECT", project)
     monkeypatch.setattr(desktop_app, "PAGE_SCRIPT_TIMEOUT_SECONDS", .01)
     ui = desktop_app.WindowUI()

@@ -11,9 +11,9 @@ import av
 import numpy as np
 
 from classcue.core import TranscriptSegment
-from classcue.device_transfers import TransferManager
-from classcue.device_wpd import WpdTransport
-from classcue.study_sync import StudySyncStore, digest, records
+from classcue.device_exchange.transfers import TransferManager
+from classcue.device_exchange.wpd import WpdTransport
+from classcue.device_exchange.study_sync import StudySyncStore, digest, records
 from classcue.video_store import VideoStore
 
 

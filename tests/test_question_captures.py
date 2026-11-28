@@ -5,7 +5,7 @@ from threading import Event, Thread
 from api.main import create_app
 from fastapi.testclient import TestClient
 from classcue.question_evidence.analysis import MAX_IMAGE_BYTES, QuestionMaterial
-from classcue.question_captures import QuestionCaptures
+from classcue.question_evidence.captures import QuestionCaptures
 from classcue.question_evidence.analysis_request import load_slide_images
 from classcue.question_evidence.analysis_history import QuestionStore
 from tests.test_question_analysis import png, questions, completed
@@ -200,7 +200,7 @@ def test_library_scope_preserves_capture_location_after_database_move(questions,
     destination.mkdir()
     shutil.copy2(repo.store.path, destination / "project.db")
     moved = VideoStore(destination / "project.db")
-    monkeypatch.setattr("classcue.question_captures.library_scope", lambda *_: str(captures.base))
+    monkeypatch.setattr("classcue.question_evidence.captures.library_scope", lambda *_: str(captures.base))
     recovered = QuestionCaptures(moved)
     assert recovered.get(marker, capture["id"])["image_hash"] == capture["image_hash"]
     assert recovered.path(capture["id"]).read_bytes() == png()

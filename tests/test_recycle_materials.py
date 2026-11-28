@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from classcue.library_edit.legacy_search import LegacySearchFrames
 from classcue.question_evidence.storage import classroom_context, encode
 from classcue.core import TranscriptSegment
-from classcue.question_captures import QuestionCaptures
+from classcue.question_evidence.captures import QuestionCaptures
 from classcue.question_evidence.analysis import QuestionMaterial
 from classcue.question_evidence.analysis_history import QuestionStore
 import classcue.video_store as video_store

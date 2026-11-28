@@ -213,7 +213,7 @@ def test_transcribe_only_resource_pause_preserves_review_and_supports_task_actio
     api_fixture, tmp_path, monkeypatch, action, force,
 ):
     from classcue.video_transcription import models as asr_models
-    from classcue.processing_control import ResourcePaused
+    from classcue.video_processing.control import ResourcePaused
     from classcue.video_transcription import media
 
     client, store, video_id, *_ = api_fixture
@@ -588,7 +588,7 @@ def test_model_preparation_telemetry_survives_readers_and_identifies_the_active_
     import time
     from threading import Event
     import api.main as api_main
-    from classcue.preparation_progress import publish
+    from classcue.video_transcription.preparation_progress import publish
 
     client, store, *_ = api_fixture
     ready, release = Event(), Event()
@@ -824,7 +824,7 @@ def test_missing_video_returns_clear_404(api_fixture, path):
 @pytest.fixture
 def ai_key_client(api_fixture, monkeypatch):
     import api.main as api_main
-    from classcue.ai_provider import ProviderProfile, ProviderSettings
+    from classcue.ai_connection.provider import ProviderProfile, ProviderSettings
 
     settings = ProviderSettings(profile=ProviderProfile(base_url="https://example.test/v1", model="test-model"))
     monkeypatch.setattr(api_main, "load_provider_settings", lambda: settings)

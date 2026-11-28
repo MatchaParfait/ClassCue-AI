@@ -17,8 +17,8 @@ SOURCE = Path(__file__).resolve().parents[1]
 if str(SOURCE) not in sys.path:
     sys.path.insert(0, str(SOURCE))
 
-from classcue.app_updates import read_json, write_json
-from classcue.release_security import MARKER, asset_url, config, digest, verify
+from classcue.updates.center import read_json, write_json
+from classcue.updates.security import MARKER, asset_url, config, digest, verify
 from scripts.release import feed, verify_package
 from tests.artifacts import artifact_dir, main_session, run
 

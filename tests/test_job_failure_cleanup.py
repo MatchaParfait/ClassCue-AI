@@ -5,7 +5,7 @@ import pytest
 
 from api.main import JobManager
 from classcue.diagnostics import register_secret
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_store import VideoStore
 
 

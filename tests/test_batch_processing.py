@@ -1,4 +1,4 @@
-from classcue.batch_processing import estimate_remaining, format_eta, run_batch
+from classcue.video_processing.cli_batch import estimate_remaining, format_eta, run_batch
 from classcue.core import SemanticSelection, TranscriptSegment
 from classcue.video_store import VideoStore
 

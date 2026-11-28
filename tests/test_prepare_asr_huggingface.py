@@ -4,7 +4,7 @@ from threading import Thread
 import pytest
 
 import classcue.video_transcription.models as asr_models
-from classcue.preparation_progress import preparation_events
+from classcue.video_transcription.preparation_progress import preparation_events
 from scripts import prepare_asr_huggingface as downloader
 
 

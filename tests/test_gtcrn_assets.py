@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-import classcue.playback_denoise as playback_denoise
+import classcue.playback.denoise as playback_denoise
 from scripts import prepare_gtcrn
 from classcue.paths import PROJECT_ROOT
 
@@ -30,7 +30,7 @@ socket.create_connection = forbidden
 urllib.request.urlopen = forbidden
 script = Path(sys.argv[1])
 runpy.run_path(str(script), run_name="__main__")
-from classcue import playback_denoise
+from classcue.playback import denoise as playback_denoise
 import numpy as np
 denoiser = playback_denoise.PlaybackDenoiser()
 pcm = np.random.default_rng(42).normal(0, .1, (20, 256)).astype("<f4")

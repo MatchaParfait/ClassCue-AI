@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tool", required=True)
     args = parser.parse_args()
-    from classcue.course_connection import call_tool
+    from classcue.course_mcp.connection import call_tool
     try:
         raw = sys.stdin.read(64 * 1024 + 1)
         if len(raw) > 64 * 1024:

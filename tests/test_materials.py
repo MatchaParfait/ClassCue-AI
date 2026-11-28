@@ -8,10 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from classcue.material_agent import organize_document, preprocess
-from classcue.material_parser import parse_document
-from classcue.material_store import MaterialStore
-from classcue.processing_control import ProcessingCancelled
+from classcue.legacy_material_library.agent import organize_document, preprocess
+from classcue.legacy_material_library.parser import parse_document
+from classcue.legacy_material_library.store import MaterialStore
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_store import VideoStore
 
 
@@ -226,8 +226,8 @@ def test_search_reads_original_content_shared_conditions_and_category_aliases(re
 
 
 def test_integrity_failure_is_visible_and_resource_scope_survives_relocation(repo, tmp_path, monkeypatch):
-    import classcue.material_store as materials
-    import classcue.asr_storage as storage
+    import classcue.legacy_material_library.store as materials
+    import classcue.storage.directories as storage
     project = tmp_path / "application"
     (project / "data").mkdir(parents=True)
     monkeypatch.setattr(materials, "PROJECT_ROOT", project)
@@ -508,7 +508,7 @@ def test_processing_api_uses_explicit_connection_and_task_center_without_real_re
     import time
     import api.materials as endpoint
     from api.main import create_app
-    from classcue.ai_provider import ProviderProfile, ProviderSettings, SavedConnection
+    from classcue.ai_connection.provider import ProviderProfile, ProviderSettings, SavedConnection
     settings = ProviderSettings(connections=[
         SavedConnection(id="first", name="当前连接", profile=ProviderProfile(base_url="https://example.invalid/v1", model="one")),
         SavedConnection(id="selected", name="所选连接", profile=ProviderProfile(base_url="https://example.invalid/v1", model="two")),

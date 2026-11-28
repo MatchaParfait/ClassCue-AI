@@ -20,7 +20,7 @@ from classcue.core import TranscriptSegment
 from classcue.video_transcription.audio_decode import stream_decode_audio_to_wav
 from classcue.video_transcription.subtitle_timing import aligned_segments
 from classcue.video_transcription.paraformer.routing import lower_batch_size
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 
 
 from classcue.video_transcription.fsmn_vad import (

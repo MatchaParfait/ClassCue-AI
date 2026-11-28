@@ -10,11 +10,11 @@ import pytest
 import api.main as api_main
 from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
-import classcue.batch_processing as batch_processing
+import classcue.video_processing.cli_batch as batch_processing
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from classcue.video_store import VideoStore
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 import classcue.video_transcription.qwen.resilience as qwen_resilience
 from classcue.video_processing import batch as web_batch
 
@@ -97,7 +97,7 @@ def test_shared_batch_stops_new_asr_but_drains_ai(tmp_path, store, monkeypatch):
 
 
 def configure_judge(monkeypatch):
-    from classcue.ai_provider import ProviderProfile
+    from classcue.ai_connection.provider import ProviderProfile
     monkeypatch.setattr(api_main, "load_provider_settings",
                         lambda: SimpleNamespace(active_profile=ProviderProfile(base_url="https://unused.example/v1", model="fixture-model")))
     monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "key")

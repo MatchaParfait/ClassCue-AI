@@ -6,9 +6,9 @@ import subprocess
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
-from classcue.app_updates import write_json
-from classcue.app_version import VERSION
-from classcue.release_security import digest, sign
+from classcue.updates.center import write_json
+from classcue.updates.version import VERSION
+from classcue.updates.security import digest, sign
 from scripts.release import build
 from scripts.release_gate import verify_candidate
 
@@ -27,8 +27,8 @@ def candidate(tmp_path, monkeypatch):
     })
     files = [
         "pyproject.toml", "uv.lock", "release_config.json", "scripts/desktop_launcher.vbs",
-        "classcue/app_updates.py", "classcue/app_update_install.py", "classcue/app_version.py",
-        "classcue/release_security.py", "api/updates.py", "scripts/app_update_worker.py",
+        "classcue/updates/center.py", "classcue/updates/install.py", "classcue/updates/version.py",
+        "classcue/updates/security.py", "api/updates.py", "scripts/app_update_worker.py",
     ]
     for name in files:
         path = root / name
@@ -106,7 +106,7 @@ def test_even_validly_signed_descriptor_cannot_change_download_identity(candidat
 
 def test_packaged_source_must_match_the_reviewed_checkout(candidate):
     root, directory, options, _ = candidate
-    (root / "classcue/app_updates.py").write_text("# different source", encoding="utf-8")
+    (root / "classcue/updates/center.py").write_text("# different source", encoding="utf-8")
     with pytest.raises(ValueError, match="source differs"):
         verify_candidate(root, directory, **options)
 

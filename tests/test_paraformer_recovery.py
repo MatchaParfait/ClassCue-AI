@@ -7,7 +7,7 @@ import wave
 import pytest
 
 import classcue.video_transcription.paraformer.transcriber as paraformer
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from classcue.video_transcription.transcriber import ParaformerWorker
 
 

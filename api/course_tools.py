@@ -3,8 +3,8 @@
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from classcue.course_connection import authenticated, connection_token
-from classcue.course_tools import CourseTools
+from classcue.course_mcp.connection import authenticated, connection_token
+from classcue.course_mcp.tools import CourseTools
 from classcue.diagnostics import redact_text
 from classcue.slides.read import InvalidSlideRange, SlideImageNotFound
 

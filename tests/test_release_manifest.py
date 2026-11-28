@@ -7,7 +7,7 @@ import tomllib
 import pytest
 
 from scripts.release import source_files
-from classcue.release_security import managed_name
+from classcue.updates.security import managed_name
 
 
 ROOT = Path(__file__).resolve().parents[1]

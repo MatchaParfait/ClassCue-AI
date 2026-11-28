@@ -15,7 +15,7 @@ from typing import Callable, TYPE_CHECKING
 
 from filelock import FileLock
 
-from classcue.windows_recycle import (
+from classcue.library_edit.windows_recycle import (
     recycle_directory, recycle_receipt_path, restore_directory, write_recycle_record,
 )
 

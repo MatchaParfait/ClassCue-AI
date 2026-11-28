@@ -20,11 +20,11 @@ from fastapi.testclient import TestClient
 import api.main as api_main
 from classcue.video_processing import transcription
 import api.questions as api_questions
-from classcue.ai_provider import ProviderProfile, ProviderSettings
+from classcue.ai_connection.provider import ProviderProfile, ProviderSettings
 from classcue.question_evidence import analysis_history as question_store
 from classcue.question_evidence.storage import lookup_marker
 from classcue.core import TranscriptSegment
-from classcue import question_captures
+from classcue.question_evidence import captures as question_captures
 from classcue.slides import extraction
 from classcue.video_store import VideoStore
 from classcue.video_transcription.execution import TranscriptResult
@@ -600,7 +600,7 @@ def test_material_save_after_a_delete_that_won_the_lock_is_rejected(library):
 
 def test_state_collect_cannot_delete_a_capture_restored_by_undo(library):
     """The deferred capture cleanup must not race recycle-bin undo."""
-    from classcue.question_captures import QuestionCaptures
+    from classcue.question_evidence.captures import QuestionCaptures
 
     lab = library
     image = tiny_png()

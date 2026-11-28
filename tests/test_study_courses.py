@@ -10,17 +10,17 @@ import pytest
 
 from api.main import create_app
 from classcue.course_identity import initialize as initialize_course_identity
-from classcue.question_captures import QuestionCaptures
-from classcue.question_visuals import QuestionVisualStore
-from classcue.study_courses import StudyCourseStore
-from classcue.study_materials import StudyMaterialStore, initialize_study_materials
+from classcue.question_evidence.captures import QuestionCaptures
+from classcue.question_evidence.visuals import QuestionVisualStore
+from classcue.study_material_library.courses import StudyCourseStore
+from classcue.study_material_library.store import StudyMaterialStore, initialize_study_materials
 from classcue.video_store import VideoStore
 
 
 @pytest.fixture
 def courses(tmp_path, monkeypatch):
-    import classcue.study_materials as materials
-    import classcue.question_captures as captures
+    import classcue.study_material_library.store as materials
+    import classcue.question_evidence.captures as captures
     monkeypatch.setattr(materials, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(captures, "PROJECT_ROOT", tmp_path)
     store = VideoStore(tmp_path / "library" / "project.db")

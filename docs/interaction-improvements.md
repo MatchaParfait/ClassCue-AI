@@ -8,7 +8,7 @@
 
 ### 更新检查启动失败后可重试
 
-2026-11-24 · 关联源码 [桌面更新](../classcue/app_updates.py)
+2026-11-24 · 关联源码 [桌面更新](../classcue/updates/center.py)
 
 以前，检查更新时如果本机状态文件写入失败，界面可能一直显示「正在检查」。
 现在会显示启动失败，保留上次已校验的更新和公告。写入恢复后可再次点击「检查更新」，
@@ -16,8 +16,8 @@
 
 ### 应用数据迁移后直接连接已配对的平板
 
-2026-11-24 · 关联源码：[应用数据迁移](../classcue/application_data_migration.py)、
-[USB 课程发送与学习同步](../classcue/device_transfers.py)
+2026-11-24 · 关联源码：[应用数据迁移](../classcue/storage/application_data_migration.py)、
+[USB 课程发送与学习同步](../classcue/device_exchange/transfers.py)
 
 以前更改应用数据目录后，连接窗口可能重新要求配对，迁移前的发送任务也会从列表消失。
 现在重启后继续沿用已有配对和发送记录，已关联视频可以接着同步学习修改。
@@ -41,7 +41,7 @@
 
 ### 成功转写后清理音轨，空闲时维护缓存
 
-2026-11-10 · 关联源码：[缓存维护](../classcue/cache_cleanup.py)、
+2026-11-10 · 关联源码：[缓存维护](../classcue/storage/cache_cleanup.py)、
 [设置入口](../frontend/src/components/CacheCleanupSection.tsx)
 
 **原来的不便：** 部分可恢复转写目录在成功后仍保留音轨和中间文件，
@@ -131,7 +131,7 @@ CUDA 环境单独准备，可停止或失败后重试；读取进度失败时可
 
 ### 平板离线修改回到电脑后合并
 
-2026-11-10 · 关联源码：[学习修改同步](../classcue/study_sync.py)、
+2026-11-10 · 关联源码：[学习修改同步](../classcue/device_exchange/study_sync.py)、
 [连接窗口](../frontend/src/components/DeviceStudySync.tsx)
 
 **原来的不便：** 课程传输只支持整包替换，平板修改 AI 重点后再接电脑，
@@ -161,7 +161,7 @@ CUDA 环境单独准备，可停止或失败后重试；读取进度失败时可
 ### 删除视频进入 Windows 回收站
 
 2026-11-10、2026-11-17、2026-11-23 · 关联源码：[视频库删除与恢复](../classcue/library_edit/README.md)、
-[Windows 回收](../classcue/windows_recycle.py)、
+[Windows 回收](../classcue/library_edit/windows_recycle.py)、
 [删除确认框](../frontend/src/components/RecycleConfirmDialog.tsx)
 
 **原来的不便：** 删除只把文件搬到视频库中的隐藏目录，界面没有清空入口，
@@ -192,7 +192,7 @@ ClassCue 文件夹并移入 Windows 回收站。
 
 ### 视频导入共用复制与移动设置
 
-2026-11-09 · 关联源码：[统一入库](../classcue/video_library.py)、
+2026-11-09 · 关联源码：[统一入库](../classcue/video_import/managed_library.py)、
 [桌面拖入](../frontend/src/components/LibraryFileImport.tsx)
 
 **原来的不便：** 单视频和目录批量遵循删除来源设置，拖入与副视角却始终保留，
@@ -252,7 +252,7 @@ ClassCue 文件夹并移入 Windows 回收站。
 
 ### 恢复原召回规则时复用已识别的结果
 
-2026-11-24 · 关联源码：[正式考点提取](../classcue/exam_point_judge.py)
+2026-11-24 · 关联源码：[正式考点提取](../classcue/recall_analysis/exam_point_judge.py)
 
 在复习页重新识别时，若规则改过又恢复原样，且字幕和模型配置也与最后一次完成的结果一致，
 系统会复用原结果并更新方案修订号，省去一次模型调用。规则确实变化时，系统会运行新分析。
@@ -309,7 +309,7 @@ ClassCue 文件夹并移入 Windows 回收站。
 
 ### 在 Codex 中检索课程并核对原话
 
-2026-11-08 · 关联源码：[课程工具](../classcue/course_tools.py)、
+2026-11-08 · 关联源码：[课程工具](../classcue/course_mcp/tools.py)、
 [学习 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
 
 **原来的不便：** 忘记讲解位置时，需要逐个尝试搜索词、打开视频并翻阅附近字幕。
@@ -480,7 +480,7 @@ AI 题目显示带星光图标的“AI 识别”标签及实线边框。
 
 ### 资料统计失败时仍可保存课程关联
 
-2026-11-28 · 关联源码见[课程关联](../classcue/study_courses.py)和[课程资料页](../frontend/src/pages/StudyCoursesPage.tsx)。
+2026-11-28 · 关联源码见[课程关联](../classcue/study_material_library/courses.py)和[课程资料页](../frontend/src/pages/StudyCoursesPage.tsx)。
 
 **原来的不便：** 更改课程关联的视频文件夹时，页面需要同时读取该课程的资料和题目数量。仅统计读取失败也会让关联回滚，用户要重新选择文件夹。
 

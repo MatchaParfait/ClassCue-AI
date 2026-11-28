@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from classcue.ai_provider import ProviderProfile
+from classcue.ai_connection.provider import ProviderProfile
 from classcue.question_evidence.storage import encode
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.question_evidence.analysis import (
     LIGHT_SYSTEM, LightSearchPlan, light_analysis,
     MAX_IMAGE_BYTES, Target, SYSTEM, VERSION, QuestionAnalysis, QuestionImage, QuestionMaterial, to_target, validate_analysis,

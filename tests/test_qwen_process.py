@@ -6,7 +6,7 @@ import pytest
 
 import classcue.video_transcription.cpu as asr_cpu
 import classcue.owned_process as qwen_process
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows worker priority and job flags")

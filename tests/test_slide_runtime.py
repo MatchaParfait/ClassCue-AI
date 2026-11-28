@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from classcue.slides import extraction, extractor, runtime
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from tests.test_slide_extractor import make_slide_video, registered_video
 
 
@@ -98,7 +98,7 @@ def test_resource_size_skips_a_file_removed_before_stat(resources, monkeypatch):
 
 @pytest.mark.parametrize("scope", ["runtime", "downloads", "all"])
 def test_resource_cleanup_is_scoped_and_preserves_asr_and_preferences(resources, scope):
-    from classcue.cleanup_progress import cleanup_events
+    from classcue.storage.cleanup_progress import cleanup_events
 
     runtime.select_backend("cpu")
     expected = sum(runtime.resource_size(path) for path in (
@@ -160,8 +160,8 @@ def test_resource_cleanup_observes_installation_lock(resources):
 
 
 def test_cancelled_gpu_removal_invalidates_ready_state_and_can_be_retried(resources, monkeypatch):
-    from classcue import cleanup_progress
-    from classcue.preparation_progress import preparation_events
+    from classcue.storage import cleanup_progress
+    from classcue.video_transcription.preparation_progress import preparation_events
 
     stopped = Event()
     original = cleanup_progress._remove_file
@@ -221,7 +221,7 @@ def test_resource_api_reports_cached_sizes_and_refreshes_after_cleanup(resources
 def test_resource_api_persists_counts_when_stopped_after_unlink(resources, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import api.main as api_main
-    from classcue import cleanup_progress
+    from classcue.storage import cleanup_progress
 
     _, store, _video_id, _root = registered_video(tmp_path)
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path)
@@ -761,7 +761,7 @@ def test_cancel_during_transport_failure_never_falls_back_to_cpu(tmp_path, monke
 
 @pytest.mark.parametrize("cancel_probe", [False, True])
 def test_preparation_publishes_ready_only_after_successful_cancellable_probe(tmp_path, monkeypatch, cancel_probe):
-    from classcue import preparation_progress
+    from classcue.video_transcription import preparation_progress
 
     directory = tmp_path / "slides-gpu"
     (directory / "Scripts").mkdir(parents=True)
@@ -794,7 +794,7 @@ def test_preparation_publishes_ready_only_after_successful_cancellable_probe(tmp
 
 
 def test_preparation_finds_uv_beside_the_app_python_without_activation(tmp_path, monkeypatch):
-    from classcue import preparation_progress
+    from classcue.video_transcription import preparation_progress
 
     directory = tmp_path / "slides-gpu"
     (directory / "Scripts").mkdir(parents=True)
@@ -824,7 +824,8 @@ def test_preparation_finds_uv_beside_the_app_python_without_activation(tmp_path,
 
 @pytest.mark.parametrize("outcome", ["success", "install_failed", "probe_failed", "cancelled", "cleanup_failed"])
 def test_preparation_cleans_installer_files_only_after_verification(resources, monkeypatch, outcome):
-    from classcue import cleanup_progress, preparation_progress
+    from classcue.storage import cleanup_progress
+    from classcue.video_transcription import preparation_progress
 
     cache_file = resources.cache / "uv/wheel"
     installed = resources.gpu / "installed.bin"

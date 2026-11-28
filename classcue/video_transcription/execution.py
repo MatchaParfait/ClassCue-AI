@@ -11,7 +11,7 @@ from typing import Callable
 from classcue.video_transcription.models import get_model, selected_model_id
 from classcue.core import TranscriptSegment
 from classcue.diagnostics import get_logger, log_exception
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.transcriber import asr_session
 from classcue.video_store import VideoStore
 from classcue.video_transcription import media

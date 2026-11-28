@@ -10,12 +10,12 @@ from fastapi.testclient import TestClient
 
 import api.main as api_main
 from classcue.video_transcription import media as transcription_media
-import classcue.course_tools as tools
+import classcue.course_mcp.tools as tools
 from classcue.core import TranscriptSegment
-from classcue.course_connection import connection_token
+from classcue.course_mcp.connection import connection_token
 from classcue.course_identity import create as create_course_identity
-from classcue.course_tools import CourseTools, SCHEMAS
-from classcue.study_courses import StudyCourseStore
+from classcue.course_mcp.tools import CourseTools, SCHEMAS
+from classcue.study_material_library.courses import StudyCourseStore
 from classcue.video_store import VideoStore
 
 
@@ -75,7 +75,7 @@ def test_course_results_link_directly_to_web_with_library_and_position(
 ):
     f = fixture
     identity = video(f, "synthetic-lesson", text="synthetic-link")
-    monkeypatch.setattr("classcue.course_connection.navigate_desktop",
+    monkeypatch.setattr("classcue.course_mcp.connection.navigate_desktop",
                         lambda *_a, **_k: pytest.fail("Generating links must not open a window"))
     if tool in {"read_transcript", "open_video"}:
         arguments = {**arguments, "video_id": identity}
@@ -121,7 +121,7 @@ def test_folder_course_root_and_search_share_recursive_scope(fixture):
 
 def test_course_identity_bootstraps_without_study_materials(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "app")
-    monkeypatch.setattr("classcue.study_materials.initialize_study_materials", lambda _db: None)
+    monkeypatch.setattr("classcue.study_material_library.store.initialize_study_materials", lambda _db: None)
     store = VideoStore(tmp_path / "library" / "project.db")
     parent = store.create_folder("旧课程名")
     child = store.create_folder("第二章", parent)
@@ -398,7 +398,7 @@ def test_duplicate_start_cancel_and_file_lock(fixture, monkeypatch):
         entered.set()
         release.wait(10)
         if kwargs["should_stop"]():
-            from classcue.processing_control import ProcessingCancelled
+            from classcue.video_processing.control import ProcessingCancelled
             raise ProcessingCancelled("stop")
     fake_asr(monkeypatch, block)
     try:

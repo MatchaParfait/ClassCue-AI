@@ -9,7 +9,7 @@ import pytest
 
 import classcue.video_transcription.firered.resilience as fr
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.transcript_events import transcript_listener
 
 

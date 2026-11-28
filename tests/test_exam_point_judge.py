@@ -4,14 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from classcue.ai_provider import ProviderProfile, create_judge
+from classcue.ai_connection.provider import ProviderProfile, create_judge
 from classcue.core import TranscriptSegment
-from classcue.exam_point_judge import ExamPointJudge
-from classcue.processing_control import ProcessingCancelled
-from classcue.video_pipeline import process_saved_analysis_once, process_video_once
+from classcue.recall_analysis.exam_point_judge import ExamPointJudge
+from classcue.video_processing.control import ProcessingCancelled
+from classcue.video_processing.pipeline import process_saved_analysis_once, process_video_once
 from classcue.video_store import VideoStore
-from classcue.api_failure import ApiUnavailable
-from classcue.llm_experiments import (
+from classcue.ai_connection.failure import ApiUnavailable
+from classcue.recall_analysis.llm_experiments import (
     QuestionCandidate, QuestionResponse, QUESTION_PROMPT_DIRECTORY,
     expand_question_candidates, load_prompt_bundle,
 )
@@ -359,7 +359,7 @@ def test_api_jobs_publish_selected_mode_and_reuse_saved_asr(saved, monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     import api.main as api_main
-    from classcue.ai_provider import ProviderSettings
+    from classcue.ai_connection.provider import ProviderSettings
 
     store, video_id, profile = saved
     question = {key: value for key, value in candidate().items() if key in QuestionCandidate.model_fields}

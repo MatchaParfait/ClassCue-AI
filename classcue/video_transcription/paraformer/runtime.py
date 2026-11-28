@@ -5,7 +5,7 @@ Paraformer 准备及检查模型的独立运行环境。
 
 from __future__ import annotations
 
-from classcue.preparation_progress import run_logged, prepare_component_files
+from classcue.video_transcription.preparation_progress import run_logged, prepare_component_files
 
 import json
 import os
@@ -17,7 +17,7 @@ from threading import RLock
 from time import monotonic
 
 from classcue.video_transcription.models import Progress, ROOT
-from classcue.asr_storage import log_directory, active_storage_root as storage_root
+from classcue.storage.directories import log_directory, active_storage_root as storage_root
 from classcue.video_transcription.gpu_status import has_nvidia as _has_nvidia
 from classcue.video_transcription.paraformer.routing import gpu_batch_size
 
@@ -120,7 +120,7 @@ def require_cuda() -> None:
 
 
 def clear_runtime(device: str | None = None) -> int:
-    from classcue.cleanup_progress import cleanup_directories
+    from classcue.storage.cleanup_progress import cleanup_directories
     devices = ("cpu", "gpu") if device is None else (device,)
     root = storage_root(ROOT) / ".runtime"
     targets = [(runtime_directory(item), f"Paraformer {item.upper()} 环境") for item in devices]

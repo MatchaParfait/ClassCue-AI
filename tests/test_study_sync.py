@@ -4,8 +4,9 @@ from uuid import uuid4
 
 import pytest
 
-from classcue import device_protocol as wire, study_share
-from classcue.study_sync import StudySyncStore, digest, merge, validate, validate_request, anchor
+from classcue.device_exchange import protocol as wire
+from classcue.device_exchange import share as study_share
+from classcue.device_exchange.study_sync import StudySyncStore, digest, merge, validate, validate_request, anchor
 from tests.test_device_transfers import synthetic_store, paired_transfer
 
 

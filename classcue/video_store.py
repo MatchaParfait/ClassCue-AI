@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from classcue.core import TranscriptSegment, TriggerMatch, format_time
-from classcue.sqlite_connection import ClosingConnection
+from classcue.storage.sqlite_connection import ClosingConnection
 from classcue.library_search.literal import initialize_subtitle_search, search_subtitles
 from classcue.library_edit.legacy_search import initialize_legacy_search_history
 from classcue.course_identity import initialize as initialize_course_identity
@@ -375,16 +375,16 @@ class VideoStore:
             from classcue.library_search.semantic_index import initialize_semantic_index
             initialize_semantic_index(connection)
             initialize_legacy_search_history(connection)
-            from classcue.study_bookmarks import initialize_study_bookmarks
+            from classcue.playback.bookmarks import initialize_study_bookmarks
             initialize_study_bookmarks(connection)
             from classcue.question_evidence.analysis_history import initialize_questions
             initialize_questions(connection)
             initialize_course_identity(connection)
-            from classcue.material_store import initialize_materials
+            from classcue.legacy_material_library.store import initialize_materials
             initialize_materials(connection)
-            from classcue.study_materials import initialize_study_materials
+            from classcue.study_material_library.store import initialize_study_materials
             initialize_study_materials(connection)
-            from classcue.study_sync import initialize as initialize_study_sync
+            from classcue.device_exchange.study_sync import initialize as initialize_study_sync
             initialize_study_sync(connection)
             self._restore_completed_analysis_status(connection)
 
@@ -711,7 +711,7 @@ class VideoStore:
         """Replace derived data when a known source path now contains new content."""
         resolved = str(Path(video_path).expanduser().resolve())
         with self.connect() as connection:
-            from classcue.study_sync import require_unlinked
+            from classcue.device_exchange.study_sync import require_unlinked
             connection.execute("BEGIN IMMEDIATE")
             require_unlinked(connection, video_id)
             for table in (
@@ -1271,7 +1271,7 @@ class VideoStore:
         self, video_id: int, segments: list[TranscriptSegment], model_id: str = ""
     ) -> None:
         with self.connect() as connection:
-            from classcue.study_sync import require_unlinked
+            from classcue.device_exchange.study_sync import require_unlinked
             connection.execute("BEGIN IMMEDIATE")
             require_unlinked(connection, video_id)
             connection.execute("DELETE FROM video_transcript_segments WHERE video_id = ?", (video_id,))
@@ -1283,12 +1283,12 @@ class VideoStore:
                 "UPDATE videos SET status = 'transcribed', transcription_model = ? WHERE id = ?",
                 (model_id, video_id),
             )
-        from classcue.cache_cleanup import cleanup_saved_transcript
+        from classcue.storage.cache_cleanup import cleanup_saved_transcript
         cleanup_saved_transcript(self, video_id)
 
     def claim_retranscription(self, video_id: int) -> bool:
         with self.connect() as connection:
-            from classcue.study_sync import require_unlinked
+            from classcue.device_exchange.study_sync import require_unlinked
             connection.execute("BEGIN IMMEDIATE")
             require_unlinked(connection, video_id)
             updated = connection.execute(
@@ -1373,7 +1373,7 @@ class VideoStore:
         batch_origin: str | None = None, expected_input: dict | None = None,
     ) -> None:
         with self.connect() as connection:
-            from classcue.study_sync import require_unlinked
+            from classcue.device_exchange.study_sync import require_unlinked
             connection.execute("BEGIN IMMEDIATE")
             require_unlinked(connection, video_id)
             if batch_origin is not None:
@@ -1403,7 +1403,7 @@ class VideoStore:
                     "INSERT INTO batch_transcript_publications(origin_job_id, video_id, input_json) VALUES (?, ?, ?)",
                     (batch_origin, video_id, json.dumps(published)),
                 )
-        from classcue.cache_cleanup import cleanup_saved_transcript
+        from classcue.storage.cache_cleanup import cleanup_saved_transcript
         cleanup_saved_transcript(self, video_id)
 
     def get_segments(self, video_id: int) -> list[TranscriptSegment]:
@@ -1625,7 +1625,7 @@ class VideoStore:
         self, video_id: int, analysis_mode: str, markers: list[dict], *,
         replace_existing: bool = False, complete_analysis: bool = False, should_stop=None,
     ) -> None:
-        from classcue.processing_control import ProcessingCancelled
+        from classcue.video_processing.control import ProcessingCancelled
 
         def checkpoint():
             if should_stop and should_stop():
@@ -1857,7 +1857,7 @@ class VideoStore:
         return self._recall_scheme_payload(row) if row else None
 
     def save_recall_scheme(self, config: dict, scheme_id: str | None = None) -> dict:
-        from classcue.recall_schemes import semantic_hash
+        from classcue.recall_analysis.schemes import semantic_hash
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             previous = connection.execute("SELECT * FROM recall_schemes WHERE id = ?", (scheme_id,)).fetchone() if scheme_id else None

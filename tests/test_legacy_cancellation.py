@@ -14,10 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.core import SemanticCandidate, SemanticSelection, TranscriptSegment
-from classcue.processing_control import ProcessingCancelled
-from classcue.video_pipeline import (
+from classcue.video_processing.control import ProcessingCancelled
+from classcue.video_processing.pipeline import (
     analyze_prepared_video_once,
     process_saved_analysis_once,
 )
@@ -272,7 +272,7 @@ def test_cancel_with_parallel_requests_bounds_model_calls(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("first_response", ["unsupported", "malformed", "empty"])
 def test_cancel_before_adapter_resend_preserves_previous_results(tmp_path, first_response):
-    from classcue.openai_judge import OpenAICompatibleJudge
+    from classcue.ai_connection.openai_judge import OpenAICompatibleJudge
 
     store, video_id = make_store(tmp_path, [TranscriptSegment(1, 0, 3000, "这个会考。")])
     store.add_marker(video_id, 0, 3000, "旧考点", "", "", "AI-confirmed", 0.9, "strict_exam_intent")
@@ -310,7 +310,7 @@ def test_cancel_before_adapter_resend_preserves_previous_results(tmp_path, first
 def test_rejected_publication_commit_keeps_previous_markers(tmp_path, monkeypatch):
     import sqlite3
     import classcue.video_store as video_store
-    from classcue.sqlite_connection import ClosingConnection
+    from classcue.storage.sqlite_connection import ClosingConnection
 
     store, video_id = make_store(tmp_path, [TranscriptSegment(1, 0, 3000, "这个会考。")])
     store.add_marker(video_id, 0, 3000, "旧考点", "保留注释", "", "AI-confirmed", 0.9, "strict_exam_intent")
@@ -338,7 +338,7 @@ def test_rejected_publication_commit_keeps_previous_markers(tmp_path, monkeypatc
 
 def test_cancel_during_publication_rolls_back_marker_replacement(tmp_path, monkeypatch):
     import classcue.video_store as video_store
-    from classcue.sqlite_connection import ClosingConnection
+    from classcue.storage.sqlite_connection import ClosingConnection
 
     store, video_id = make_store(tmp_path, [TranscriptSegment(1, 0, 3000, "这个会考。")])
     store.add_marker(video_id, 0, 3000, "旧考点", "保留注释", "", "AI-confirmed", 0.9, "strict_exam_intent")
@@ -366,7 +366,7 @@ def test_cancel_during_publication_rolls_back_marker_replacement(tmp_path, monke
 def real_sdk_judge():
     import httpx
     from openai import OpenAI
-    from classcue.openai_judge import OpenAICompatibleJudge
+    from classcue.ai_connection.openai_judge import OpenAICompatibleJudge
 
     clients = []
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from threading import RLock
 import traceback
-from classcue.asr_storage import log_directory
+from classcue.storage.directories import log_directory
 
 
 LOG_DIR = log_directory(PROJECT_ROOT)

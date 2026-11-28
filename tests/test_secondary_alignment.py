@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 
 from api.main import create_app
 from classcue.core import TranscriptSegment
-from classcue.secondary_alignment import Matcher, anchors, search_ranges, MAX_ASR_SECONDS, MAX_CALLS, MAX_SEGMENTS
-from classcue.secondary_alignment_worker import run_alignment
+from classcue.secondary_alignment.matching import Matcher, anchors, search_ranges, MAX_ASR_SECONDS, MAX_CALLS, MAX_SEGMENTS
+from classcue.secondary_alignment.worker import run_alignment
 from classcue.video_store import VideoStore
 import api.secondary_alignment as alignment_api
-import classcue.secondary_alignment_service as service
+import classcue.secondary_alignment.tasks as service
 
 FIRST = "今天我们学习函数的连续性以及对应的计算方法"
 SECOND = "接下来讨论导数的定义并且完成一道相关的例题"
@@ -341,7 +341,7 @@ def test_bidirectional_fallback_reaches_matches_before_local_quota_is_used(tmp_p
 
 
 def test_fallback_can_be_cancelled_before_more_asr_and_removes_clips(tmp_path):
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
     cancel = [False]
 
     def report(stage, _message):

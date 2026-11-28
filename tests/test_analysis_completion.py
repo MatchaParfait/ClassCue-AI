@@ -5,8 +5,8 @@ from threading import Event
 from fastapi.testclient import TestClient
 
 import api.main as api_main
-import classcue.video_pipeline as video_pipeline
-from classcue.ai_provider import ProviderProfile, ProviderSettings
+import classcue.video_processing.pipeline as video_pipeline
+from classcue.ai_connection.provider import ProviderProfile, ProviderSettings
 from classcue.core import TranscriptSegment
 from tests.test_legacy_cancellation import ScriptedJudge, make_store, marker_titles, selection_for
 

@@ -5,7 +5,7 @@ from functools import wraps
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from classcue.study_bookmarks import StudyBookmarkStore
+from classcue.playback.bookmarks import StudyBookmarkStore
 
 
 class LibraryPayload(BaseModel):

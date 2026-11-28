@@ -178,7 +178,7 @@
   每个任务只建一次 ASR session，按窗口串行复用，继续遵守设备资源检查。
 - [媒体解码](../../classcue/media.py)：增加带起止时间、解码预算和取消回调的
   局部音频读取，跳转至窗口附近后按 PTS 裁切，不先提取整个副视频。
-- `classcue/secondary_alignment.py`：纯文本候选、窗口计划、预算、
+- `classcue/secondary_alignment/matching.py`：纯文本候选、窗口计划、预算、
   偏移证据与判定；与 ASR/数据库写入分开，便于使用合成输入检查边界。
 - [存储](../../classcue/video_store.py)：增加事务内比较与更新以及结果记录，
   保留关联、音频开关和已有课程状态。

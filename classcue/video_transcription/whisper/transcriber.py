@@ -4,8 +4,8 @@
 """
 
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled
-from classcue.runtime import whisper_backend
+from classcue.video_processing.control import ProcessingCancelled
+from classcue.video_transcription.whisper.backend import whisper_backend
 from classcue.video_transcription.errors import ASRSetupError
 from classcue.video_transcription.models import get_model
 

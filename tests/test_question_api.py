@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import create_app
-from classcue.ai_provider import ProviderProfile, ProviderSettings
+from classcue.ai_connection.provider import ProviderProfile, ProviderSettings
 from classcue.question_evidence.analysis import QuestionMaterial
 from tests.test_question_analysis import FakeModel, add_slide, questions
 

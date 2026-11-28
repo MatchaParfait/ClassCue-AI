@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import classcue.ai_provider as ai_provider
+import classcue.ai_connection.provider as ai_provider
 import api.main as api_main
-from classcue.ai_provider import ProviderProfile, ProviderSettings, load_provider_settings
+from classcue.ai_connection.provider import ProviderProfile, ProviderSettings, load_provider_settings
 from classcue.video_store import VideoStore
 
 

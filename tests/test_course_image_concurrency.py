@@ -8,9 +8,9 @@ from PIL import Image
 import pytest
 
 import api.main as api_main
-import classcue.course_tools as course_tools
-from classcue.asr_storage import slide_directory
-from classcue.course_connection import connection_token
+import classcue.course_mcp.tools as course_tools
+from classcue.storage.directories import slide_directory
+from classcue.course_mcp.connection import connection_token
 from tests.test_course_tools import fixture, video
 from tests.test_course_retrieval import retrieval, seed_slides
 

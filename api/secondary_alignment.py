@@ -5,9 +5,9 @@ import time
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from classcue.processing_control import ProcessingCancelled
-from classcue.sqlite_connection import MAX_SQLITE_INTEGER
-from classcue.secondary_alignment_service import (
+from classcue.video_processing.control import ProcessingCancelled
+from classcue.storage.sqlite_connection import MAX_SQLITE_INTEGER
+from classcue.secondary_alignment.tasks import (
     JOB_TYPE, alignment_snapshot, change_result, latest_alignment,
     run_worker, save_result, snapshot_current,
 )

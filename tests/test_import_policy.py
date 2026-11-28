@@ -6,11 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
-from classcue import asr_storage, video_pipeline
-from classcue.desktop_video_drop import VideoDropBridge
-from classcue.video_library import import_local_video
-from classcue.batch_processing import batch_source_paths, run_batch
-from classcue.processing_control import ResourcePaused
+from classcue.storage import directories as asr_storage
+from classcue.video_processing import pipeline as video_pipeline
+from classcue.desktop.video_drop import VideoDropBridge
+from classcue.video_import.managed_library import import_local_video
+from classcue.video_processing.cli_batch import batch_source_paths, run_batch
+from classcue.video_processing.control import ResourcePaused
 from classcue.video_store import VideoStore
 
 
@@ -163,7 +164,7 @@ def test_duplicate_repairs_legacy_or_missing_files_without_overwriting_names(lib
 
 
 def test_cli_recovers_archived_queue_after_resource_pause(library, tmp_path, monkeypatch):
-    import classcue.batch_processing as batch
+    import classcue.video_processing.cli_batch as batch
     import classcue.paths
 
     policy(library, True)
@@ -217,7 +218,7 @@ def test_native_rebind_and_reload_keep_the_new_pywebview_element_registered(monk
 
 
 def test_copy_scan_and_batch_deduplicate_stable_video_ids(library, tmp_path, monkeypatch):
-    import classcue.batch_processing as batch
+    import classcue.video_processing.cli_batch as batch
     import classcue.paths
 
     policy(library, False)

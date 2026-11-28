@@ -9,14 +9,14 @@ from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
-import classcue.application_data_migration as migration
-import classcue.asr_storage as asr_storage
-import classcue.device_transfers as transfers
-from classcue import device_protocol as wire
+import classcue.storage.application_data_migration as migration
+import classcue.storage.directories as asr_storage
+import classcue.device_exchange.transfers as transfers
+from classcue.device_exchange import protocol as wire
 from classcue.core import TranscriptSegment
-from classcue.database_lease import DatabaseBusyError, DatabaseLease
-from classcue.device_wpd import FolderTransport
-from classcue.study_sync import StudySyncStore, digest
+from classcue.storage.database_lease import DatabaseBusyError, DatabaseLease
+from classcue.device_exchange.wpd import FolderTransport
+from classcue.device_exchange.study_sync import StudySyncStore, digest
 from classcue.video_store import VideoStore
 from tests.test_device_transfers import synthetic_store
 

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from classcue import windows_recycle
+from classcue.library_edit import windows_recycle
 from classcue.library_edit import recovery
 import classcue.video_store as video_store
 from classcue.video_store import VideoStore

@@ -25,7 +25,7 @@ ASR 与 AI 连接，但省略 `options.analysis_modes` 会使用接口默认的
 
 **已确认原因：** [界面选择](../../frontend/src/hooks/useRecallSelection.tsx)
 按视频库范围保存在窗口的 `localStorage`，没有提供给后端共享。
-[MCP 参数](../../classcue/course_tools.py)为分析方案设置了独立默认值；
+[MCP 参数](../../classcue/course_mcp/tools.py)为分析方案设置了独立默认值；
 [批处理预览](../../api/main.py)沿用该参数，因此预览并不能证明已同步界面。
 目前尚未核实用户窗口具体勾选的方案，不据此断言已经发生了错误处理。
 
@@ -195,7 +195,7 @@ ID 校验、课程范围和任务互斥由程序保证，不依赖 Agent 记住�
 - [现有 MCP 服务](../../integrations/agent/server.mjs)
 - [Codex 桌面讨论插件](../features/codex-desktop-bridge.md)
 - [字幕搜索接口](../api/subtitle-search.md)
-- [课程归属](../../classcue/study_courses.py)
+- [课程归属](../../classcue/study_material_library/courses.py)
 - [课堂片段提取](../../classcue/codex_video_clip.py)
 - [处理与任务接口](../../api/main.py)
 

@@ -368,9 +368,9 @@ Windows 无法回收时取消删除，不回退为永久删除。
 | [client.ts](../../frontend/src/api/client.ts) 的库历史和删除函数 | 删除/撤销/重做 HTTP 契约；当前历史 POST 不携带请求身份或期望操作 ID |
 | [main.py](../../api/main.py) 的库删除及历史路由 | 文件变更保护、任务锁、HTTP 错误、传递当前截图目录 |
 | [video_store.py](../../classcue/video_store.py) | 回收快照、文件身份、失败补偿、持久日志、子树及统一历史 |
-| [windows_recycle.py](../../classcue/windows_recycle.py) | 独立 Shell worker、回收凭据、原项目恢复、拒绝永久删除 |
-| [study_courses.py](../../classcue/study_courses.py)、[study_materials.py](../../classcue/study_materials.py) | 课程与视频文件夹、独立上传资料的归属 |
-| [study_bookmarks.py](../../classcue/study_bookmarks.py)、题图/PPT/分享/同步存储 | 需要随回收恢复的关联记录和资源 |
+| [windows_recycle.py](../../classcue/library_edit/windows_recycle.py) | 独立 Shell worker、回收凭据、原项目恢复、拒绝永久删除 |
+| [study_courses.py](../../classcue/study_material_library/courses.py)、[study_materials.py](../../classcue/study_material_library/store.py) | 课程与视频文件夹、独立上传资料的归属 |
+| [study_bookmarks.py](../../classcue/playback/bookmarks.py)、题图/PPT/分享/同步存储 | 需要随回收恢复的关联记录和资源 |
 | [semantic_index.py](../../classcue/library_search/semantic_index.py) | 可重建的语义索引，与正式字幕数据区分 |
 
 关键静态定位：

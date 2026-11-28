@@ -11,13 +11,13 @@ import json
 from pathlib import Path
 
 from classcue.video_transcription.models import MODELS, get_model, selected_model_id
-from classcue.ai_provider import (
+from classcue.ai_connection.provider import (
     PROVIDER_LABELS, ProviderProfile, create_judge, load_provider_settings, resolve_api_key,
     interface_provider, resolve_interface_key,
 )
-from classcue.batch_processing import batch_source_paths, format_eta, run_batch
+from classcue.video_processing.cli_batch import batch_source_paths, format_eta, run_batch
 from classcue.core import DEFAULT_TRIGGER_GROUPS, validate_trigger_groups
-from classcue.app_storage import TRIGGER_LIBRARY_PATH, active_storage_paths, storage_paths
+from classcue.storage.app_storage import TRIGGER_LIBRARY_PATH, active_storage_paths, storage_paths
 from classcue.video_store import VideoStore
 from classcue.video_transcription.transcriber import clear_asr_model, prepare_asr_model
 

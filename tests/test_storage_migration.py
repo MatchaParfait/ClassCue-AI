@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 import api.main as api_main
-import classcue.asr_storage as asr_storage
+import classcue.storage.directories as asr_storage
 from classcue.core import TranscriptSegment
-import classcue.storage_migration as migration
+import classcue.storage.storage_migration as migration
 from classcue.video_store import VideoStore
 
 

@@ -8,9 +8,9 @@ import pytest
 
 import api.main as api_main
 from classcue.video_transcription import media as transcription_media
-import classcue.course_tools as tools
+import classcue.course_mcp.tools as tools
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from classcue.slides import extraction
 from classcue.video_store import VideoStore
 from tests.test_course_batch import invoke
@@ -75,7 +75,7 @@ def test_empty_saved_selection_never_falls_back_to_medium(batch):
     assert save_selection(batch, []).status_code == 200
     response = batch.client.get("/api/settings/recall-selection").json()
     assert response["analysis_modes"] == []
-    from classcue.course_connection import connection_token
+    from classcue.course_mcp.connection import connection_token
     failed = batch.client.post("/api/course-tools/preview_batch", headers={
         "Authorization": f"Bearer {connection_token()}"}, json={
         "library_id": response["library_id"], "arguments": {"video_ids": ids}})

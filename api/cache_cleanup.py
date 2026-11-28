@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from classcue.cache_cleanup import AUTOMATIC, CacheCleanup
+from classcue.storage.cache_cleanup import AUTOMATIC, CacheCleanup
 
 
 class Preferences(BaseModel):

@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from api.main import create_app
-from classcue.question_captures import QuestionCaptures
+from classcue.question_evidence.captures import QuestionCaptures
 from classcue.question_evidence.analysis_history import QuestionStore
-from classcue.question_visuals import (
+from classcue.question_evidence.visuals import (
     IMAGE_ALGORITHM, assign_after_extraction, assign_question_image, choose_question_slide,
 )
 from tests.test_question_visuals import visual
@@ -49,7 +49,7 @@ def test_assignment_is_cached_durable_and_never_loads_ai(visual, monkeypatch):
     v = visual
     def unexpected(*args, **kwargs):
         pytest.fail("Local image assignment must not use AI settings")
-    monkeypatch.setattr("classcue.ai_provider.load_provider_settings", unexpected)
+    monkeypatch.setattr("classcue.ai_connection.provider.load_provider_settings", unexpected)
     first = assign_question_image(v.store, v.marker, v.root)
     assert first["algorithm"] == IMAGE_ALGORITHM and first["verdict"] == "uncertain"
     assert first["binding"]["slide_id"] == v.slides[0]["id"]

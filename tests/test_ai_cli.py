@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-import classcue.ai_provider as ai_provider
+import classcue.ai_connection.provider as ai_provider
 import classcue.batch_process as batch_process
 
 

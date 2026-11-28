@@ -18,10 +18,10 @@ import sysconfig
 from threading import RLock, Thread, Timer
 import time
 
-from classcue.asr_storage import active_storage_root, application_config_directory, log_directory
-from classcue.desktop_runtime import atomic_json, read_json
+from classcue.storage.directories import active_storage_root, application_config_directory, log_directory
+from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 RUNTIME_VERSION = "slides-torch-2.7.1-cu128-v1"
@@ -68,7 +68,7 @@ def installer_cleanup_pending():
 
 def clear_installer_downloads(*, include_wheel=True, installation_locked=False):
     from filelock import FileLock
-    from classcue.cleanup_progress import cleanup_directories
+    from classcue.storage.cleanup_progress import cleanup_directories
 
     root = runtime_directory().parent.absolute()
     lock = root / "slides-gpu-setup.lock"
@@ -115,7 +115,7 @@ def resource_size(directory):
 
 
 def clear_resources(scope, project_root=None):
-    from classcue.cleanup_progress import cleanup_directories
+    from classcue.storage.cleanup_progress import cleanup_directories
 
     if scope not in ("runtime", "downloads", "all"):
         raise ValueError("无效的 PPT 清理范围")
@@ -260,7 +260,7 @@ def _command(*arguments):
 
 def install_runtime(progress=None):
     from filelock import FileLock
-    from classcue.preparation_progress import run_logged
+    from classcue.video_transcription.preparation_progress import run_logged
 
     require_gpu_hardware()
     invalidate_status()

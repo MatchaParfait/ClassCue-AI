@@ -23,11 +23,11 @@ from fastapi.testclient import TestClient
 
 import api.main as api_main
 from classcue.video_transcription import media as transcription_media
-from classcue.ai_provider import ProviderProfile
-from classcue.api_failure import ApiUnavailable
+from classcue.ai_connection.provider import ProviderProfile
+from classcue.ai_connection.failure import ApiUnavailable
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled
-import classcue.video_pipeline as video_pipeline
+from classcue.video_processing.control import ProcessingCancelled
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_store import VideoStore
 from classcue.video_processing.batch import make_batch, run_web_batch
 from tests.test_legacy_cancellation import ScriptedJudge, marker_titles, selection_for

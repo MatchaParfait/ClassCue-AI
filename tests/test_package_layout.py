@@ -4,7 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from classcue import app_storage, llm_experiments, playback_denoise
+from classcue.storage import app_storage
+from classcue.recall_analysis import llm_experiments
+from classcue.playback import denoise as playback_denoise
 from classcue.video_transcription import models as asr_models
 from classcue.paths import PROJECT_ROOT
 
@@ -30,7 +32,7 @@ def test_package_move_does_not_move_resources_or_default_user_data():
     assert app_storage.DEFAULT_LIBRARY_ROOT == PROJECT_ROOT / "data" / "library"
     assert llm_experiments.PROMPT_DIRECTORY == PROJECT_ROOT / "prompts" / "exam_lab"
     assert playback_denoise.ASSET_ROOT == PROJECT_ROOT / "assets" / "gtcrn"
-    assert "asr_storage.json" in (PROJECT_ROOT / "classcue/asr_storage.py").read_text(encoding="utf-8")
+    assert "asr_storage.json" in (PROJECT_ROOT / "classcue/storage/directories.py").read_text(encoding="utf-8")
 
 
 def test_importing_package_does_not_initialize_the_application(tmp_path):

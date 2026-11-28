@@ -12,10 +12,10 @@ from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
 import classcue.video_transcription.models as asr_models
 from classcue.core import SemanticSelection, TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 import classcue.video_transcription.transcriber as transcriber
 from classcue.video_transcription import resident_worker
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
 
@@ -118,7 +118,7 @@ def test_default_processing_does_not_replace_review_results(video, monkeypatch):
 
 
 def test_cancelled_retranscription_preserves_previous_results(video, monkeypatch):
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
 
     store, video_id = video
     monkeypatch.setattr(transcription_media, "transcribe_video_audio",
@@ -397,7 +397,7 @@ def test_firered_orchestration_receives_native_vad_and_workspace_cache(tmp_path,
 
 
 def test_firered_cancel_is_not_wrapped_as_setup_or_media_error(tmp_path, monkeypatch):
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
     import classcue.video_transcription.firered.resilience as firered_resilience
     monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_args: None)
     monkeypatch.setattr(transcriber, "selected_firered_device", lambda: "gpu")
@@ -411,7 +411,7 @@ def test_firered_cancel_is_not_wrapped_as_setup_or_media_error(tmp_path, monkeyp
 
 
 def test_firered_cpu_cancel_during_vad_closes_worker(tmp_path):
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
 
     worker = transcriber.FireRedWorker.__new__(transcriber.FireRedWorker)
     worker.device = "cpu"

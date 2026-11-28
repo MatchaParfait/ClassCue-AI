@@ -7,8 +7,8 @@ from threading import Event
 import pytest
 
 import api.main as api_main
-import classcue.ai_provider as ai_provider
-from classcue.ai_provider import ProviderSettings
+import classcue.ai_connection.provider as ai_provider
+from classcue.ai_connection.provider import ProviderSettings
 from tests.test_ai_connections import connections
 
 

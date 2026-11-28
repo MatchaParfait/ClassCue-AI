@@ -26,7 +26,7 @@ from classcue.video_transcription.torch_worker import (
     DEFAULT_CPU_THREADS, is_cuda_oom, observe_encoder_batches, release_cuda_memory,
     runtime_environment, synchronize_device,
 )
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from classcue.video_transcription.audio_decode import stream_decode_audio_to_wav
 from classcue.video_transcription.subtitle_timing import aligned_segments
 

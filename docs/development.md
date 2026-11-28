@@ -17,7 +17,7 @@ frontend/    React 界面
 tests/       合成数据与自动化回归
 ```
 
-Python 模块使用 `from classcue.video_store import VideoStore` 等包导入。
+查看[业务目录](architecture.md#业务目录)可以找到各模块的入口和回归用例。Python 模块使用 `from classcue.video_store import VideoStore` 等包导入。
 不要把应用模块重新放回根目录，也不依赖修改 `PYTHONPATH` 或复制兼容转发文件。
 手动 CLI 从项目根目录用 `python -m classcue.batch_process` 等形式执行；
 桌面和网页的一键启动命令保持不变。
@@ -200,7 +200,7 @@ npm install
 npm run dev
 ```
 
-API 默认只监听 `127.0.0.1:8765`，前端默认地址为 `http://127.0.0.1:5173`。打开前端根路径进入视频库；`http://127.0.0.1:5173/demo` 使用显式 mock 数据验证复习交互。桌面、浏览器和 CLI 共用 `classcue/app_storage.py` 管理的视频库。
+API 默认只监听 `127.0.0.1:8765`，前端默认地址为 `http://127.0.0.1:5173`。打开前端根路径进入视频库；`http://127.0.0.1:5173/demo` 使用显式 mock 数据验证复习交互。桌面、浏览器和 CLI 共用 `classcue/storage/app_storage.py` 管理的视频库。
 
 视频库与视频复习页的顶栏共用“任务”入口，默认显示运行中的任务，无运行任务时显示最近结束的任务。
 打开后可在最近任务列表中切换查看详情，包括单视频处理、考点和题目提取、PPT 提取、
@@ -526,7 +526,7 @@ token 用量和耗时；报告的 `response_error_counts` 按错误类型统计�
 不代表模型对题目内容的判断已经通过人工审核。
 
 LLM 题图复审因图片 token 开销及匹配准确率问题暂时停用。
-`classcue/question_visuals.py` 中的 `LLM_VISUAL_REVIEW_ENABLED` 固定为 `False`；
+`classcue/question_evidence/visuals.py` 中的 `LLM_VISUAL_REVIEW_ENABLED` 固定为 `False`；
 字幕题目提取（包括缓存复用）与 PPT 提取均不再调度该任务。
 旧客户端调用 `POST /api/markers/{marker_id}/question/visual/verify` 返回 HTTP 503，
 后台核验函数也在读取配置、创建客户端和写入结果前退出。
@@ -720,9 +720,9 @@ PDF 可连续拖拽跨页并按每页全部文字的最大宽度向外吸附，�
 Markdown 支持拖框自动选择原文结构块。
 保存后可预览、修改、定位原文及移除恢复，阅读位置和缩放随资料持久保存。
 
-`classcue/study_courses.py` 管理课程目录绑定与视频/资料题统一读取，
-`classcue/study_materials.py` 管理独立 SQLite 表和库作用域内的相对资源引用，
-`classcue/study_material_parser.py` 提供本地结构解析与 PDF 按需渲染；
+`classcue/study_material_library/courses.py` 管理课程目录绑定与视频/资料题统一读取，
+`classcue/study_material_library/store.py` 管理独立 SQLite 表和库作用域内的相对资源引用，
+`classcue/study_material_library/parser.py` 提供本地结构解析与 PDF 按需渲染；
 `api/study_materials.py` 提供 `/api/study-documents` 和 `/api/study-questions`。
 本功能不依赖旧资料库分类、Agent、模型配置或 DSH。
 实现边界、接口和隔离验收命令见[学习资料与手动选题](features/study-materials.md)。

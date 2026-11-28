@@ -87,17 +87,17 @@ DSH 是后续区间讨论的目标之一，不把整个 DSH 传输层当成资�
 | 当前资料前端 | `StudyCoursesPage.*`、`StudyMaterialsPage.*`、`StudyPageCanvas.tsx`、`StudyMarkdown.tsx`、`StudyQuestionPreview.tsx`、两种 `useStudy*BoxSelection`；同步移除专属测试 |
 | 旧分类前端 | `MaterialsPage.*`、`MaterialDialogs.tsx`、`MaterialReader.tsx`、`api/materials.ts` 及资料开关 |
 | 混合前端 | [App.tsx](../../frontend/src/App.tsx)、[ReviewTabs.tsx](../../frontend/src/components/ReviewTabs.tsx)、[TaskCenter.tsx](../../frontend/src/components/TaskCenter.tsx) 只清理资料分支；标签页仍管理视频状态 |
-| 当前资料后端 | [study_materials.py](../../classcue/study_materials.py)、[study_material_parser.py](../../classcue/study_material_parser.py)、[资料 API](../../api/study_materials.py) 中的文档、选区、资料题、补充图片和删除恢复路径 |
-| 旧分类后端 | [materials API](../../api/materials.py)、[material_store.py](../../classcue/material_store.py)、[material_parser.py](../../classcue/material_parser.py)、[material_agent.py](../../classcue/material_agent.py) |
+| 当前资料后端 | [study_materials.py](../../classcue/study_material_library/store.py)、[study_material_parser.py](../../classcue/study_material_library/parser.py)、[资料 API](../../api/study_materials.py) 中的文档、选区、资料题、补充图片和删除恢复路径 |
+| 旧分类后端 | [materials API](../../api/materials.py)、[material_store.py](../../classcue/legacy_material_library/store.py)、[material_parser.py](../../classcue/legacy_material_library/parser.py)、[material_agent.py](../../classcue/legacy_material_library/agent.py) |
 | 应用与发行 | [main.py](../../api/main.py) 当前无条件注册两套 router；[video_store.py](../../classcue/video_store.py) 初始化两套数据；同步核对 [release_manifest.toml](../../release_manifest.toml) |
 | 依赖候选 | `pdfplumber`、`pypdfium2`、`markdown-it-py`、`python-docx` 在本次检索的业务源码中用于资料解析；退役时复查剩余调用后同步锁文件。Pillow 仍用于视频图片，reportlab 仍用于 PPT 导出 PDF |
 
 ### 必须先解除的依赖
 
-- [study_courses.py](../../classcue/study_courses.py) 的 `initialize_courses()` 当前由资料初始化间接调用；
+- [study_courses.py](../../classcue/study_material_library/courses.py) 的 `initialize_courses()` 当前由资料初始化间接调用；
   `COURSE_SELECT` 查询 `study_documents`、`study_questions`。
   只移动初始化仍不够，`course()`、`for_folder()` 的查询也需要分离。
-- [course_tools.py](../../classcue/course_tools.py)、[统一检索](../../classcue/library_search/unified.py)
+- [course_tools.py](../../classcue/course_mcp/tools.py)、[统一检索](../../classcue/library_search/unified.py)
   和目录历史逻辑仍使用 `study_courses`。保留核心身份即可，
   资料移动、资料题读取和统一单题记录不必全部随之保留。
 - [codex_video_clip.py](../../classcue/codex_video_clip.py) 使用 `StudyCourseStore.for_folder()`；

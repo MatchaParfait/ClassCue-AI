@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 import api.main as api_main
 import api.updates as updates_api
 from classcue.video_transcription import media as transcription_media
-from classcue.desktop_runtime import native_update_token
-import classcue.asr_storage as asr_storage
-import classcue.video_pipeline as video_pipeline
+from classcue.desktop.runtime import native_update_token
+import classcue.storage.directories as asr_storage
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
 
@@ -79,7 +79,7 @@ def test_save_preserves_old_files_and_existing_preferences(directories):
     assert restarted.get("/api/settings/directories").json()["audio_cache_dir"] == payload["audio_cache_dir"]
     result = subprocess.run(
         [sys.executable, "-c",
-         "from pathlib import Path; from classcue.asr_storage import active_storage_root, log_directory; "
+         "from pathlib import Path; from classcue.storage.directories import active_storage_root, log_directory; "
          "import sys,json; p=Path(sys.argv[1]); print(json.dumps([str(active_storage_root(p)),str(log_directory(p))]))",
          str(project)], capture_output=True, text=True, check=True,
     )

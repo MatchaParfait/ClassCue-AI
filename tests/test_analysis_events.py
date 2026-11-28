@@ -1,6 +1,6 @@
 from threading import Event
 
-from classcue.analysis_events import LiveAnalysisBuffer, analysis_observer, emit_analysis
+from classcue.recall_analysis.events import LiveAnalysisBuffer, analysis_observer, emit_analysis
 
 
 def result(start=0, title="考点"):

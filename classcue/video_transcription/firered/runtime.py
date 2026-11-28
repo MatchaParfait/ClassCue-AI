@@ -5,7 +5,7 @@ Firered 准备及检查模型的独立运行环境。
 
 from __future__ import annotations
 
-from classcue.preparation_progress import run_logged
+from classcue.video_transcription.preparation_progress import run_logged
 
 import json
 import os
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from classcue.video_transcription.models import Progress, ROOT, selected_firered_device, require_firered_gpu
-from classcue.asr_storage import log_directory, active_storage_root as storage_root
+from classcue.storage.directories import log_directory, active_storage_root as storage_root
 
 
 ENVIRONMENT = storage_root(ROOT) / ".runtime" / "firered-asr2"
@@ -42,7 +42,7 @@ def runtime_size() -> int:
 
 
 def clear_runtime() -> int:
-    from classcue.cleanup_progress import cleanup_directories
+    from classcue.storage.cleanup_progress import cleanup_directories
     root = storage_root(ROOT) / ".runtime"
     return cleanup_directories(root, [(ENVIRONMENT, "FireRed GPU 环境")],
                                scope="FireRed 运行环境", locks=[root / "firered-setup.lock"])

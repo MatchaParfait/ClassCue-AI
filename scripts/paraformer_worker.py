@@ -40,7 +40,7 @@ def main() -> None:
                     release_cuda_memory, transcribe_paraformer,
                 )
                 from classcue.video_transcription.paraformer.routing import select_batch_size
-                from classcue.processing_control import ResourcePaused
+                from classcue.video_processing.control import ResourcePaused
                 from classcue.video_transcription.cpu import cpu_thread_policy
 
                 policy = cpu_thread_policy(device, request.get("cpu_threads"))
@@ -107,7 +107,7 @@ def main() -> None:
                   "duration_ms": duration_ms, "audit": audit})
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
-            from classcue.processing_control import ResourcePaused
+            from classcue.video_processing.control import ResourcePaused
 
             if isinstance(exc, ResourcePaused):
                 # Release the resident model before the paused worker waits for another request.

@@ -9,11 +9,11 @@ import uuid
 
 from classcue.question_evidence.storage import classroom_snapshot, digest, encode, lookup_marker
 from classcue.question_evidence.analysis import LIGHT_VERSION, VERSION, QuestionMaterial
-from classcue.question_captures import QuestionCaptures, initialize_captures
+from classcue.question_evidence.captures import QuestionCaptures, initialize_captures
 
 
 def initialize_questions(connection):
-    from classcue.question_visuals import initialize_visuals
+    from classcue.question_evidence.visuals import initialize_visuals
     initialize_visuals(connection)
     initialize_captures(connection)
     connection.execute("""CREATE TABLE IF NOT EXISTS question_materials (

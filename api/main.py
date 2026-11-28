@@ -30,18 +30,18 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-import classcue.asr_storage as asr_storage
-import classcue.storage_migration as storage_migration
-import classcue.application_data_migration as application_data_migration
-import classcue.study_share as study_share
+import classcue.storage.directories as asr_storage
+import classcue.storage.storage_migration as storage_migration
+import classcue.storage.application_data_migration as application_data_migration
+import classcue.device_exchange.share as study_share
 from classcue.video_transcription.status_cache import AsrStatusCache
 from classcue.video_transcription.gpu_status import inspect_cuda_device
 from classcue.diagnostics import LOG_DIR as ACTIVE_LOG_DIR
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.model_downloads import PreparationPaused, cleanup_incomplete, download_snapshot
 from classcue.video_transcription.qwen.resilience import qwen_queue
 from classcue.video_transcription.firered.resilience import firered_queue, resource_events, resource_profile
-from classcue.ai_provider import (
+from classcue.ai_connection.provider import (
     DEFAULT_OUTPUT_TOKENS, DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES, DEFAULT_REASONING_EFFORT,
     DEFAULT_REQUEST_CONCURRENCY, MAX_REQUEST_CONCURRENCY,
     ProviderProfile, ProviderSettings, create_judge, interface_key_path,
@@ -55,11 +55,11 @@ from classcue.video_transcription.models import (
     select_model, selected_model_id, selected_firered_device,
     selected_paraformer_device, selected_nano_device, selected_dolphin_device, frozen_selection, selection_snapshot,
 )
-from classcue.local_credentials import delete_api_key, save_api_key
-from classcue.path_picker import discard_path_picker, read_path_picker_result, start_path_picker
-from classcue.picker_manager import PickerManager
+from classcue.ai_connection.credentials import delete_api_key, save_api_key
+from classcue.desktop.path_picker import discard_path_picker, read_path_picker_result, start_path_picker
+from classcue.desktop.picker_manager import PickerManager
 from classcue.diagnostics import configure_logging, get_logger, log_exception, redact_text
-from classcue.database_lease import DatabaseLease
+from classcue.storage.database_lease import DatabaseLease
 from classcue.video_transcription.qwen.runtime import clear_runtime, runtime_is_ready, runtime_size, runtime_python as qwen_runtime_python
 from classcue.video_transcription.firered.runtime import (
     runtime_is_ready as firered_runtime_is_ready, runtime_size as firered_runtime_size,
@@ -81,8 +81,8 @@ from classcue.video_transcription.transcriber import (
     ASRPreparationRequired, asr_session, check_asr_preparation_consent, clear_asr_model,
     clear_asr_runtime, prepare_asr_model, require_prepared_asr_model,
 )
-from classcue.cleanup_progress import cleanup_events, CleanupProgress
-from classcue.video_pipeline import (
+from classcue.storage.cleanup_progress import cleanup_events, CleanupProgress
+from classcue.video_processing.pipeline import (
     MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_MS, SUPPORTED_VIDEO_SUFFIXES,
     process_video_once, process_saved_analysis_once,
 )
@@ -91,7 +91,7 @@ from classcue.video_processing.recovery import (
     batch_retry_block_reason, prepare_batch_resume, prepare_batch_retry, release_paused_video,
 )
 from classcue.video_processing.transcription import run_transcription_task
-from classcue.app_storage import load_data_root
+from classcue.storage.app_storage import load_data_root
 from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
 from classcue.slides.export import write_slide_pdf
@@ -100,9 +100,9 @@ from classcue.slides.read import (
     InvalidSlideRange, SlideImageNotFound, list_saved_slides, locate_slide_image, slide_metadata,
 )
 from classcue.slides.runtime import SlideCudaError
-from classcue.recall_schemes import ModeId, RecallPromptInput, RecallSchemeInput, freeze_schemes, preview_recall_prompt
+from classcue.recall_analysis.schemes import ModeId, RecallPromptInput, RecallSchemeInput, freeze_schemes, preview_recall_prompt
 from classcue.library_search.literal import MAX_PAGE_SIZE, MAX_QUERY_LENGTH, validate_query
-from classcue.sqlite_connection import MAX_SQLITE_INTEGER
+from classcue.storage.sqlite_connection import MAX_SQLITE_INTEGER
 from api.denoise import router as denoise_router
 from api.questions import router as question_router
 from api.materials import router as materials_router
@@ -110,18 +110,18 @@ from api.study_materials import router as study_materials_router
 from api.study_bookmarks import router as study_bookmarks_router
 from api.upload_io import run_upload_io
 from api.secondary_alignment import router as secondary_alignment_router
-from classcue.secondary_alignment_service import latest_alignment
-from classcue.video_library import recover_managed_rename, register_managed_video, rename_managed_video, video_filename
+from classcue.secondary_alignment.tasks import latest_alignment
+from classcue.video_import.managed_library import recover_managed_rename, register_managed_video, rename_managed_video, video_filename
 from classcue.video_import.execution import ImportStartConflict, VideoImportExecutor
 from classcue.video_import.operation import ImportOperation, VideoImports
 from classcue.video_import.upload import UploadTooLarge, stage_upload, upload_io_context
-from classcue.video_thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
-from classcue.api_failure import ApiUnavailable
+from classcue.playback.thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
+from classcue.ai_connection.failure import ApiUnavailable
 from classcue.video_processing.batch import (
     batch_entry_needs_transcription, batch_summary, initialize_batch_retranscription, make_batch,
     normalize_batch, preview_directories, run_web_batch,
 )
-from classcue.llm_experiments import (
+from classcue.recall_analysis.llm_experiments import (
     LabConfig, execute_run, prepare_snapshot, register_run, require_approval,
 )
 
@@ -604,7 +604,7 @@ class JobManager:
 
         self.provider = provider
         self.live_transcripts = LiveTranscriptBuffer()
-        from classcue.analysis_events import LiveAnalysisBuffer
+        from classcue.recall_analysis.events import LiveAnalysisBuffer
         self.live_analysis = LiveAnalysisBuffer()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="classroom-job")
         self._lock = RLock()
@@ -829,7 +829,7 @@ class JobManager:
                 store.update_job(job_id, resource_json=json.dumps(resource, ensure_ascii=False),
                                  stage="recovering" if resource.get("status") == "recovering" else None)
 
-            from classcue.preparation_progress import preparation_events
+            from classcue.video_transcription.preparation_progress import preparation_events
             from classcue.slides.runtime import release_idle_worker
             release_idle_worker(job_type)
             from classcue.library_search.embedding_runtime import release_idle_worker as release_semantic_worker
@@ -849,7 +849,7 @@ class JobManager:
                                  stage="cleaning", message=detail["message"])
 
             from classcue.video_transcription.transcript_events import transcript_observer
-            from classcue.analysis_events import analysis_observer
+            from classcue.recall_analysis.events import analysis_observer
 
             preview = (
                 (lambda segments, watermark: self.live_transcripts.publish(job_id, video_id, segments, watermark))
@@ -1205,8 +1205,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     )
     storage_migrating = Event()
     updating = Event()
-    from classcue.app_updates import UpdateCenter, read_json as read_update_json, write_json as write_update_json
-    from classcue.app_version import VERSION
+    from classcue.updates.center import UpdateCenter, read_json as read_update_json, write_json as write_update_json
+    from classcue.updates.version import VERSION
     from api.updates import router as update_router
     update_center = UpdateCenter(DIRECTORY_PROJECT_ROOT)
     recovery_needs_restart = Event()
@@ -1259,7 +1259,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             lease.acquire(provider.database_path())
             configure_logging()
             provider.get().mark_jobs_interrupted()
-            from classcue.question_captures import QuestionCaptures
+            from classcue.question_evidence.captures import QuestionCaptures
             QuestionCaptures(provider.get()).collect()
             from classcue.library_edit.legacy_search import LegacySearchFrames
             LegacySearchFrames(provider.get()).collect()
@@ -3666,7 +3666,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def device_transfer_manager():
         # Lazy initialization keeps ordinary startup and isolated tests free of COM.
         if getattr(api.state, "device_transfers", None) is None:
-            from classcue.device_transfers import TransferManager
+            from classcue.device_exchange.transfers import TransferManager
             with jobs._lock:
                 if getattr(api.state, "device_transfers", None) is None:
                     directory, previous_databases = asr_storage.device_transfer_location(
@@ -4334,7 +4334,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     from api.course_tools import router as course_tools_router
     def mcp_batch_options(payload):
-        from classcue.course_tools import BatchOptions
+        from classcue.course_mcp.tools import BatchOptions
         values = {key: value for key, value in payload.items() if key in BatchOptions.model_fields}
         if "analysis_modes" not in values:
             modes = ["medium_recall"] if payload.get("import_only") else provider.get().get_recall_selection()["analysis_modes"]
@@ -4396,7 +4396,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api.include_router(semantic_router(provider, jobs, ensure_file_changes_allowed))
     from api.desktop_links import router as desktop_links_router
     api.include_router(desktop_links_router(DIRECTORY_PROJECT_ROOT, provider, jobs))
-    from classcue.frontend_host import mount_frontend
+    from classcue.desktop.frontend_host import mount_frontend
     mount_frontend(api, Path(__file__).resolve().parents[1])
     return api
 

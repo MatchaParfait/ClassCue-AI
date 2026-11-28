@@ -7,9 +7,9 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from classcue.core import TranscriptSegment
-from classcue.course_connection import connection_token
-from classcue.study_bookmarks import StudyBookmarkStore
-from classcue.study_courses import StudyCourseStore
+from classcue.course_mcp.connection import connection_token
+from classcue.playback.bookmarks import StudyBookmarkStore
+from classcue.study_material_library.courses import StudyCourseStore
 from tests.test_course_tools import fixture, video, call
 
 
@@ -261,7 +261,7 @@ def test_overlapping_sentences_cannot_hide_an_overlong_combined_span(fixture):
 
 
 def test_slow_search_does_not_hold_the_task_control_lock(fixture, monkeypatch):
-    import classcue.course_tools as tools
+    import classcue.course_mcp.tools as tools
 
     f = fixture
     video(f, "锁测试", text="范式")
@@ -294,7 +294,7 @@ def test_slow_search_does_not_hold_the_task_control_lock(fixture, monkeypatch):
 
 
 def test_library_change_during_search_rejects_the_old_result(fixture, monkeypatch):
-    import classcue.course_tools as tools
+    import classcue.course_mcp.tools as tools
 
     f = fixture
     video(f, "换库测试", text="范式")

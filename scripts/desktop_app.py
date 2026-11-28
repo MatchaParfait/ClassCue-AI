@@ -18,8 +18,8 @@ PROJECT = Path(__file__).resolve().parents[1]
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
-from classcue.desktop_runtime import APP_NAME, Lifecycle, Services, SingleInstance
-from classcue.desktop_startup import startup_background, startup_html, startup_transition_script
+from classcue.desktop.runtime import APP_NAME, Lifecycle, Services, SingleInstance
+from classcue.desktop.startup import startup_background, startup_html, startup_transition_script
 from scripts.desktop_transition import install_startup_transition, reload_window
 
 PAGE_SCRIPT_TIMEOUT_SECONDS = 1
@@ -65,8 +65,8 @@ class WindowUI:
     def __init__(self):
         self.window = None
         try:
-            from classcue.app_storage import load_data_root
-            from classcue.asr_storage import library_identity
+            from classcue.storage.app_storage import load_data_root
+            from classcue.storage.directories import library_identity
             library_id = library_identity(PROJECT, load_data_root() / "project.db")
         except (OSError, ValueError):
             library_id = None
@@ -185,7 +185,7 @@ class NativeAPI:
 
     def bind_video_drop(self):
         self._check_origin()
-        from classcue.desktop_video_drop import VideoDropBridge
+        from classcue.desktop.video_drop import VideoDropBridge
         with self._video_drop_lock:
             if self._video_drop is None:
                 self._video_drop = VideoDropBridge(self._ui.window, self._check_origin)
@@ -209,7 +209,7 @@ class NativeAPI:
 
     def describe(self):
         self._check_origin()
-        from classcue.desktop_windows import preferences
+        from classcue.desktop.windows import preferences
         return {
             "name": APP_NAME, "tray": self._lifecycle.tray_available,
             "dialog": self._lifecycle.dialog, "hotkey": preferences(PROJECT).get("hotkey", ""),
@@ -244,7 +244,7 @@ class NativeAPI:
 
     def retry(self):
         self._check_origin()
-        from classcue.application_data_migration import read_journal
+        from classcue.storage.application_data_migration import read_journal
         migration = read_journal(PROJECT)
         if migration and migration.get("status") in {"pending", "copying", "committed"}:
             raise RuntimeError("应用数据正在迁移，请等待原重启流程完成。")
@@ -253,7 +253,7 @@ class NativeAPI:
 
     def set_hotkey(self, hotkey):
         self._check_origin()
-        from classcue.desktop_windows import install_shortcuts
+        from classcue.desktop.windows import install_shortcuts
         return install_shortcuts(PROJECT, hotkey)
 
     def hide_to_tray(self):
@@ -271,7 +271,7 @@ class NativeAPI:
 
     def open_logs(self):
         self._check_origin()
-        from classcue.asr_storage import log_directory
+        from classcue.storage.directories import log_directory
         os.startfile(str(log_directory(PROJECT)))
         return {"ok": True}
 
@@ -282,9 +282,9 @@ class NativeAPI:
             if lifecycle.unsaved_changes or not lifecycle.ready or lifecycle.starting or lifecycle.exiting:
                 raise RuntimeError("请先保存设置，并等待服务就绪。")
             lifecycle.exiting = True
-        from classcue.desktop_runtime import http_json, read_json
-        from classcue.app_update_install import prepare_helper, spawn_helper
-        from classcue.app_updates import updates_dir
+        from classcue.desktop.runtime import http_json, read_json
+        from classcue.updates.install import prepare_helper, spawn_helper
+        from classcue.updates.center import updates_dir
         services = lifecycle.services
         process = None
         reserved = False
@@ -330,7 +330,7 @@ class NativeAPI:
 def main(action="activate"):
     if os.name != "nt":
         raise RuntimeError("当前桌面入口面向 Windows；其他平台请使用网页入口。")
-    from classcue.asr_storage import log_directory
+    from classcue.storage.directories import log_directory
     from scripts.launcher_process import BoundedLogStream, service_logger
     logger = service_logger(log_directory(PROJECT), "desktop")
     sys.stdout = BoundedLogStream(logger, logging.INFO)
@@ -381,12 +381,12 @@ def main(action="activate"):
     try:
         # Secondary launches must not rotate artwork or prepare a second window.
         ui = WindowUI()
-        from classcue.desktop_windows import preferences, save_close_behavior
+        from classcue.desktop.windows import preferences, save_close_behavior
         lifecycle = Lifecycle(Services(PROJECT), ui,
                               close_behavior=preferences(PROJECT).get("close_behavior", "ask"),
                               save_close_behavior=lambda value: save_close_behavior(PROJECT, value))
         import webview
-        from classcue.desktop_windows import Tray, install_shortcuts, preferences
+        from classcue.desktop.windows import Tray, install_shortcuts, preferences
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ClassroomVideoStudy.Desktop")
         webview.settings.update(ALLOW_DOWNLOADS=True, ALLOW_FILE_URLS=False)
         if os.getenv("CLASSROOM_DESKTOP_DEBUG_PORT"):

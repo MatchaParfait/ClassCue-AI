@@ -12,10 +12,10 @@ from tests.artifacts import run
 
 import api.main as api_main
 from classcue.video_transcription import media as transcription_media
-from classcue.ai_provider import ProviderProfile
-from classcue.api_failure import ApiUnavailable
+from classcue.ai_connection.provider import ProviderProfile
+from classcue.ai_connection.failure import ApiUnavailable
 from classcue.core import TranscriptSegment
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_store import VideoStore
 import uvicorn
 
@@ -99,7 +99,7 @@ def seed_markers():
 
 
 if frontend_project := os.environ.get("QA_FRONTEND_PROJECT_ROOT"):
-    from classcue.frontend_host import mount_frontend
+    from classcue.desktop.frontend_host import mount_frontend
     mount_frontend(application, Path(frontend_project))
 
 uvicorn.run(application, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")

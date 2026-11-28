@@ -9,7 +9,7 @@ from threading import Event
 from fastapi.testclient import TestClient
 import pytest
 
-from classcue.cache_cleanup import CacheCleanup, DEFAULTS, cleanup_saved_transcript
+from classcue.storage.cache_cleanup import CacheCleanup, DEFAULTS, cleanup_saved_transcript
 from classcue.core import TranscriptSegment
 from classcue.video_store import VideoStore
 
@@ -204,7 +204,7 @@ def test_file_changed_since_scan_is_skipped(library, monkeypatch):
 
 
 def test_old_logs_are_cleaned_but_live_logs_are_retained(library):
-    import classcue.cache_cleanup as cleanup
+    import classcue.storage.cache_cleanup as cleanup
     root = library.project / ".runtime/logs"
     old = write(root / "backend-123456789.log")
     active = write(root / f"backend-{cleanup.os.getpid()}.log")
@@ -282,7 +282,7 @@ def test_api_blocks_cleanup_with_paused_tasks_and_rejects_paths(library, monkeyp
 
 
 def test_unknown_download_cache_layout_is_not_deleted(library, monkeypatch):
-    import classcue.cache_cleanup as cleanup
+    import classcue.storage.cache_cleanup as cleanup
     unknown = write(library.project / ".runtime/cache" / "unknown.bin")
     monkeypatch.setattr(cleanup.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("Unknown cache must stay"))
     result = library.manager.clean(["downloads"], mode="all")
@@ -290,7 +290,7 @@ def test_unknown_download_cache_layout_is_not_deleted(library, monkeypatch):
 
 
 def test_uv_cache_uses_native_tool_without_force_and_preserves_environments(library, monkeypatch):
-    import classcue.cache_cleanup as cleanup
+    import classcue.storage.cache_cleanup as cleanup
     cache = library.project / ".runtime/cache/uv"
     write(cache / "CACHEDIR.TAG")
     package = write(cache / "archive-v0" / "fixture.bin")

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 import api.main as api_main
 from api.main import VideoProcessPayload
 from classcue.core import SemanticSelection, TranscriptSegment
-from classcue.video_pipeline import build_screening_chunks, create_semantic_markers
+from classcue.video_processing.pipeline import build_screening_chunks, create_semantic_markers
 from classcue.video_store import VideoStore
 
 

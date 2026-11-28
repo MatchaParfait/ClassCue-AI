@@ -12,8 +12,8 @@ import shutil
 import tempfile
 from typing import Callable
 
-from classcue import asr_storage
-from classcue.processing_control import ProcessingCancelled
+from classcue.storage import directories as asr_storage
+from classcue.video_processing.control import ProcessingCancelled
 
 from . import extractor, models, rules, runtime
 from .models import ProgressCallback, SlideDraft, SlideExtractionResult, SlideRoi, check_stop
@@ -158,7 +158,7 @@ def _run_extraction(
         )
     finally:
         invalidate_size_cache()
-    from classcue.question_visuals import assign_after_extraction
+    from classcue.question_evidence.visuals import assign_after_extraction
 
     assign_after_extraction(store, video_id, slide_root=slide_root, should_cancel=should_stop)
     return result

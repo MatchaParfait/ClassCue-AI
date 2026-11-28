@@ -40,7 +40,7 @@ from classcue.video_transcription.dolphin.runtime import (
     install_runtime as install_dolphin_runtime,
     runtime_is_ready as dolphin_runtime_is_ready,
 )
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
 
 from classcue.video_transcription.errors import ASRPreparationRequired, ASRSetupError
@@ -104,7 +104,7 @@ atexit.register(unload_model)
 
 def prepare_asr_model(model_id: str, progress=None, *, paraformer_device: str | None = None,
                       nano_device: str | None = None, dolphin_device: str | None = None) -> None:
-    from classcue.preparation_progress import stage
+    from classcue.video_transcription.preparation_progress import stage
     from classcue.video_transcription.model_downloads import download_session
 
     model = require_selectable_model(model_id)

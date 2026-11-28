@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from classcue.release_security import config, digest, runtime_hash, verify, version
+from classcue.updates.security import config, digest, runtime_hash, verify, version
 from scripts.release import source_files, verify_package
 
 
@@ -44,7 +44,7 @@ def verify_candidate(root, directory, *, tag, commit, checksum, release, latest=
             or value.get("runtime_hash") != runtime_hash(root / "uv.lock")
             or value.get("data_schema") != cfg["data_schema"]):
         raise ValueError("Signed descriptor does not match the reviewed release")
-    from classcue.release_security import asset_url
+    from classcue.updates.security import asset_url
     if value.get("url") != asset_url(cfg["repository"], tag, expected_name):
         raise ValueError("Signed download URL does not match the version tag")
     assets = release.get("assets", [])

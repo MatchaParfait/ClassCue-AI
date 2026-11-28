@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import json
 
-from classcue.ai_provider import ProviderProfile
-from classcue.openai_judge import OpenAICompatibleJudge
+from classcue.ai_connection.provider import ProviderProfile
+from classcue.ai_connection.openai_judge import OpenAICompatibleJudge
 from classcue.question_evidence.storage import encode
-from classcue.question_captures import QuestionCaptures
-from classcue.processing_control import ProcessingCancelled
+from classcue.question_evidence.captures import QuestionCaptures
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.question_evidence.analysis import (
     LIGHT_SYSTEM, LightSearchPlan, light_analysis,
     MAX_IMAGE_BYTES, QuestionAnalysis, QuestionImage, SYSTEM, allowed_sources, to_target,

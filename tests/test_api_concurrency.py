@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from classcue.ai_provider import ProviderProfile, create_judge
+from classcue.ai_connection.provider import ProviderProfile, create_judge
 from classcue.core import TranscriptSegment
-from classcue.exam_point_judge import ExamPointJudge
-from classcue.processing_control import ProcessingCancelled
+from classcue.recall_analysis.exam_point_judge import ExamPointJudge
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_store import VideoStore
 
 

@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from classcue.sqlite_connection import ClosingConnection
+from classcue.storage.sqlite_connection import ClosingConnection
 from classcue.video_store import VideoStore
 
 

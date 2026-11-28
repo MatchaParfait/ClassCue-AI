@@ -22,9 +22,9 @@ import pytest
 
 import api.main as api_main
 from classcue.core import TranscriptSegment
-import classcue.video_library as video_library
-import classcue.video_pipeline as video_pipeline
-from classcue.video_library import register_managed_video, video_filename
+import classcue.video_import.managed_library as video_library
+import classcue.video_processing.pipeline as video_pipeline
+from classcue.video_import.managed_library import register_managed_video, video_filename
 from classcue.video_store import VideoStore
 
 

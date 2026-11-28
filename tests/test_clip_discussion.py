@@ -112,8 +112,8 @@ def test_selected_image_changes_are_detected_before_returning_it(app_clip):
 
 def test_application_can_share_from_a_library_with_retired_bindings(app_clip, monkeypatch):
     from api.main import create_app
-    from classcue import asr_storage
-    from classcue.course_connection import connection_token
+    from classcue.storage import directories as asr_storage
+    from classcue.course_mcp.connection import connection_token
     from classcue.video_store import VideoStore
 
     _, store, video_id, slide_root = app_clip

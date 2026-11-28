@@ -4,6 +4,7 @@
 
 | 文件 | 负责什么 |
 | --- | --- |
+| [preparation_progress.py](preparation_progress.py) | 模型准备及共享资源下载的进度、日志与停止检查。 |
 | [execution.py](execution.py) | `ensure_video_transcript()` 复用或保存正式字幕。`retranscribe_video()` 在新结果就绪后替换字幕和旧分析结果。 |
 | [media.py](media.py) | 根据视频库配置定位音频缓存。优先读取原视频音轨，解码失败时使用临时 WAV。Qwen 和 FireRed 使用各自的工作缓存。 |
 | [models.py](models.py)、[transcriber.py](transcriber.py)、[errors.py](errors.py) | 管理模型选择、权重与准备错误。`asr_session()` 管理会话内资源，`transcribe_audio()` 按模型调用对应适配器。 |
@@ -13,7 +14,7 @@
 | [fsmn_vad.py](fsmn_vad.py)、[funasr_checkpoint.py](funasr_checkpoint.py)、[torch_worker.py](torch_worker.py) | 复用离线语音检测、FunASR 权重装载和 PyTorch 进程设置。 |
 | [checkpoint_io.py](checkpoint_io.py)、[status_cache.py](status_cache.py)、[model_downloads.py](model_downloads.py) | 读写转写检查点，缓存模型状态，记录模型下载进度和续传信息。 |
 
-[视频处理](../video_pipeline.py)在字幕就绪后准备关键词和 AI 分析。HTTP 和 [MCP 课程任务](../course_tools.py)的仅转写入口直接调用本模块。首次转写为空时使用同一条错误提示。[视频库](../video_store.py)负责数据库事务。
+[视频处理](../video_processing/pipeline.py)在字幕就绪后准备关键词和 AI 分析。HTTP 和 [MCP 课程任务](../course_mcp/tools.py)的仅转写入口直接调用本模块。首次转写为空时使用同一条错误提示。[视频库](../video_store.py)负责数据库事务。
 
 各模型目录保管自己的加载、推理、设备和恢复策略。独立解释器从 `scripts/` 的 worker 入口调用对应适配器。
 

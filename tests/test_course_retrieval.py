@@ -8,9 +8,9 @@ from PIL import Image
 import pytest
 
 import api.main as api_main
-from classcue.asr_storage import slide_directory
+from classcue.storage.directories import slide_directory
 from classcue.core import TranscriptSegment
-from classcue.course_connection import connection_token
+from classcue.course_mcp.connection import connection_token
 from tests.test_course_tools import fixture, video, call
 
 
@@ -270,7 +270,7 @@ def test_read_week_analysis_in_one_call_with_per_video_empty_and_missing_status(
 
 
 def test_analysis_byte_budget_continuation_preserves_video_sources(retrieval, monkeypatch):
-    import classcue.course_tools as tools
+    import classcue.course_mcp.tools as tools
     f = retrieval
     ids = [video(f, "讲次一"), video(f, "讲次二")]
     for identity in ids:

@@ -13,7 +13,7 @@
 | [embedding_worker.py](embedding_worker.py) | 在独立环境内执行本地推理，经标准输入输出交换 JSON 消息。 |
 | [\_\_init\_\_.py](__init__.py) | 声明业务包。调用方从对应模块导入所需入口。 |
 
-桌面与网页的原文搜索由 HTTP 路由转交给 `VideoStore.search_subtitles()`，再调用 `literal.py`。统一搜索由 `CourseTools.search_library()` 核对视频库和课程范围后调用 `unified.py`。同音与语义检索的细节由统一搜索调度。桌面设置通过语义路由管理模型和索引，课程 MCP 通过课程工具提交准备与建索引任务。 [视频库](../video_store.py) · [原文搜索路由](../../api/main.py) · [课程工具](../course_tools.py) · [语义路由](../../api/semantic_search.py)
+桌面与网页的原文搜索由 HTTP 路由转交给 `VideoStore.search_subtitles()`，再调用 `literal.py`。统一搜索由 `CourseTools.search_library()` 核对视频库和课程范围后调用 `unified.py`。同音与语义检索的细节由统一搜索调度。桌面设置通过语义路由管理模型和索引，课程 MCP 通过课程工具提交准备与建索引任务。 [视频库](../video_store.py) · [原文搜索路由](../../api/main.py) · [课程工具](../course_mcp/tools.py) · [语义路由](../../api/semantic_search.py)
 
 ### 业务用例
 

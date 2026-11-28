@@ -14,13 +14,13 @@ from PIL import Image
 import api.main as api_main
 from classcue.video_transcription import execution as transcription_execution
 from classcue.video_transcription import media as transcription_media
-from classcue.ai_provider import ProviderProfile
-from classcue.api_failure import ApiUnavailable, api_failure
+from classcue.ai_connection.provider import ProviderProfile
+from classcue.ai_connection.failure import ApiUnavailable, api_failure
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.question_captures import QuestionCaptures
-import classcue.video_pipeline as video_pipeline
-from classcue.video_library import register_managed_video
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
+from classcue.question_evidence.captures import QuestionCaptures
+import classcue.video_processing.pipeline as video_pipeline
+from classcue.video_import.managed_library import register_managed_video
 from classcue.video_store import VideoStore
 from classcue.video_processing.batch import make_batch, preview_directories
 
@@ -1103,7 +1103,7 @@ def test_retry_recovers_failed_import_from_source_or_registered_copy(batch, avai
     entry = state["entries"][0]
     entry.update(status="failed", error="synthetic import failure")
     if available_as != "source":
-        from classcue.video_library import hash_video_source
+        from classcue.video_import.managed_library import hash_video_source
 
         entry["content_hash"], _ = hash_video_source(batch.store, source)
         batch.client.post("/api/videos/register", json={"path": str(source)}).raise_for_status()

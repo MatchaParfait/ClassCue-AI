@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 import api.main as api_main
-from classcue.ai_provider import ProviderSettings, create_judge
+from classcue.ai_connection.provider import ProviderSettings, create_judge
 from classcue.core import TranscriptSegment
-from classcue.llm_experiments import LabConfig, render_messages
-from classcue.recall_schemes import RecallSchemeInput, custom_prompt_bundle, freeze_schemes
+from classcue.recall_analysis.llm_experiments import LabConfig, render_messages
+from classcue.recall_analysis.schemes import RecallSchemeInput, custom_prompt_bundle, freeze_schemes
 from tests.test_exam_point_judge import FakeClient, candidate, run, saved
 from classcue.video_store import VideoStore
 

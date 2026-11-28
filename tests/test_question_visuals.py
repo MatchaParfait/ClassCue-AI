@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from classcue.ai_provider import ProviderProfile
+from classcue.ai_connection.provider import ProviderProfile
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled
-from classcue.question_captures import QuestionCaptures
+from classcue.video_processing.control import ProcessingCancelled
+from classcue.question_evidence.captures import QuestionCaptures
 from classcue.question_evidence.analysis_history import QuestionStore
 from classcue.question_evidence.analysis import QuestionMaterial
-from classcue.question_visuals import (
+from classcue.question_evidence.visuals import (
     QuestionVisualStore, VisualDecision, VisualQuestionModel, question_marker, select_images, source_snapshot,
     verify_after_extraction, verify_one, verify_video,
 )
@@ -25,7 +25,7 @@ from tests.test_exam_point_judge import FakeClient
 @pytest.fixture(autouse=True)
 def enable_retained_review_for_unit_tests(monkeypatch):
     # Exercise the retained implementation only with synthetic images and fake clients.
-    monkeypatch.setattr("classcue.question_visuals.LLM_VISUAL_REVIEW_ENABLED", True)
+    monkeypatch.setattr("classcue.question_evidence.visuals.LLM_VISUAL_REVIEW_ENABLED", True)
 
 
 @pytest.fixture
@@ -186,7 +186,7 @@ def test_service_failure_stops_video_requests(visual, monkeypatch):
     def factory(*args, **kwargs):
         constructed.append(True)
         return Model((ConnectionError("synthetic"),))
-    monkeypatch.setattr("classcue.question_visuals.VisualQuestionModel", factory)
+    monkeypatch.setattr("classcue.question_evidence.visuals.VisualQuestionModel", factory)
     summary = verify_video(v.store, v.video, v.root, ProviderProfile(model="fake"), "synthetic")
     assert summary == {"failed": 1, "deferred": 1}
     assert len(constructed) == 1 and v.repo.get(second) is None
@@ -384,7 +384,7 @@ def test_minimal_null_uses_fallback_without_marking_candidate_not_question(visua
 def test_auto_wrapper_retains_publication_on_cancellation(visual, monkeypatch):
     def stop(*args, **kwargs):
         raise ProcessingCancelled("synthetic")
-    monkeypatch.setattr("classcue.question_visuals.verify_video", stop)
+    monkeypatch.setattr("classcue.question_evidence.visuals.verify_video", stop)
     assert verify_after_extraction(visual.store, visual.video, slide_root=visual.root,
                                    profile=ProviderProfile(model="fake", base_url="https://model.example/v1"),
                                    key="synthetic") == {"interrupted": 1}
@@ -415,14 +415,14 @@ def test_manual_unbinding_survives_marker_cleanup(visual):
 
 
 def test_subtitle_extraction_and_cached_results_never_start_visual_review(visual, monkeypatch):
-    from classcue.exam_point_judge import ExamPointJudge
+    from classcue.recall_analysis.exam_point_judge import ExamPointJudge
     v = visual
-    monkeypatch.setattr("classcue.asr_storage.slide_directory", lambda *_: v.root)
+    monkeypatch.setattr("classcue.storage.directories.slide_directory", lambda *_: v.root)
     text = {"candidates": [{"start_sentence_id": 1, "end_sentence_id": 1,
                              "evidence_sentence_ids": [1], "title": "集合例题"}]}
     def unexpected_review(*args, **kwargs):
         pytest.fail("Subtitle extraction must not trigger image review")
-    monkeypatch.setattr("classcue.question_visuals.verify_after_extraction", unexpected_review)
+    monkeypatch.setattr("classcue.question_evidence.visuals.verify_after_extraction", unexpected_review)
     client = FakeClient([text])
     profile = ProviderProfile(model="fake", base_url="https://model.example/v1", max_retries=0)
     judge = ExamPointJudge(profile, "synthetic", mode="question_extraction", client=client)
@@ -437,10 +437,10 @@ def test_subtitle_extraction_and_cached_results_never_start_visual_review(visual
 def test_disabled_review_preserves_existing_results_and_never_creates_clients(visual, monkeypatch):
     v = visual
     existing = check(v)
-    monkeypatch.setattr("classcue.question_visuals.LLM_VISUAL_REVIEW_ENABLED", False)
+    monkeypatch.setattr("classcue.question_evidence.visuals.LLM_VISUAL_REVIEW_ENABLED", False)
     def unexpected(*args, **kwargs):
         pytest.fail("Disabled review must not read settings or create model clients")
-    monkeypatch.setattr("classcue.ai_provider.load_provider_settings", unexpected)
+    monkeypatch.setattr("classcue.ai_connection.provider.load_provider_settings", unexpected)
     assert verify_one(v.repo, v.marker, v.root, unexpected, {}, force=True)["status"] == "disabled"
     assert verify_video(v.store, v.video, v.root, None, "") == {"disabled": 1}
     assert verify_after_extraction(v.store, v.video) == {"disabled": 1}

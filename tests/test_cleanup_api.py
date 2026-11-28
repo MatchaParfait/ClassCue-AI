@@ -7,7 +7,7 @@ import pytest
 
 import api.main as api_main
 import classcue.video_transcription.models as asr_models
-import classcue.cleanup_progress as cleanup_progress
+import classcue.storage.cleanup_progress as cleanup_progress
 import classcue.video_transcription.dolphin.runtime as dolphin_runtime
 from classcue.video_store import VideoStore
 

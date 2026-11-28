@@ -73,7 +73,7 @@ def main():
         return {"job_id": jobs.submit("desktop_qa", None, operation)}
 
 '''
-    text = text.replace("    from classcue.frontend_host import mount_frontend", qa_route + "    from classcue.frontend_host import mount_frontend")
+    text = text.replace("    from classcue.desktop.frontend_host import mount_frontend", qa_route + "    from classcue.desktop.frontend_host import mount_frontend")
     api_path.write_text(text, encoding="utf-8")
     print(json.dumps({"project": str(project), "data": str(data), "host": str(host)}, ensure_ascii=True))
 

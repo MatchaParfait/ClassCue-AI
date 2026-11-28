@@ -4,9 +4,9 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from classcue.course_connection import connection_token
-from classcue.study_bookmarks import StudyBookmarkStore
-from classcue.study_courses import StudyCourseStore
+from classcue.course_mcp.connection import connection_token
+from classcue.playback.bookmarks import StudyBookmarkStore
+from classcue.study_material_library.courses import StudyCourseStore
 from tests.test_course_tools import fixture, video, call
 
 

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 class PreparationPaused(ProcessingCancelled):
@@ -55,7 +55,7 @@ def _write(model_id, value):
 @contextmanager
 def download_session(model_id, *, device=None):
     """The state survives process death; no startup action resumes work implicitly."""
-    from classcue.preparation_progress import _SINK, PREFIX, preparation_events
+    from classcue.video_transcription.preparation_progress import _SINK, PREFIX, preparation_events
     parent = _SINK.get()
     value = {**read_state(model_id), "status": "preparing", "device": device}
     _write(model_id, value)
@@ -182,7 +182,7 @@ def download_snapshot(model_id, *, active=False):
 
 def cleanup_incomplete(model_id):
     from classcue.video_transcription.models import model_operation, model_is_downloaded
-    from classcue.cleanup_progress import CleanupProgress
+    from classcue.storage.cleanup_progress import CleanupProgress
     with model_operation(model_id):
         progress = CleanupProgress("未完成下载文件")
         progress.report(force=True, phase="scanning", message="检查下载临时文件，保留完整权重与运行环境")

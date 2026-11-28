@@ -6,7 +6,7 @@ import pytest
 import api.main as api_main
 import classcue.video_transcription.models as asr_models
 import classcue.video_transcription.model_downloads as model_downloads
-from classcue.preparation_progress import checkpoint, stage
+from classcue.video_transcription.preparation_progress import checkpoint, stage
 from classcue.video_store import VideoStore
 
 

@@ -13,7 +13,7 @@ sys.path.insert(0, str(PROJECT))
 
 from filelock import FileLock, Timeout
 
-from classcue.desktop_runtime import SingleInstance
+from classcue.desktop.runtime import SingleInstance
 from scripts import start_frontend, webui_process
 
 

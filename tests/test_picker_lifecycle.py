@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import classcue.path_picker as path_picker
-from classcue.picker_manager import PickerManager
+import classcue.desktop.path_picker as path_picker
+from classcue.desktop.picker_manager import PickerManager
 
 
 def make_manager(*, ttl=900):

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from classcue.asr_storage import library_scope
+from classcue.storage.directories import library_scope
 from classcue.paths import PROJECT_ROOT
 
 

@@ -23,10 +23,10 @@ from urllib.parse import quote
 
 import numpy as np
 
-from classcue.asr_storage import active_storage_root, log_directory
-from classcue.desktop_runtime import atomic_json, read_json
+from classcue.storage.directories import active_storage_root, log_directory
+from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
 
 MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
@@ -194,7 +194,7 @@ def _cleanup_targets(target="all"):
 
 def cache_inventory():
     """Count owned files on demand without taking the job lock or following links."""
-    from classcue.cleanup_progress import CleanupProgress, _scan
+    from classcue.storage.cleanup_progress import CleanupProgress, _scan
 
     root = active_storage_root(PROJECT_ROOT).absolute()
     if root.resolve() != root:
@@ -227,8 +227,8 @@ def cache_inventory():
 def cleanup_model(should_stop=None, *, target="all", keep_device=None):
     """Remove only dedicated retrieval assets; keep shared downloads and course evidence."""
     from filelock import FileLock
-    from classcue.cleanup_progress import cleanup_directories
-    from classcue.preparation_progress import preparation_events
+    from classcue.storage.cleanup_progress import cleanup_directories
+    from classcue.video_transcription.preparation_progress import preparation_events
 
     root = active_storage_root(PROJECT_ROOT).absolute()
     runtime = _runtime_root().absolute()
@@ -292,7 +292,7 @@ def _environment(device=None):
 
 
 def _checkpoint(should_stop):
-    from classcue.preparation_progress import checkpoint
+    from classcue.video_transcription.preparation_progress import checkpoint
     checkpoint()
     if should_stop and should_stop():
         raise ProcessingCancelled("已停止检索模型准备")
@@ -309,7 +309,7 @@ def _uv_prefix():
 
 
 def _prepare_environment(device, directory, progress, should_stop):
-    from classcue.preparation_progress import run_logged
+    from classcue.video_transcription.preparation_progress import run_logged
     env = _environment(device)
     env.setdefault("UV_PYTHON_INSTALL_DIR", str(PROJECT_ROOT / ".runtime" / "python"))
     prefix = _uv_prefix()
@@ -512,7 +512,7 @@ def _download_weight(name, item, partial, tracker, should_stop):
 
 
 def _prepare_weights(progress, should_stop):
-    from classcue.preparation_progress import DownloadProgress, stage
+    from classcue.video_transcription.preparation_progress import DownloadProgress, stage
     from scripts.prepare_asr_modelscope import _verified
     import httpx
 
@@ -576,7 +576,7 @@ def _validate_runtime(device, should_stop):
 
 def prepare_model(device=None, progress=None, should_stop=None):
     from filelock import FileLock
-    from classcue.preparation_progress import stage
+    from classcue.video_transcription.preparation_progress import stage
     device = selected_device() if device is None else device
     if device not in {"cpu", "cuda"}:
         raise ValueError("检索设备必须为 cpu 或 cuda")

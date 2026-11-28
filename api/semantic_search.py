@@ -6,9 +6,9 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from classcue.course_tools import CourseTools, RequestId, SemanticScope, SemanticTarget
+from classcue.course_mcp.tools import CourseTools, RequestId, SemanticScope, SemanticTarget
 from classcue.library_search.unified import LibrarySearch
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 class Prepare(BaseModel):

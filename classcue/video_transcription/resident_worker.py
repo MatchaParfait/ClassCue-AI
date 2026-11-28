@@ -14,7 +14,7 @@ from classcue.core import TranscriptSegment
 from classcue.diagnostics import get_logger, log_exception
 from classcue.owned_process import WindowsJob
 from classcue.paths import PROJECT_ROOT as ROOT
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.cpu import worker_creationflags
 from classcue.video_transcription.errors import ASRSetupError
 

@@ -9,7 +9,7 @@
 ### 以业务提交确认清理资格
 
 2026-11-10 · 关联源码：[字幕存储](../classcue/video_store.py)、
-[缓存维护](../classcue/cache_cleanup.py)
+[缓存维护](../classcue/storage/cache_cleanup.py)
 
 转写 worker 返回成功不代表字幕已落库，资源暂停也不等于任务已经放弃。
 临时音频清理应放在数据库提交之后，并检查来源视频、内容身份及正式字幕。
@@ -31,8 +31,8 @@
 
 ### 共同版本和回执必须跟学习资料同事务提交
 
-2026-11-10 · 关联源码：[同步存储](../classcue/study_sync.py)、
-[USB 同步](../classcue/device_study_sync.py)
+2026-11-10 · 关联源码：[同步存储](../classcue/device_exchange/study_sync.py)、
+[USB 同步](../classcue/device_exchange/study_sync_tasks.py)
 
 复制文件完成不能表示对端已应用；任务日志也可能晚于资料事务落盘。
 用稳定 UUID、明确 tombstone 和上次共同文档做三方合并，资料、基线及请求回执一次提交。
@@ -46,7 +46,7 @@
 
 ### 系统回收与数据库提交之间需要持久恢复记录
 
-2026-11-10 · 关联源码：[系统回收](../classcue/windows_recycle.py)、
+2026-11-10 · 关联源码：[系统回收](../classcue/library_edit/windows_recycle.py)、
 [视频库事务](../classcue/video_store.py)
 
 Windows 已完成回收，辅助进程仍可能来不及返回结果。不能只依赖内存中的回执，
@@ -59,8 +59,8 @@ Shell 命令使用独立进程，等待超时保留恢复材料；清理暂存�
 
 ### 同时统一文件归属、来源处置与恢复入口
 
-2026-11-09 · 关联源码：[统一入库](../classcue/video_library.py)、
-[原生拖入](../classcue/desktop_video_drop.py)
+2026-11-09 · 关联源码：[统一入库](../classcue/video_import/managed_library.py)、
+[原生拖入](../classcue/desktop/video_drop.py)
 
 浏览器上传只有文件字节，桌面移动需要原生路径。统一入口时要把来源处置集中处理，
 副视角关联和批次回执必须先于来源删除。重复保护也应覆盖旧外部引用与库文件缺失，
@@ -72,7 +72,7 @@ Shell 命令使用独立进程，等待超时保留恢复材料；清理暂存�
 
 ### 发行清单与更新路径分别校验
 
-2026-11-08 · 关联源码：[发行路径校验](../classcue/release_security.py)、
+2026-11-08 · 关联源码：[发行路径校验](../classcue/updates/security.py)、
 [清单测试](../tests/test_release_manifest.py)
 
 **问题：** 新增插件模块和 Skill 已加入发行清单，但更新器仍使用旧的精确允许路径，
@@ -266,7 +266,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 
 ### 先快速尝试，再有界兜底
 
-2026-11-07 · 关联源码：[副视角对齐](../classcue/secondary_alignment_worker.py)
+2026-11-07 · 关联源码：[副视角对齐](../classcue/secondary_alignment/worker.py)
 
 **问题：** 只限制识别条数，不能保证额度用在有效内容上。开场的静音和点名会让
 大量短语音占满调用次数，而这些文字又达不到可靠匹配的长度。
@@ -343,7 +343,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 
 ### MCP 重试身份应随任务一同持久化
 
-2026-11-08 · 关联源码：[课程工具](../classcue/course_tools.py)、
+2026-11-08 · 关联源码：[课程工具](../classcue/course_mcp/tools.py)、
 [批处理提交](../api/main.py)
 
 **问题：** MCP 请求可能在后台任务已经创建后丢失响应。
@@ -362,7 +362,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 ### 界面记忆不能冒充共享设置
 
 2026-11-09 · 关联源码：[方案选择](../frontend/src/hooks/useRecallSelection.tsx)、
-[课程工具](../classcue/course_tools.py)
+[课程工具](../classcue/course_mcp/tools.py)
 
 **问题：** 界面将勾选项留在窗口本地，MCP 使用自己的默认值时，
 即使 ASR 与 AI 连接一致，也不能称为沿用 APP 当前处理设置。
@@ -375,7 +375,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 
 ### 能启动处理，也要能读取处理结果
 
-2026-11-09 · 关联源码：[课程工具](../classcue/course_tools.py)、
+2026-11-09 · 关联源码：[课程工具](../classcue/course_mcp/tools.py)、
 [MCP 服务](../integrations/codex-desktop/server.mjs)
 
 **问题：** 只提供提取入口与任务 ID，Agent 换聊天后难以找回工作，
@@ -445,7 +445,7 @@ SSIM 掩码作为其子集不可能通过，但仍须保留触发高分辨率复
 
 ### 服务就绪不等于桌面导航就绪
 
-2026-11-08 · 关联源码：[课程连接](../classcue/course_connection.py)
+2026-11-08 · 关联源码：[课程连接](../classcue/course_mcp/connection.py)
 
 **问题：** 后端就绪标记先于窗口页面加载及启动流程收尾。
 只等待服务 `ready` 就发送导航，可能在首次启动时被桌面的启动保护拒绝。

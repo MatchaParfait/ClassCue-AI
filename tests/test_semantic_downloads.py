@@ -9,8 +9,8 @@ import httpx
 import pytest
 
 from classcue.library_search import embedding_runtime as embeddings
-from classcue.preparation_progress import DownloadProgress, preparation_events
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_transcription.preparation_progress import DownloadProgress, preparation_events
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
 
 def item(content):

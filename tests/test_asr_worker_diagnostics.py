@@ -11,7 +11,7 @@ import pytest
 import classcue.video_transcription.qwen.vad as qwen_vad
 import classcue.video_transcription.transcriber as transcriber
 from classcue.video_transcription import resident_worker
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 def worker(tmp_path, line):

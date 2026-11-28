@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from classcue import course_connection as connection
-from classcue.desktop_runtime import SingleInstance, http_json
+from classcue.course_mcp import connection
+from classcue.desktop.runtime import SingleInstance, http_json
 
 
 @pytest.mark.parametrize("tool,arguments,timeout", [
@@ -57,8 +57,8 @@ def test_navigation_ipc_rejects_nonlocal_and_unexpected_paths(tmp_path):
 
 def test_service_reuses_verified_owned_identity_without_starting(monkeypatch, tmp_path):
     from scripts import start_frontend
-    import classcue.app_storage as storage
-    import classcue.asr_storage as asr_storage
+    import classcue.storage.app_storage as storage
+    import classcue.storage.directories as asr_storage
     monkeypatch.setattr(storage, "load_data_root", lambda: tmp_path)
     monkeypatch.setattr(asr_storage, "library_identity", lambda *_: "synthetic")
     monkeypatch.setattr(start_frontend, "read_state", lambda: {"api_port": 9988, "instance_id": "instance"})
@@ -70,8 +70,8 @@ def test_service_reuses_verified_owned_identity_without_starting(monkeypatch, tm
 
 def test_service_rejects_wrong_library_and_instance(monkeypatch, tmp_path):
     from scripts import start_frontend
-    import classcue.app_storage as storage
-    import classcue.asr_storage as asr_storage
+    import classcue.storage.app_storage as storage
+    import classcue.storage.directories as asr_storage
     monkeypatch.setattr(storage, "load_data_root", lambda: tmp_path)
     monkeypatch.setattr(asr_storage, "library_identity", lambda *_: "synthetic")
     monkeypatch.setattr(start_frontend, "read_state", lambda: {"api_port": 9988, "instance_id": "instance"})
@@ -86,8 +86,8 @@ def test_service_rejects_wrong_library_and_instance(monkeypatch, tmp_path):
 @pytest.mark.parametrize("previous", [{}, {"api_port": 9988, "status": "stopped"}])
 def test_service_starts_once_without_showing_window(monkeypatch, tmp_path, previous):
     from scripts import start_frontend
-    import classcue.app_storage as storage
-    import classcue.asr_storage as asr_storage
+    import classcue.storage.app_storage as storage
+    import classcue.storage.directories as asr_storage
     monkeypatch.setattr(storage, "load_data_root", lambda: tmp_path)
     monkeypatch.setattr(asr_storage, "library_identity", lambda *_: "synthetic")
     state, starts = dict(previous), []

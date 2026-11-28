@@ -10,10 +10,10 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from classcue.ai_provider import load_provider_settings, resolve_interface_key
-from classcue.material_agent import MaterialModel, preprocess
-from classcue.material_parser import image_asset, parse_document
-from classcue.material_store import MaterialStore, identity
+from classcue.ai_connection.provider import load_provider_settings, resolve_interface_key
+from classcue.legacy_material_library.agent import MaterialModel, preprocess
+from classcue.legacy_material_library.parser import image_asset, parse_document
+from classcue.legacy_material_library.store import MaterialStore, identity
 
 
 class StrictPayload(BaseModel):

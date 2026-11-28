@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 import pytest
 
 from api.device_transfers import device_transfer_router
-from classcue import device_protocol as wire, study_share
+from classcue.device_exchange import protocol as wire
+from classcue.device_exchange import share as study_share
 from classcue.core import TranscriptSegment
-from classcue.device_transfers import TransferManager
-from classcue.device_wpd import FolderTransport, relative_path
+from classcue.device_exchange.transfers import TransferManager
+from classcue.device_exchange.wpd import FolderTransport, relative_path
 from classcue.video_store import VideoStore
 
 FIXTURE = Path(__file__).parent / "fixtures" / "device-transfer-v1.studyshare"

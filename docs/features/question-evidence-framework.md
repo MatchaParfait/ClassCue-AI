@@ -27,7 +27,7 @@
 | `classcue/question_evidence/analysis.py` | 输入与输出协议、图片校验、来源校验、核验目标转换 |
 | `classcue/question_evidence/analysis_request.py` | 读取已选 PPT、图文请求、取消检查、保存结果 |
 | `classcue/question_evidence/analysis_history.py` | 考点材料、输入快照、分析历史、结果过期 |
-| `classcue/question_captures.py` | 播放器截图、时间点、考点隔离与本地文件清理 |
+| `classcue/question_evidence/captures.py` | 播放器截图、时间点、考点隔离与本地文件清理 |
 | `api/questions.py` | 考点级读写、启动分析任务 |
 | `frontend/src/api/questions.ts` | 前端类型、材料保存和分析请求 |
 | `frontend/src/hooks/useQuestionWorkspace.ts` | 材料草稿、分析历史与任务轮询 |

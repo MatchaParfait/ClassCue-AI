@@ -16,7 +16,7 @@ from classcue.slides import extraction, extractor, models, rules
 from classcue.slides.extraction import extract_and_store_slides
 from classcue.slides.extractor import extract_slides
 from classcue.slides.models import SlideRoi
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_store import VideoStore
 
 

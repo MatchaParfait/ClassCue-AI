@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from classcue.sqlite_connection import MAX_SQLITE_INTEGER
+from classcue.storage.sqlite_connection import MAX_SQLITE_INTEGER
 
 
 MAX_QUERY_LENGTH = 120

@@ -356,7 +356,7 @@ class LibraryEdits:
 
                 # Marker-owned screenshots join the same recycle record so undo
                 # restores their bytes through the shared file rollback below.
-                from classcue.question_captures import QuestionCaptures
+                from classcue.question_evidence.captures import QuestionCaptures
                 from classcue.library_edit.legacy_search import LegacySearchFrames
                 for role, table, owner in (
                     ("capture", "question_captures", QuestionCaptures(self.store)),
@@ -435,7 +435,7 @@ class LibraryEdits:
             self.recovery.recover_locked()
             raise
         self.recovery.finish_attempt(pending)
-        from classcue.question_captures import QuestionCaptures
+        from classcue.question_evidence.captures import QuestionCaptures
         QuestionCaptures(self.store).collect()
         from classcue.library_edit.legacy_search import LegacySearchFrames
         LegacySearchFrames(self.store).collect()
@@ -924,7 +924,7 @@ class LibraryEdits:
             )
 
     def _replay_video_rename(self, row, redo, library_root, before_file_changes):
-        from classcue.video_library import rename_managed_video
+        from classcue.video_import.managed_library import rename_managed_video
 
         if before_file_changes is not None:
             before_file_changes()

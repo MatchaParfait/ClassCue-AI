@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from api.upload_io import run_upload_io
-from classcue.study_materials import MAX_DOCUMENT_BYTES, StudyMaterialStore
-from classcue.study_courses import StudyCourseStore
+from classcue.study_material_library.store import MAX_DOCUMENT_BYTES, StudyMaterialStore
+from classcue.study_material_library.courses import StudyCourseStore
 
 
 class StrictPayload(BaseModel):

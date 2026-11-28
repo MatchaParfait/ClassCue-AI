@@ -22,7 +22,7 @@ from classcue.video_transcription.models import (
     HUB_ALLOW_PATTERNS, ROOT, _managed_path, component_paths, get_model,
     model_directory, model_operation,
 )
-from classcue.preparation_progress import DownloadProgress, stage, checkpoint
+from classcue.video_transcription.preparation_progress import DownloadProgress, stage, checkpoint
 
 
 def _verified(path: Path, item: dict, tracker=None) -> bool:

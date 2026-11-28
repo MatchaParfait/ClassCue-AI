@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import classcue.video_transcription.nano.transcriber as nano
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 
 
 class CharacterTokenizer:

@@ -6,7 +6,7 @@ import time
 from contextvars import copy_context
 from threading import RLock
 
-from classcue.preparation_progress import DownloadProgress, stage, checkpoint
+from classcue.video_transcription.preparation_progress import DownloadProgress, stage, checkpoint
 
 
 def download_components(model, paths, directory, progress=None):

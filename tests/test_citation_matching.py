@@ -1,6 +1,6 @@
 import pytest
 
-from classcue.citation_matching import locate_quote, remap_candidate
+from classcue.recall_analysis.citation_matching import locate_quote, remap_candidate
 from classcue.core import TranscriptSegment
 
 

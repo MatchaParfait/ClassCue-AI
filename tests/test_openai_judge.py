@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from classcue.core import TranscriptSegment
-from classcue.openai_judge import OpenAICompatibleJudge
+from classcue.ai_connection.openai_judge import OpenAICompatibleJudge
 
 
 def response(content='{"candidates":[]}', finish_reason="stop"):

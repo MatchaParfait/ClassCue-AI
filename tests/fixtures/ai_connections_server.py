@@ -12,10 +12,10 @@ root = run("ai-connections-server").contains(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True)
 os.environ["CLASSROOM_DATA_ROOT"] = str(root / "workspace")
 
-import classcue.ai_provider as ai_provider
+import classcue.ai_connection.provider as ai_provider
 import api.main as api_main
-import classcue.app_storage as app_storage
-from classcue.local_credentials import save_api_key
+import classcue.storage.app_storage as app_storage
+from classcue.ai_connection.credentials import save_api_key
 from classcue.video_store import VideoStore
 import uvicorn
 

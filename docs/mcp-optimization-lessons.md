@@ -28,7 +28,7 @@
 
 ### 完整字幕和多视频题目一次请求，超出容量再续读
 
-2026-11-15 · 关联源码：[课程工具](../classcue/course_tools.py)、
+2026-11-15 · 关联源码：[课程工具](../classcue/course_mcp/tools.py)、
 [学习 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
 
 **原来的问题：** 字幕每次最多 100 句、12,000 字符，已保存分析默认每页 20 条且只接受
@@ -46,7 +46,7 @@
 ### 压缩字幕包装，并验证宿主实际交给模型的完整内容
 
 2026-11-15 · 关联源码：[返回结构](../integrations/agent/course-tools.mjs)、
-[字幕读取](../classcue/course_tools.py)、
+[字幕读取](../classcue/course_mcp/tools.py)、
 [宿主传递回归](../tests/test_codex_mcp_images.py)
 
 **原来的问题：** 服务端报告全部返回，宿主仍可能因独立的工具输出预算删去中间内容，
@@ -69,7 +69,7 @@
 ### 网页和 MCP 直接读取同一份 PPT 数据
 
 2026-11-22 · 关联源码 [共用读取模块](../classcue/slides/read.py)、
-[课程工具](../classcue/course_tools.py)
+[课程工具](../classcue/course_mcp/tools.py)
 
 **原来的问题**　MCP 列出 PPT 时直接调用网页路由，读图时从网页文件响应里取路径，
 然后再查一次截图记录。网页响应的结构和记录获取的时序影响了 MCP。
@@ -82,7 +82,7 @@ MCP 在任务锁外解码，完成后复核视频库、记录和文件。
 
 ### 课程目录可独立于上传资料读取
 
-2026-11-23 · [课程身份](../classcue/course_identity/README.md) · [课程工具](../classcue/course_tools.py)
+2026-11-23 · [课程身份](../classcue/course_identity/README.md) · [课程工具](../classcue/course_mcp/tools.py)
 
 新库依赖学习资料初始化建立课程表。跳过资料初始化时，MCP 课程列表和按课程筛选会查不到表。现在视频库直接初始化课程身份，课程列表和搜索可以只读文件夹及课程绑定。已绑定目录继续使用原课程 ID，普通目录使用 `folder:<id>`。课程范围沿用各入口现有的递归规则。
 
@@ -90,7 +90,7 @@ MCP 在任务锁外解码，完成后复核视频库、记录和文件。
 
 ### 网页与 MCP 共用视频转写和字幕写入
 
-2026-11-23 · [视频转写模块](../classcue/video_transcription/README.md) · [课程工具](../classcue/course_tools.py)
+2026-11-23 · [视频转写模块](../classcue/video_transcription/README.md) · [课程工具](../classcue/course_mcp/tools.py)
 
 MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字幕和记录耗时。现在单视频转写模块负责音轨回退、字幕写入和耗时记录。网页与 MCP 的仅转写入口调用同一个函数，首次识别为空时使用同一条提示。MCP 仍负责选取视频、汇报各项进度和决定是否接着抽 PPT。
 
@@ -100,7 +100,7 @@ MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字�
 
 2026-11-24 更新。MCP 和网页的完整批处理共用逐视频重转进度。以前新字幕和进度分开保存，应用恰好在两次保存之间退出时，重试可能再次转写。新任务在一次提交中保存新字幕和完成证据，随后重试只补做剩余步骤。旧任务若返回 `retranscription_warning`，Agent 先说明覆盖风险并取得同意，再用返回的确认值提交重试或续跑。 [视频处理任务](../classcue/video_processing/README.md)
 
-2026-11-24 补充。MCP 曾按批次状态推荐重试，漏掉已结束但仍有工作的批次，也可能推荐重试已在别处补齐的失败批次。现在 `get_job` 根据批次进度和当前视频库给出 `can_retry` 与 `next_action`。状态查询反映读取时的情况，执行命令会再次检查，模型准备仍需遵循原有确认规则。 [批次重试](../classcue/video_processing/recovery.py) · [MCP 任务状态](../classcue/course_tools.py)
+2026-11-24 补充。MCP 曾按批次状态推荐重试，漏掉已结束但仍有工作的批次，也可能推荐重试已在别处补齐的失败批次。现在 `get_job` 根据批次进度和当前视频库给出 `can_retry` 与 `next_action`。状态查询反映读取时的情况，执行命令会再次检查，模型准备仍需遵循原有确认规则。 [批次重试](../classcue/video_processing/recovery.py) · [MCP 任务状态](../classcue/course_mcp/tools.py)
 
 ### 混合检索的回读范围覆盖两路证据
 
@@ -116,7 +116,7 @@ MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字�
 ### 统一搜索可一次读取更多候选
 
 2026-11-24 · [工具参数和返回结构](../integrations/agent/course-tools.mjs) ·
-[分页实现](../classcue/course_tools.py)
+[分页实现](../classcue/course_mcp/tools.py)
 
 统一搜索原先每次最多返回 50 条，需要横向比较超过 50 条候选时要多调用一次。
 现在可显式请求 60 条，默认仍取 20 条。候选收集上限和快照规则继续适用。
@@ -127,7 +127,7 @@ MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字�
 ### 区分笔记回放入口和临时地址
 
 2026-11-18 · 关联源码：[桌面启动器](../scripts/start_frontend.py)、
-[课程工具](../classcue/course_tools.py)、[课程 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
+[课程工具](../classcue/course_mcp/tools.py)、[课程 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
 
 **原来的问题：** 端口冲突后，MCP 会把当前临时端口当作普通回放链接返回，
 而下一次启动还会优先沿用它。笔记记录的入口因此可能随服务端口变化而失效。

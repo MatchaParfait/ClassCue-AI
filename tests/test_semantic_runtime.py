@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from classcue.library_search import embedding_runtime as embeddings
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 @pytest.fixture
@@ -160,7 +160,7 @@ def test_installer_pins_torch_variant_and_falls_back_from_mirror(storage, monkey
         commands.append((command, kwargs["env"]))
         code = 1 if "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple" in command else 0
         return subprocess.CompletedProcess(command, code)
-    monkeypatch.setattr("classcue.preparation_progress.run_logged", run)
+    monkeypatch.setattr("classcue.video_transcription.preparation_progress.run_logged", run)
     embeddings._prepare_environment(device, embeddings.runtime_directory(device), None, None)
     assert any(f"torch==2.7.1+{variant}" in command for command, _ in commands)
     assert commands[-1][0][-1] == "https://pypi.org/simple"
@@ -186,7 +186,7 @@ def test_cached_cuda_wheel_is_never_installed_in_cpu_environment(storage, monkey
     def run(command, **kwargs):
         commands.append(command)
         return subprocess.CompletedProcess(command, 0)
-    monkeypatch.setattr("classcue.preparation_progress.run_logged", run)
+    monkeypatch.setattr("classcue.video_transcription.preparation_progress.run_logged", run)
     embeddings._prepare_environment("cpu", embeddings.runtime_directory("cpu"), None, None)
     assert any("torch==2.7.1+cpu" in command for command in commands)
     assert all(str(wheel) not in command for command in commands)
@@ -236,7 +236,7 @@ def test_worker_uses_requested_runtime_and_never_changes_selected_device(storage
     assert embeddings.selected_device() == "cuda"
 
 def test_validation_withdraws_completed_download_progress(storage, monkeypatch):
-    from classcue.preparation_progress import preparation_events, stage
+    from classcue.video_transcription.preparation_progress import preparation_events, stage
     runtime(storage, "cpu")
     weights(storage)
     events = []
@@ -328,7 +328,7 @@ def test_cleanup_cancellation_keeps_retryable_partial_state(storage, monkeypatch
     weights(storage)
     directory = runtime(storage, "cpu")
     (directory / "package.bin").write_bytes(b"package")
-    from classcue import cleanup_progress
+    from classcue.storage import cleanup_progress
     remove = cleanup_progress._remove_file
     removed = []
 
@@ -379,7 +379,7 @@ def test_cancelled_gpu_cleanup_reports_residual_files_without_removing_shared_we
     runtime(storage, "cpu")
     cuda = runtime(storage, "cuda")
     (cuda / "package.bin").write_bytes(b"remaining")
-    from classcue import cleanup_progress
+    from classcue.storage import cleanup_progress
     remove = cleanup_progress._remove_file
     removed = []
 
@@ -451,7 +451,7 @@ def test_interrupted_legacy_cpu_cleanup_retains_ownership_until_completion(stora
     legacy = runtime(storage, "cpu", legacy=True)
     (legacy / "package.bin").write_bytes(b"legacy-cpu")
     runtime(storage, "cuda")
-    from classcue import cleanup_progress
+    from classcue.storage import cleanup_progress
     remove = cleanup_progress._remove_file
     removed = []
 

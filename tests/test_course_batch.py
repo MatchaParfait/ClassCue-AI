@@ -12,11 +12,11 @@ from threading import Thread
 import pytest
 
 from classcue.video_transcription import media as transcription_media
-from classcue.api_failure import ApiUnavailable
-from classcue.course_connection import connection_token
-from classcue.course_tools import CourseTools
+from classcue.ai_connection.failure import ApiUnavailable
+from classcue.course_mcp.connection import connection_token
+from classcue.course_mcp.tools import CourseTools
 from classcue.core import TranscriptSegment
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from tests.test_web_batch import batch, folder, register_library_videos, wait
 
 
@@ -411,7 +411,7 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     if not node or not (client_script.parent.parent / "node_modules").is_dir():
         pytest.skip("Node and installed MCP SDK are required")
     ids = register_library_videos(batch, count=1)
-    from classcue.study_bookmarks import StudyBookmarkStore
+    from classcue.playback.bookmarks import StudyBookmarkStore
     StudyBookmarkStore(batch.store).create(ids[0], 200, "自注意力：Q/K/V 计算示例")
     from classcue.core import TranscriptSegment
     bulk_ids = []
@@ -443,7 +443,7 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     (fake_install / "scripts/classcue_mcp_tools.py").write_text(
         "import json, sys\nfrom pathlib import Path\n"
         f"sys.path.insert(0, {str(project)!r})\n"
-        "import classcue.course_connection as connection\n"
+        "import classcue.course_mcp.connection as connection\n"
         "fixture = json.loads((Path(__file__).resolve().parents[1] / 'connection-fixture.json').read_text(encoding='utf-8'))\n"
         "connection.ensure_service = lambda: (fixture['origin'], fixture['library_id'])\n"
         "connection.connection_token = lambda: fixture['token']\n"

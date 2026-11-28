@@ -377,8 +377,8 @@ D2 保持现状；D3 缺失文件恢复的结果表达、D4 场景二的结果�
 
 | 入口 | 核实到的顺序与限制 |
 | --- | --- |
-| [register_managed_video](../../classcue/video_library.py) | 普通本机来源先复制 `.part`、落盘及校验，再发布最终库路径；调用登记、更新元数据和必要回调后，最后才尝试删除来源 |
-| [register_local_video](../../classcue/video_pipeline.py) 与 [VideoStore](../../classcue/video_store.py) | 复查文件身份、检查媒体时长，创建或更新视频记录；登记与外层元数据更新分别提交，不是文件系统与 SQLite 的共同原子事务 |
+| [register_managed_video](../../classcue/video_import/managed_library.py) | 普通本机来源先复制 `.part`、落盘及校验，再发布最终库路径；调用登记、更新元数据和必要回调后，最后才尝试删除来源 |
+| [register_local_video](../../classcue/video_processing/pipeline.py) 与 [VideoStore](../../classcue/video_store.py) | 复查文件身份、检查媒体时长，创建或更新视频记录；登记与外层元数据更新分别提交，不是文件系统与 SQLite 的共同原子事务 |
 | [上传入口](../../api/main.py) | 接收上传到服务器同卷暂存，再通过登记线程完成归档；服务器暂存文件可以在数据库提交前改名，用户电脑原件不由后端删除 |
 | [run_upload_io](../../api/upload_io.py) | 取消等待时保护当前 worker，待其结束后重新抛出取消；无法保护强杀进程或断电，也不是准备阶段主动停止机制 |
 | [视频库测试](../../tests/test_video_library.py) | 已有校验失败、DB 创建失败、回调失败、来源无法删除和两阶段请求取消检查；本次只重跑取消专项，尚未按 P1 至 P6 验证所有边界 |
@@ -642,9 +642,9 @@ D4 场景三按查询核对再重试处理；实现细节由 Agent 结合源码�
 | 原生重绑与刷新 | IP `test_native_rebind_and_reload_keep_the_new_pywebview_element_registered`（184） | 真实 pywebview Element 配合模拟窗口，检查仅新绑定有效、监听及清理 |
 
 主要实现：
-[video_library.py](../../classcue/video_library.py)、
+[video_library.py](../../classcue/video_import/managed_library.py)、
 [API 导入入口](../../api/main.py)、
-[导入偏好初始化](../../classcue/asr_storage.py)。
+[导入偏好初始化](../../classcue/storage/directories.py)。
 共享夹具见 [conftest.py](../../tests/conftest.py)：修改默认 TestClient 地址，
 并模拟回收站传输。VL/IP 使用临时文件和 SQLite；时长替换为 1 秒，
 合成字节不证明视频可播放。

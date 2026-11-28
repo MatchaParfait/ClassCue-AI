@@ -520,7 +520,7 @@ def test_upstream_swallowed_exception_is_rethrown_and_all_proxies_restored(monke
 
 def test_native_pipeline_resumes_committed_silence_and_speech_without_repeat(monkeypatch, tmp_path):
     from classcue.video_transcription.firered.resilience import FireRedCheckpoints
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
 
     timeline = tmp_path / "timeline.wav"
     with wave.open(str(timeline), "wb") as output:

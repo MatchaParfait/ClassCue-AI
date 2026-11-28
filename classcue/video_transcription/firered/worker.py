@@ -16,7 +16,7 @@ from classcue.video_transcription.errors import ASRSetupError
 from classcue.video_transcription.resident_worker import ResidentWorker, start_owned_worker
 from classcue.video_transcription.cpu import cpu_thread_policy
 from classcue.video_transcription.firered.runtime import runtime_is_ready as firered_runtime_is_ready, runtime_python as firered_runtime_python
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_transcription.resident_worker import _cleanup_resources
 
 

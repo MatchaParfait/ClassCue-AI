@@ -59,7 +59,7 @@ def main():
 
     import classcue.paths
     classcue.paths.PROJECT_ROOT = root
-    import classcue.frontend_host as frontend
+    import classcue.desktop.frontend_host as frontend
     mount = frontend.mount_frontend
     frontend.mount_frontend = lambda api, _: mount(api, frontend_dist().parent.parent)
     from classcue.video_store import VideoStore

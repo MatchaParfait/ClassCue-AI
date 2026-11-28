@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from classcue.video_transcription.audio_decode import stream_decode_audio_to_wav
-from classcue.processing_control import ProcessingCancelled
+from classcue.video_processing.control import ProcessingCancelled
 
 
 def packet(start, duration=.02, *, corrupt=False, untimed=False):

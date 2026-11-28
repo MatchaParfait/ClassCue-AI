@@ -4,6 +4,9 @@
 
 | 文件 | 负责什么 |
 | --- | --- |
+| [pipeline.py](pipeline.py) | 单视频登记、字幕准备和考点分析的编排。 |
+| [cli_batch.py](cli_batch.py) | 命令行批处理、进度估算和失败恢复。 |
+| [control.py](control.py) | 取消和资源暂停的共用异常。 |
 | [batch.py](batch.py) | 预检目录，执行批量导入、转写和分析。根据已保存的进度和视频库现状计算剩余工作。 |
 | [recovery.py](recovery.py) | 统一判断批次能否重试并准备新队列。处理跳过当前视频，并在继续或停止时解除暂停任务对视频的占用。 |
 | [transcription.py](transcription.py) | 执行网页仅转写和仅重转任务。资源不足时记下本次使用的模型、设备和视频原先的状态，供任务中心继续或停止。 |

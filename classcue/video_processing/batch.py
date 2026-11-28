@@ -9,19 +9,19 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Callable
 
-from classcue.api_failure import api_failure
+from classcue.ai_connection.failure import api_failure
 from classcue.diagnostics import redact_text
-from classcue.processing_control import ProcessingCancelled, ResourcePaused
-from classcue.video_pipeline import (
+from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.pipeline import (
     SUPPORTED_VIDEO_SUFFIXES, analyze_prepared_video_once,
     prepare_video_for_analysis,
 )
 from classcue.video_store import VideoStore, source_directory_key
-from classcue.video_library import hash_video_source
-from classcue.video_pipeline import _file_identity
+from classcue.video_import.managed_library import hash_video_source
+from classcue.video_processing.pipeline import _file_identity
 from classcue.video_transcription.execution import retranscribe_video
 from classcue.video_transcription.models import get_model, selected_model_id
-from classcue.early_extraction import early_analysis
+from classcue.recall_analysis.early_extraction import early_analysis
 
 
 DIRECTORY_NOTICE = "该文件夹或其子文件夹包含非视频文件，请移除非视频文件后再处理。"

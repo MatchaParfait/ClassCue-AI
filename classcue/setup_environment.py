@@ -25,7 +25,7 @@ def main() -> None:
     args = parser.parse_args()
 
     install("-r", str(ROOT / "requirements.txt"))
-    from classcue.runtime import whisper_backend
+    from classcue.video_transcription.whisper.backend import whisper_backend
 
     backend = whisper_backend()
     print(f"Whisper backend: {backend.device.upper()} / {backend.compute_type}")

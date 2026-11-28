@@ -16,7 +16,7 @@ from classcue.core import (
     validate_decision,
     validate_trigger_groups,
 )
-from classcue.runtime import select_whisper_backend
+from classcue.video_transcription.whisper.backend import select_whisper_backend
 
 
 @pytest.fixture

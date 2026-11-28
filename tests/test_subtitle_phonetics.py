@@ -157,7 +157,7 @@ def test_scope_and_time_apply_to_index_building_and_result_selection(fixture):
 
 
 def test_other_sources_remain_literal_and_do_not_trigger_conversion(fixture):
-    from classcue.study_bookmarks import StudyBookmarkStore
+    from classcue.playback.bookmarks import StudyBookmarkStore
     f = fixture
     identity = video(f, "B包", text="B包")
     StudyBookmarkStore(f.store).create(identity, 3000, "B包")

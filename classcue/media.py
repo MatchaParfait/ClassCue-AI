@@ -40,7 +40,7 @@ def extract_audio(video_path: str | Path, audio_path: str | Path, *, should_stop
             # stream's global index (often 1 when the video stream is index 0).
             for frame in container.decode(audio=0):
                 if should_stop and should_stop():
-                    from classcue.processing_control import ProcessingCancelled
+                    from classcue.video_processing.control import ProcessingCancelled
                     raise ProcessingCancelled("用户已请求停止处理")
                 converted = resampler.resample(frame)
                 frames = converted if isinstance(converted, list) else [converted]
@@ -53,7 +53,7 @@ def read_audio_window(video_path, start: float, end: float, *, decoded_budget: f
     """Read a bounded mono window, preserving media time and audio-track gaps."""
     import av
     import numpy as np
-    from classcue.processing_control import ProcessingCancelled
+    from classcue.video_processing.control import ProcessingCancelled
 
     samples = np.zeros(max(0, round((end - start) * 16000)), dtype=np.float32)
     charged = 0.

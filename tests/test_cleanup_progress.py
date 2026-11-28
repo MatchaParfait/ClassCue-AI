@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-import classcue.cleanup_progress as cleanup
-from classcue.preparation_progress import preparation_events
-from classcue.processing_control import ProcessingCancelled
+import classcue.storage.cleanup_progress as cleanup
+from classcue.video_transcription.preparation_progress import preparation_events
+from classcue.video_processing.control import ProcessingCancelled
 
 
 def make_files(root, count=24):

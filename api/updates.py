@@ -5,8 +5,8 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from classcue.app_updates import write_json
-from classcue.desktop_runtime import native_update_token
+from classcue.updates.center import write_json
+from classcue.desktop.runtime import native_update_token
 
 
 class Preferences(BaseModel):

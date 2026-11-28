@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-from classcue.asr_storage import storage_root
+from classcue.storage.directories import storage_root
 
 
 ROOT = PROJECT_ROOT

@@ -18,7 +18,7 @@ from threading import RLock
 from tempfile import NamedTemporaryFile
 from typing import Callable
 
-from classcue.asr_storage import active_storage_root as storage_root, application_config_directory
+from classcue.storage.directories import active_storage_root as storage_root, application_config_directory
 
 
 ROOT = PROJECT_ROOT
@@ -438,7 +438,7 @@ def download_model(model_id: str, progress: Progress | None = None, *,
             return
         import httpx
         import subprocess
-        from classcue.processing_control import ProcessingCancelled, ResourcePaused
+        from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
         try:
             if progress:
@@ -510,7 +510,7 @@ def download_model(model_id: str, progress: Progress | None = None, *,
 
 
 def delete_model(model_id: str, unload: Callable[[str], None] | None = None) -> int:
-    from classcue.cleanup_progress import cleanup_directories
+    from classcue.storage.cleanup_progress import cleanup_directories
     with model_operation(model_id):
         directory = model_directory(model_id)
         if unload:

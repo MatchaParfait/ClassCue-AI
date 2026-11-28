@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import classcue.video_transcription.dolphin.transcriber as dolphin
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 
 
 def output(text="\u4f60", start=.06):

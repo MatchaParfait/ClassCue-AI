@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from classcue.video_transcription.models import frozen_selection
-from classcue.processing_control import ResourcePaused
+from classcue.video_processing.control import ResourcePaused
 from classcue.video_store import VideoStore
 from classcue.video_transcription.execution import ensure_video_transcript, retranscribe_video
 

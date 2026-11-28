@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from classcue.core import TranscriptSegment
-from classcue.deepseek_judge import DeepSeekJudge
+from classcue.ai_connection.deepseek import DeepSeekJudge
 
 
 class FakeCompletions:

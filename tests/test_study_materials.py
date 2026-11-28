@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from classcue.study_materials import StudyMaterialStore
+from classcue.study_material_library.store import StudyMaterialStore
 from classcue.video_store import VideoStore
 
 
@@ -190,7 +190,7 @@ def test_cancelled_document_upload_closes_spool_without_document(repo, monkeypat
 @pytest.mark.parametrize("phase", ["create", "write", "register", "close"])
 def test_task_cancel_waits_for_document_worker_before_closing_spool(repo, monkeypatch, phase):
     import api.study_materials as module
-    from classcue.study_courses import StudyCourseStore
+    from classcue.study_material_library.courses import StudyCourseStore
     from starlette.requests import Request
 
     started, release = Event(), Event()
@@ -312,7 +312,7 @@ def test_invalid_import_and_reading_and_relocation(repo, tmp_path, monkeypatch):
     doc = repo.register("notes.md", b"# Question\n\nText.")
     repo.save_reading(doc["id"], {"page": 1, "scroll_top": 123, "zoom": 1.25})
     assert repo.document(doc["id"])["reading"]["zoom"] == 1.25
-    import classcue.study_materials as module
+    import classcue.study_material_library.store as module
     project = tmp_path / "app"
     (project / "data").mkdir(parents=True)
     monkeypatch.setattr(module, "PROJECT_ROOT", project)
@@ -447,8 +447,8 @@ def test_markdown_indented_code_stays_a_complete_block(repo):
 
 
 def test_real_application_data_migration_preserves_study_resources(repo, tmp_path, monkeypatch):
-    import classcue.application_data_migration as migration
-    import classcue.study_materials as module
+    import classcue.storage.application_data_migration as migration
+    import classcue.study_material_library.store as module
     project = tmp_path / "application"
     (project / "data").mkdir(parents=True)
     monkeypatch.setattr(module, "PROJECT_ROOT", project)

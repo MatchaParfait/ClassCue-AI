@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path.cwd()))
 
 import api.main as api_main
 import uvicorn
-import classcue.video_pipeline as video_pipeline
+import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_store import VideoStore
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
