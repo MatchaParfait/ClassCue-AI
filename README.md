@@ -117,6 +117,9 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 安装步骤、连接方式与更新说明见[Codex 可选配套](docs/features/codex-plugin-install.md)。
 工具返回的字幕和图片会进入当前 Codex 对话，按所用 Codex 服务处理。
 
+如果常在 B 站找例题，推荐按需安装[「B 站讲解检索」插件](integrations/bilibili/README.md)。
+它能批量比较分 P、按考点搜索字幕，并跳到已核实的讲解时间。
+
 ## 给学习加一点趣味性
 
 等待课程处理时，也可以看看文字在空间里流动、聚合。字幕空间用立体文字呈现字幕与考点的形成过程，让学习多一点趣味。

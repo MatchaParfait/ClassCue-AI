@@ -87,6 +87,29 @@ jobs:
       - name: Test plugin
         run: npm test
 
+  bilibili-plugin:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: integrations/bilibili
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify marketplace launcher and test plugin
+        run: |
+          $env:BILIBILI_MCP_HOME = Join-Path $env:RUNNER_TEMP 'bilibili-mcp'
+          .\scripts\setup.ps1
+          $python = Join-Path $env:BILIBILI_MCP_HOME 'runtime\Scripts\python.exe'
+          & $python -m pip install pytest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -m pytest tests -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python scripts/smoke_mcp.py
+          exit $LASTEXITCODE
+
   # 前端：运行 jsdom 环境中的测试；构建时先检查 TypeScript，再由 Vite 打包。
   frontend:
     runs-on: windows-latest

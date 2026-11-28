@@ -36,6 +36,9 @@ codex plugin add classcue@classcue
 这是仓库 marketplace 分发，不等同于已上架 OpenAI 官方公共插件目录。
 GitHub 安装读取已推送的仓库版本；本地尚未提交或推送的修改只适合通过本地来源验收。
 
+同一市场也提供 [B 站讲解检索](../../integrations/bilibili/README.md)。
+需要在 B 站找例题时，可单独安装 `bilibili@classcue` 并准备它的 Python 环境。
+
 发布该插件需要将 marketplace 清单、插件源码、版本清单和预构建产物一起推送到
 GitHub 来源所跟踪的分支；不依赖 APP 的 Release、签名更新源或 npm 发布。
 只在其他测试分支推送时，默认来源不会自动切换到该分支。

@@ -1,0 +1,11 @@
+{
+  "name": "bilibili",
+  "version": "0.2.2",
+  "description": "在 B 站找例题，批量查看分 P 和检索字幕，按实际讲解时间跳转。",
+  "skills": "./skills",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "B 站讲解检索",
+    "shortDescription": "按题查找 B 站讲解和字幕"
+  }
+}
