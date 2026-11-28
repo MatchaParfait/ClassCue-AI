@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api.course_tools import Call
-from classcue.codex_video_clip import preview_clip
+from classcue.discussion.clip_preview import preview_clip
 from classcue.course_connection import authenticated, connection_token
 from classcue.discussion.clip_share import context_range, read_clip, save_clip
 from classcue.discussion.shared import BridgeFailure

@@ -143,6 +143,7 @@ def test_application_manifest_paths_are_accepted_without_requiring_staging():
 
 def test_application_manifest_is_accepted_by_update_path_validation():
     files = source_files(ROOT, include_untracked=True)
-    assert "integrations/dsh-desktop/bridge.mjs" in files
+    assert "integrations/agent/server.bundle.mjs" in files
+    assert not any(path.startswith(("integrations/codex-desktop/", "integrations/dsh-desktop/")) for path in files)
     for name in files:
         assert managed_name(name) == name

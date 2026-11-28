@@ -9,7 +9,6 @@ import { getStudyBlocks, getStudyDocuments, getStudyQuestions, getStudyTextBound
 import { StudyPageCanvas } from "../components/StudyPageCanvas";
 import { StudyMarkdown } from "../components/StudyMarkdown";
 import { StudyQuestionContent, StudyQuestionPreview } from "../components/StudyQuestionPreview";
-import { DshQuestionActions } from "../components/DshQuestionActions";
 import { useUnsavedDraft, useUnsavedLeave } from "../components/UnsavedChanges";
 import { useStudyMarkdownBoxSelection } from "../hooks/useStudyMarkdownBoxSelection";
 import { expandToTextWidth, useStudyPageBoxSelection } from "../hooks/useStudyPageBoxSelection";
@@ -652,9 +651,6 @@ export function StudyMaterialsPage({ active = true, scope = "default", courseId,
           {!questionList.length && !selecting && !draft.regions.length && <div className="study-empty"><Crop size={26} /><span>尚未保存题目</span>
             <button className="text-button" disabled={!readable} onClick={newQuestion}><Plus size={15} />选取一道题</button></div>}
         </div>
-        {readable && savedQuestion && !editing && !busy && !uploading && <DshQuestionActions
-          questionId={savedQuestion.id} contentVersion={savedQuestion.version} scope={scope}
-          active={active && rightOpen} />}
         {dirtyCount > 1 && <div className="study-batch-actions"><span>{dirtyCount} 道题未保存</span>
           <button className="text-button" disabled={busy} onClick={() => { void save(true).catch(() => {}); }}><Save size={15} />全部保存</button></div>}
         {editing && <div className="study-draft-actions"><span className="study-muted">{draft.regions.length} 个区域</span>

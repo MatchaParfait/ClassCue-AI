@@ -112,8 +112,6 @@ from api.study_bookmarks import router as study_bookmarks_router
 from api.upload_io import run_upload_io
 from api.secondary_alignment import router as secondary_alignment_router
 from classcue.secondary_alignment_service import latest_alignment
-from api.dsh_bridge import router as dsh_bridge_router
-from api.codex_bridge import router as codex_bridge_router
 from classcue.video_library import recover_managed_rename, register_managed_video, rename_managed_video, video_filename
 from classcue.video_import.execution import ImportStartConflict, VideoImportExecutor
 from classcue.video_import.operation import ImportOperation, VideoImports
@@ -1337,8 +1335,6 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api.include_router(study_materials_router(provider, jobs))
     api.include_router(study_bookmarks_router(provider))
     api.include_router(secondary_alignment_router(provider, jobs, storage_migrating.is_set))
-    api.include_router(dsh_bridge_router(provider))
-    api.include_router(codex_bridge_router(provider))
     from api.clip_discussion import router as clip_discussion_router
     api.include_router(clip_discussion_router(
         provider, jobs._lock,

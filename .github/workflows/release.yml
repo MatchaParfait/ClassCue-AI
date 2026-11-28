@@ -81,13 +81,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix frontend ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --prefix integrations/codex-desktop ci --ignore-scripts --no-audit --no-fund
+          npm --prefix integrations/agent ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --prefix integrations/codex-desktop run build:check
+          npm --prefix integrations/agent run build:check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --prefix integrations/codex-desktop run check
+          npm --prefix integrations/agent run check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --prefix integrations/codex-desktop test
+          npm --prefix integrations/agent test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run --locked --group dev --extra desktop python -m pytest tests -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

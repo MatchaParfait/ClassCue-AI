@@ -202,15 +202,16 @@ def test_frame_decodes_actual_synthetic_video(retrieval):
 
 def test_image_budget_and_decode_error_are_explicit(retrieval):
     import numpy as np
+    from classcue.slides.read import encode_mcp_image
     f = retrieval
     path = f.root / "large-synthetic.png"
     pixels = np.random.default_rng(7).integers(0, 256, (1600, 1600, 3), dtype=np.uint8)
     Image.fromarray(pixels).save(path)
-    image = f.service._image(path)
+    image = encode_mcp_image(path)
     assert image["width"] == 1024 and len(base64.b64decode(image["data"])) <= 1024 * 1024
     path.write_bytes(b"not an image")
     with pytest.raises(ValueError, match="无法解码"):
-        f.service._image(path)
+        encode_mcp_image(path)
 
 
 def test_analysis_paging_manual_source_and_completed_empty_run(retrieval):

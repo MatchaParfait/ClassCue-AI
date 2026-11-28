@@ -7,7 +7,7 @@ from io import BytesIO
 import json
 from uuid import uuid4
 
-from classcue.codex_video_clip import preview_clip, timestamp
+from classcue.discussion.clip_preview import preview_clip, timestamp
 from classcue.discussion.shared import BridgeFailure, encode
 from classcue.slides.read import SlideImageNotFound, encode_mcp_image, locate_slide_image
 

@@ -5,7 +5,6 @@ import { ArrowLeft, BookOpen, Check, FileText, Folder, FolderPlus, LoaderCircle,
 import { createStudyCourse, getCourseForFolder, getCourseVideoQuestions, getStudyCourseFolders,
   getStudyCourses, getStudyDocuments, studyWrite, type StudyCourseFolder } from "../api/studyMaterials";
 import { questionCaptureUrl } from "../api/questions";
-import { DshQuestionActions } from "../components/DshQuestionActions";
 import { useUnsavedLeave } from "../components/UnsavedChanges";
 import { useReviewTabs } from "../components/ReviewTabs";
 import { StudyMaterialsPage } from "./StudyMaterialsPage";
@@ -156,7 +155,6 @@ export function StudyCoursesPage({ active = true, scope = "default", libraryId =
       <section aria-label="视频例题阅读">{videoQuestion && !videoQuestion.unavailable ? <>
         <header><h2>{videoQuestion.title}</h2><Link className="text-button" to={`/review/${videoQuestion.video_id}?start_ms=${videoQuestion.start_ms}&library_id=${encodeURIComponent(libraryId)}`}>返回视频 · {formatTime(videoQuestion.start_ms)}</Link></header>
         <img src={questionCaptureUrl(videoQuestion.marker_id, videoQuestion.capture_id)} alt={videoQuestion.title} />
-        {videoQuestion.id && <DshQuestionActions key={videoQuestion.id} questionId={videoQuestion.id} contentVersion={videoQuestion.version} scope={scope} active={active} />}
       </> : <div className="study-empty"><BookOpen size={32} />选择一道视频例题</div>}</section>
     </div>}
     {courseId && !course && !courses.isPending && <div className="study-empty">课程资料夹不存在<button className="text-button" onClick={home}>返回全部课程</button></div>}

@@ -162,7 +162,10 @@ def managed_name(name):
         "pipe.mjs", "client.js", "install.ps1",
     }:
         return name
-    if name in {"integrations/agent/connect.ps1", "integrations/agent/skills/classcue-clip/SKILL.md"}:
+    if parts[:2] == ("integrations", "agent") and "/".join(parts[2:]) in {
+        "connect.ps1", "server.bundle.mjs", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt",
+        "skills/classcue-clip/SKILL.md", "skills/classcue-courses/SKILL.md",
+    }:
         return name
     if parts[:2] == ("integrations", "codex-desktop") and "/".join(parts[2:]) in {
         "package.json", "package-lock.json", ".mcp.json",

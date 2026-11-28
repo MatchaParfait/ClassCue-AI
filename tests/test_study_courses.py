@@ -1,4 +1,4 @@
-"""Synthetic course ownership and document/video discussion contracts."""
+"""Synthetic course ownership and document and video data contracts."""
 
 from io import BytesIO
 import json
@@ -9,17 +9,12 @@ from PIL import Image
 import pytest
 
 from api.main import create_app
-from classcue.codex_bridge import CodexBridge
 from classcue.course_identity import initialize as initialize_course_identity
-from classcue.dsh_bridge import DshBridge, study_snapshot
-from classcue.dsh_pipe import BridgeFailure
 from classcue.question_captures import QuestionCaptures
 from classcue.question_visuals import QuestionVisualStore
 from classcue.study_courses import StudyCourseStore
 from classcue.study_materials import StudyMaterialStore, initialize_study_materials
 from classcue.video_store import VideoStore
-from tests.test_codex_bridge import FakeCodex
-from tests.test_dsh_bridge import FakeClient
 
 
 @pytest.fixture
@@ -155,71 +150,6 @@ def test_unassigned_move_and_material_course_scope_do_not_change_question_versio
     assert courses.question(question["id"])["version"] == 1
     assert courses.course(a["id"])["question_count"] == 0
     assert courses.course(b["id"])["question_count"] == 1
-
-
-def test_video_and_document_snapshots_share_course_and_only_send_question_image(courses, tmp_path):
-    course = courses.create(name="数据库")
-    child = courses.store.create_folder("第一讲", course["folder_id"])
-    _, marker, _ = video_question(courses, tmp_path, child)
-    video = courses.video_question(marker)
-    _, material = document_question(courses, course["id"])
-    snapshots = [study_snapshot(courses.store, "library", q["id"]) for q in [video, material]]
-    assert {q["course_id"] for q in snapshots} == {course["id"]}
-    assert snapshots[0]["source_kind"] == "video"
-    assert [p["type"] for p in snapshots[0]["content"]] == ["image"]
-    assert "字幕" not in str(snapshots[0]["content"])
-    assert "(1)" in str(snapshots[1]["content"]) and "(2)" in str(snapshots[1]["content"])
-    revised = replace_image(courses, marker, "red")
-    same = courses.video_question(marker)
-    assert same["id"] == video["id"] and same["version"] == 2
-    assert courses.video_question(marker)["version"] == 2
-    QuestionCaptures(courses.store).path(revised["id"]).unlink()
-    assert courses.video_questions(course["id"])[0]["unavailable"]
-    with pytest.raises(ValueError, match="不可用"):
-        courses.question(video["id"])
-
-
-def test_video_changes_require_new_discussion_and_original_receipt_stays(courses, tmp_path):
-    course = courses.create(name="数据库")
-    _, marker, _ = video_question(courses, tmp_path, course["folder_id"])
-    question = courses.video_question(marker)
-    FakeClient.requests = {}
-    FakeClient.instance = "test-instance"
-    FakeClient.fail_after_write = False
-    bridge = DshBridge(courses.store, "library", client_factory=FakeClient)
-    bridge.records.connect(tmp_path / "connection.json", FakeClient)
-    bridge.configure_root(str(tmp_path), FakeClient.instance)
-    first = bridge.prepare(question["id"])
-    replace_image(courses, marker, "red")
-    with pytest.raises(BridgeFailure) as failure:
-        bridge.prepare(question["id"])
-    assert failure.value.code == "question_changed"
-    second = bridge.prepare(question["id"], new_discussion=True)
-    assert first["session_id"] != second["session_id"]
-    assert bridge.resume(first["request_id"], open_session=True)["session_id"] == first["session_id"]
-    snapshot = json.loads(bridge.records.request(second["request_id"])["snapshot"])
-    assert snapshot["course_id"] == course["id"] and snapshot["content_version"] == 2
-
-
-def test_codex_uses_saved_document_question_and_reopens_without_rebuilding(courses, tmp_path, monkeypatch):
-    course = courses.create(name="合成课程")
-    _, question = document_question(courses, course["id"])
-    native = FakeCodex()
-    bridge = CodexBridge(courses.store, "synthetic", client_factory=lambda *_: native)
-    bridge.configure(str(tmp_path), executable=__file__, home=str(tmp_path / "codex-home"))
-    first = bridge.prepare(question["id"], open_window=False)
-    snapshot = json.loads(bridge.request(first["request_id"])["snapshot"])
-    assert snapshot["course_id"] == course["id"]
-    assert snapshot["source_kind"] == "document"
-    assert any("(1) Draw." in item["text"] for item in snapshot["content"])
-
-    def unexpected_rebuild(*_):
-        raise AssertionError("reopening a saved question should only read its version")
-
-    monkeypatch.setattr("classcue.discussion.question_source.build_study_snapshot", unexpected_rebuild)
-    reopened = bridge.prepare(question["id"], open_window=False)
-    assert reopened["request_id"] == first["request_id"]
-    assert reopened["thread_id"] == first["thread_id"]
 
 
 def test_courses_api_requires_import_ownership_and_exposes_shared_questions(courses, tmp_path):

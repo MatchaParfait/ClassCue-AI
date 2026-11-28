@@ -19,7 +19,7 @@ import { canOpenReview, captureJumpTime, filterMarkers, formatTime, markerJumpTi
 import { AnimatePresence, AnimatedPopup } from "../components/Motion";
 import { useStudyProgress } from "../studyProgress/useStudyProgress";
 import { StudyBookmarksDialog, type BookmarkScope } from "../components/StudyBookmarks";
-import { CodexVideoClip } from "../components/CodexVideoClip";
+import { VideoClipDiscussion } from "../components/VideoClipDiscussion";
 import type { ClipRange } from "../components/ClipRangeSelector";
 import { BILIBILI_STUDY_ENABLED } from "../featureFlags";
 
@@ -597,7 +597,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               onClipRangeChange={setClipRange}
             />
             {!mockMode && video.library_id && <div className="review-study-tools">
-              <CodexVideoClip videoId={videoId} libraryId={libraryId} title={video.display_name}
+              <VideoClipDiscussion videoId={videoId} title={video.display_name}
                 durationMs={Math.floor(Math.min(video.duration_ms, duration > 0 ? duration * 1000 : video.duration_ms))}
                 getCurrentTimeMs={() => (getPlayerTime() ?? currentTime) * 1000}
                 range={clipRange} onRangeChange={setClipRange} />

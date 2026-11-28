@@ -1,6 +1,6 @@
-# Codex 课程检索与转写工具
+# Agent 课程检索与转写工具
 
-插件源码版本：`0.13.0`。23 个课程工具与课程 Skill 已实现；
+独立 MCP 提供 23 个课程工具及课程 Skill。
 真实调用和单列的 ASR 环境验证限制见
 [验收记录](../validation/codex-course-tools-validation.md)。
 
@@ -319,10 +319,7 @@ Agent 先读相关片段的完整字幕，比较是否切题、条件是否一�
 ## 使用
 
 正常导入本地视频、选择并准备默认 ASR 后，按
-[Codex 可选配套安装与更新](codex-plugin-install.md)更新插件，重新启动 ClassCue 和 Codex。
-课程工具可用于任意聊天，不要求当前聊天绑定题目。
-旧版安装后也可在 ClassCue 重新保存 Codex 连接，登记当前应用位置；
-更新 MCP 工具和 Skill 本身仍需更新插件。
+[片段 MCP 的首次连接说明](clip-discussion-mcp.md#首次连接)中使用 `-Scope Courses` 生成配置。已有课程工具改用新的 MCP 启动路径。
 
 可以直接提问：
 
@@ -551,8 +548,8 @@ Base64 只放入图像块，不复制到文字上下文。业务错误通过 MCP
 
 ```powershell
 python -m pytest tests/test_library_search.py tests/test_subtitle_phonetics.py tests/test_course_bookmarks.py tests/test_study_bookmarks.py tests/test_course_tools.py tests/test_course_connection.py tests/test_course_batch.py tests/test_course_sequence.py tests/test_course_retrieval.py tests/test_subtitle_search.py -q
-npm test --prefix integrations/codex-desktop
-npm run check --prefix integrations/codex-desktop
+npm test --prefix integrations/agent
+npm run check --prefix integrations/agent
 ```
 
 常规回归使用合成字幕与模拟转写器。真实 Codex、桌面和本地 ASR 的结果单独记录，

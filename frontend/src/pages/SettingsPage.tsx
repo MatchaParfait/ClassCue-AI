@@ -4,8 +4,6 @@ import { WarmAtmosphere } from "../components/WarmAtmosphere";
 import { SettingsHerons } from "../components/SettingsHerons";
 import { ShortcutSettings } from "../components/ShortcutSettings";
 import { DesktopSettings } from "../components/DesktopSettings";
-import { DiscussionSettingsSection } from "../components/DiscussionSettings";
-import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { InteractionSettings } from "../components/InteractionSettings";
 import { SecondaryViewSettings } from "../components/SecondaryViewSettings";
 import { RecallSchemeSettings } from "../components/RecallSchemeSettings";
@@ -30,7 +28,6 @@ import {
   Gauge,
   Languages,
   Monitor,
-  MessageSquare,
   Keyboard,
   RefreshCw,
   Info,
@@ -109,14 +106,12 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
   guidedSection?: GuidedSettingsSection;
 }) {
   const queryClient = useQueryClient();
-  const desktop = useDesktopAPI();
   const leave = useUnsavedLeave();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const requestedSection = searchParams.get("section") ?? "";
-  const section = guidedSection ?? (["dsh", "codex"].includes(requestedSection) ? "discussion"
-    : ["storage", "asr", "slides", "ai", "recall", "semantic", "discussion", "experimental", "desktop", "shortcuts", "updates"].includes(requestedSection) ? requestedSection : "storage");
+  const section = guidedSection ?? (["storage", "asr", "slides", "ai", "recall", "semantic", "experimental", "desktop", "shortcuts", "updates"].includes(requestedSection) ? requestedSection : "storage");
   const showSection = (value: string) => setSearchParams({ section: value }, { replace: true, state: location.state });
   const asr = useQuery({ queryKey: ["settings", "asr"], queryFn: getAsrModels, enabled: active && section === "asr", staleTime: 60_000 });
   const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: getAiSettings, enabled: active && section === "ai" });
@@ -172,7 +167,7 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
 
         <div className="settings-layout">
           {!guidedSection && <nav className="settings-navigation" aria-label="设置分类">
-            {([ ["storage", "存储与导入", FolderOpen], ["asr", "ASR 模型", WandSparkles], ["slides", "PPT 提取", Presentation], ["ai", "AI 服务", Server], ["semantic", "课程检索", Search], ["discussion", "讨论工具", MessageSquare], ["recall", "考点提取", Target], ["desktop", "桌面设置", Monitor], ["shortcuts", "快捷键", Keyboard], ["experimental", "实验功能", FlaskConical], ["updates", "关于与更新", Info] ] as const).filter(([key]) => key !== "discussion" || desktop).map(([key, label, Icon]) =>
+            {([ ["storage", "存储与导入", FolderOpen], ["asr", "ASR 模型", WandSparkles], ["slides", "PPT 提取", Presentation], ["ai", "AI 服务", Server], ["semantic", "课程检索", Search], ["recall", "考点提取", Target], ["desktop", "桌面设置", Monitor], ["shortcuts", "快捷键", Keyboard], ["experimental", "实验功能", FlaskConical], ["updates", "关于与更新", Info] ] as const).map(([key, label, Icon]) =>
               <button key={key} data-onboarding-section={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => showSection(key)}>
                 {section === key && <SelectionIndicator id={`${selectionScope}-settings`} />}<Icon size={18} /><span>{label}</span>
               </button>)}
@@ -196,7 +191,6 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
           <ShortcutSettings />
         </UnsavedDraftScope></div>}
         {!guidedSection && <div hidden={section !== "desktop"}><DesktopSettings active={active && section === "desktop"} /><InteractionSettings /></div>}
-        {!guidedSection && desktop && section === "discussion" && <div><DiscussionSettingsSection active={active} scope={scope} /></div>}
         {!guidedSection && <div hidden={section !== "experimental"}><ExperimentalSettings active={active && section === "experimental"} /></div>}
         {(!guidedSection || section === "storage") && <div hidden={section !== "storage"}><UnsavedDraftScope onReview={() => showSection("storage")}>
         <StorageDirectoriesSection

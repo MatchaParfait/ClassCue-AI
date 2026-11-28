@@ -1,0 +1,17 @@
+{
+  "name": "classcue-agent-mcp",
+  "version": "0.14.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:check": "node build.mjs --check",
+    "test": "node ../../tests/run_validation.cjs --label agent-mcp -- node --test test/*.test.mjs",
+    "check": "node --check server.mjs && node --check server.bundle.mjs && node --check course-tools.mjs && node --check build.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "esbuild": "0.28.2"
+  },
+  "engines": { "node": ">=24" }
+}

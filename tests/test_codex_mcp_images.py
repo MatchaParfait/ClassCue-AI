@@ -47,7 +47,7 @@ def test_native_codex_receives_images_and_complete_compact_transcript_in_model_i
     assert len(json.dumps(detailed, ensure_ascii=False)) > 40000
     (application / "transcript.json").write_text(
         json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
-    (application / "scripts/codex_course_tools.py").write_text(
+    (application / "scripts/classcue_mcp_tools.py").write_text(
         "import json, sys\nfrom pathlib import Path\n"
         "name = sys.argv[2]\n"
         "args = json.load(sys.stdin)\n"
@@ -65,11 +65,9 @@ def test_native_codex_receives_images_and_complete_compact_transcript_in_model_i
         "print(json.dumps({'result': result}))\n",
         encoding="utf-8",
     )
-    connection = tmp_path / "connection.json"
-    connection.write_text(json.dumps({
-        "format": "classcue-codex-connection", "version": 1, "roots": [str(workspace)],
-        "application": {"project_root": str(application), "python": sys.executable},
-    }), encoding="utf-8")
+    entry = application / "integrations/agent/server.bundle.mjs"
+    entry.parent.mkdir(parents=True)
+    shutil.copyfile(project / "integrations/agent/server.bundle.mjs", entry)
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -134,9 +132,7 @@ def test_native_codex_receives_images_and_complete_compact_transcript_in_model_i
         'requires_openai_auth = false',
         '[mcp_servers.classcue]',
         f'command = {json.dumps(node)}',
-        f'args = [{json.dumps(str(project / "integrations/codex-desktop/server.bundle.mjs"))}]',
-        '[mcp_servers.classcue.env]',
-        f'CLASSCUE_CODEX_CONNECTION_FILE = {json.dumps(str(connection))}',
+        f'args = {json.dumps([str(entry), "--courses", sys.executable])}',
     ])
     (home / "config.toml").write_text(config, encoding="utf-8")
     env = {**os.environ, "CODEX_HOME": str(home)}

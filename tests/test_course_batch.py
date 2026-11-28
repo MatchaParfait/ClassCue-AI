@@ -407,7 +407,7 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
 
     node = shutil.which("node")
     project = Path(__file__).resolve().parents[1]
-    client_script = project / "integrations/codex-desktop/test/batch-protocol-client.mjs"
+    client_script = project / "integrations/agent/test/batch-protocol-client.mjs"
     if not node or not (client_script.parent.parent / "node_modules").is_dir():
         pytest.skip("Node and installed MCP SDK are required")
     ids = register_library_videos(batch, count=1)
@@ -440,23 +440,20 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
         "origin": origin, "library_id": batch.application.state.jobs.provider.library_id(),
         "token": connection_token(),
     }), encoding="utf-8")
-    (fake_install / "scripts/codex_course_tools.py").write_text(
+    (fake_install / "scripts/classcue_mcp_tools.py").write_text(
         "import json, sys\nfrom pathlib import Path\n"
         f"sys.path.insert(0, {str(project)!r})\n"
         "import classcue.course_connection as connection\n"
         "fixture = json.loads((Path(__file__).resolve().parents[1] / 'connection-fixture.json').read_text(encoding='utf-8'))\n"
         "connection.ensure_service = lambda: (fixture['origin'], fixture['library_id'])\n"
         "connection.connection_token = lambda: fixture['token']\n"
-        "from scripts.codex_course_tools import main\nmain()\n", encoding="utf-8")
-    connection_file = fake_install / "connection.json"
-    connection_file.write_text(json.dumps({
-        "format": "classcue-codex-connection", "version": 1,
-        "roots": [str(fake_install)],
-        "application": {"project_root": str(fake_install), "python": sys.executable},
-    }), encoding="utf-8")
+        "from scripts.classcue_mcp_tools import main\nmain()\n", encoding="utf-8")
+    entry = fake_install / "integrations/agent/server.bundle.mjs"
+    entry.parent.mkdir(parents=True)
+    shutil.copyfile(project / "integrations/agent/server.bundle.mjs", entry)
     try:
         result = subprocess.run(
-            [node, str(client_script), str(connection_file), str(ids[0]), *map(str, bulk_ids)],
+            [node, str(client_script), str(entry), sys.executable, str(ids[0]), *map(str, bulk_ids)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         assert result.returncode == 0, result.stdout + result.stderr

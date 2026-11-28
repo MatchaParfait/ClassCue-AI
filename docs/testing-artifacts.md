@@ -44,8 +44,7 @@ Python 环境、`node_modules`、模型和 npm／uv 等共享下载缓存不属�
 ```powershell
 node tests/run_validation.cjs --label backend -- python -m pytest tests -q
 npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1
-npm --prefix integrations/codex-desktop test
-npm --prefix integrations/dsh-desktop test
+npm --prefix integrations/agent test
 ```
 
 直接运行 `python -m pytest tests -q` 也会自动创建运行目录。
@@ -55,10 +54,10 @@ pytest 的 `tmp_path`、`tempfile`、缓存和 JUnit 报告统一归档。
 pytest 与 Vitest 的通过、失败和跳过明细可从各自的 JUnit 报告查看。
 
 统一启动器接受 `--cwd <目录>`，并把 `--` 后的命令参数直接传给子进程，
-不通过 shell 拼接。例如运行尚未接入 npm 脚本的新插件：
+不通过 shell 拼接。以下命令从 ClassCue 独立 MCP 的目录运行测试。
 
 ```powershell
-node tests/run_validation.cjs --label study-recall --cwd integrations/study-recall -- npm test
+node tests/run_validation.cjs --label agent-mcp --cwd integrations/agent -- npm test
 ```
 
 `CLASSCUE_TEST_RUN_DIR` 是父子进程共享的本轮目录，普通调用不需要手工设置。
@@ -88,8 +87,6 @@ Python 验收解释器可通过已有的 `CLASSROOM_TEST_PYTHON` 指定。
 浏览器依赖继续由 `tests/playwright.cjs` 定位。
 
 桌面验收把安装副本、合成视频和截图放入本轮目录。
-DSH 验收传入的隔离 home/profile 作为模板，实际打开本轮复制的配置，
-模板需预先完成必要准备并关闭相关进程。发行验收 `prepare` 可以省略 `--root`，
 自动在本轮创建含 `.runtime` 的新安装目录；后续 `start`、`inspect` 使用同一
 `--run-dir` 和准备结果中的安装路径。发行隔离检查继续保留。
 

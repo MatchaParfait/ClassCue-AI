@@ -22,14 +22,14 @@
 
 ### 用片段 ID 读取用户选好的课堂材料
 
-2026-11-28 · 关联源码：[片段分享](../classcue/discussion/clip_share.py)、[MCP 回传](../integrations/codex-desktop/server.mjs)、[宿主回归](../tests/test_clip_mcp_hosts.py)。
+2026-11-28 · 关联源码：[片段分享](../classcue/discussion/clip_share.py)、[MCP 回传](../integrations/agent/server.mjs)、[宿主回归](../tests/test_clip_mcp_hosts.py)。
 
 旧片段把整段字幕和图片交给桌面草稿，窗口切换或附件处理失败时难以确认资料是否完整。现在用户复制片段 ID，由 Agent 读取原选区和所选证据。MCP 先返回带出现时间的 PPT，再返回字幕。超出一页时续读，补读限于本次授权的字幕范围。截图只作为参考画面。宿主可能为图像补充元数据，验收以模型请求中的相对顺序和实际图像为准。
 
 ### 完整字幕和多视频题目一次请求，超出容量再续读
 
 2026-11-15 · 关联源码：[课程工具](../classcue/course_tools.py)、
-[学习 Skill](../integrations/codex-desktop/skills/classcue-courses/SKILL.md)
+[学习 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
 
 **原来的问题：** 字幕每次最多 100 句、12,000 字符，已保存分析默认每页 20 条且只接受
 单个视频。读一节课或查看一周题目时，Agent 必须反复请求；只要求 Skill“一次取全”
@@ -45,7 +45,7 @@
 
 ### 压缩字幕包装，并验证宿主实际交给模型的完整内容
 
-2026-11-15 · 关联源码：[返回结构](../integrations/codex-desktop/course-tools.mjs)、
+2026-11-15 · 关联源码：[返回结构](../integrations/agent/course-tools.mjs)、
 [字幕读取](../classcue/course_tools.py)、
 [宿主传递回归](../tests/test_codex_mcp_images.py)
 
@@ -111,11 +111,11 @@ MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字�
 
 2026-11-24 补充。后端已用 `no_subtitles` 区分「当前范围缺字幕」，但插件此前未在返回结构中声明这一值。
 两端现在都承认该状态，Agent 可据此提示先转写。该值用于只搜索字幕且范围内的视频都缺字幕的情况。
-[工具返回结构](../integrations/codex-desktop/course-tools.mjs) · [插件协议测试](../integrations/codex-desktop/test/package.test.mjs)
+[工具返回结构](../integrations/agent/course-tools.mjs) · [插件协议测试](../integrations/agent/test/package.test.mjs)
 
 ### 统一搜索可一次读取更多候选
 
-2026-11-24 · [工具参数和返回结构](../integrations/codex-desktop/course-tools.mjs) ·
+2026-11-24 · [工具参数和返回结构](../integrations/agent/course-tools.mjs) ·
 [分页实现](../classcue/course_tools.py)
 
 统一搜索原先每次最多返回 50 条，需要横向比较超过 50 条候选时要多调用一次。
@@ -127,7 +127,7 @@ MCP 之前借用网页处理中的私有函数读取音轨，又自行保存字�
 ### 区分笔记回放入口和临时地址
 
 2026-11-18 · 关联源码：[桌面启动器](../scripts/start_frontend.py)、
-[课程工具](../classcue/course_tools.py)、[课程 Skill](../integrations/codex-desktop/skills/classcue-courses/SKILL.md)
+[课程工具](../classcue/course_tools.py)、[课程 Skill](../integrations/agent/skills/classcue-courses/SKILL.md)
 
 **原来的问题：** 端口冲突后，MCP 会把当前临时端口当作普通回放链接返回，
 而下一次启动还会优先沿用它。笔记记录的入口因此可能随服务端口变化而失效。

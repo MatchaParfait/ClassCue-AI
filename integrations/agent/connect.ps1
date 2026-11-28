@@ -21,7 +21,7 @@ if (!$PythonExecutable) {
 if (!$PythonExecutable -or !(Test-Path -LiteralPath $PythonExecutable -PathType Leaf)) {
     throw '找不到 ClassCue 的 Python。请先启动一次 ClassCue，或提供 -PythonExecutable。'
 }
-$mcpEntry = (Resolve-Path -LiteralPath (Join-Path $installRoot 'integrations\codex-desktop\server.bundle.mjs')).Path
+$mcpEntry = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'server.bundle.mjs')).Path
 $pythonPath = (Resolve-Path -LiteralPath $PythonExecutable).Path
 $mode = if ($Scope -eq 'Clips') { '--clips' } else { '--courses' }
 $serverName = if ($Scope -eq 'Clips') { 'classcue_clip' } else { 'classcue_courses' }

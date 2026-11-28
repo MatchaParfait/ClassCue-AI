@@ -1,9 +1,9 @@
 # 功能、代码与依赖对照
 
-核对日期：2026-11-11；2026-11-17 补充资料退出及视频区间讨论边界。
+核对日期为 2026-11-28。
 本文描述当前源码工作区的主要边界，不是重构完成记录。
 两套资料库仍接入应用，退出方向已确定，拆除尚未执行；
-视频区间讲解通过独立片段 MCP 接入 Codex 和 DSH，旧讨论保留历史入口。
+视频区间讲解通过独立片段 MCP 接入 Codex 和 DSH。
 用途与实施边界见[资料库退役报告](plans/material-library-retirement.md)。
 具体功能参数与使用规则从[文档索引](README.md)进入对应说明。
 
@@ -22,7 +22,7 @@ flowchart LR
     API --> Processing["转写、分析与 PPT 处理"]
     Tools --> Search["字面、同音与语义检索"]
     Tools --> Processing
-    API --> Discussion["DSH / Codex 讨论桥接"]
+    API --> Discussion["片段分享与读取"]
     Search --> Store["视频库与派生索引"]
     Processing --> Store
     Discussion --> Store
@@ -33,8 +33,8 @@ flowchart LR
 [课程服务](../classcue/course_tools.py)还承担多种任务的调度。
 
 片段 MCP 和课程 MCP 可分别直接接入外部 Agent，使用同一 stdio 构建产物的两个模式。
-旧 Codex 插件继续承载原题讨论、历史上下文和已有课程连接。它们均通过本机应用提供数据，
-片段模式只开放当前分享的读取入口。参见[独立连接说明](features/clip-discussion-mcp.md)。
+两种模式均通过本机应用提供数据，片段模式只开放当前分享的读取入口。
+参见[独立连接说明](features/clip-discussion-mcp.md)。
 
 ## 功能定位
 
@@ -55,12 +55,10 @@ flowchart LR
 | 应用内题目理解 | [QuestionUnderstanding](../frontend/src/components/QuestionUnderstanding.tsx)、题目分析 API | [question_service.py](../classcue/question_service.py)、[question_analysis.py](../classcue/question_analysis.py)、[question_store.py](../classcue/question_store.py) | `question_materials`、`question_analyses`；与 Agent 直接看图是两条路径 |
 | 字幕字面搜索与同音回退 | [GlobalSearch](../frontend/src/components/GlobalSearch.tsx)；MCP `search_library` | [视频库检索](../classcue/library_search/README.md)中的 `literal.py` 提供原文查询，`unified.py` 汇总目录、书签、字幕与分析，`phonetics.py` 管同音索引 | 原字幕、搜索索引与分页快照；前端字幕搜索和 MCP 统一搜索不是同一接口 |
 | 本地 RAG / 语义检索 | 桌面与网页的 [SemanticSettings](../frontend/src/components/SemanticSettings.tsx) 管模型和索引。独立网页通过[语义 API](../api/semantic_search.py)查询，MCP 使用 `semantic_query` | [embedding_runtime.py](../classcue/library_search/embedding_runtime.py) 管模型，[semantic_index.py](../classcue/library_search/semantic_index.py) 管索引，[semantic.py](../classcue/library_search/semantic.py) 管召回与融合 | 共享 embedding 权重、CPU/GPU 环境、`semantic_videos`、`semantic_chunks`；当前仅索引字幕 |
-| 课程 MCP | [course-tools.mjs](../integrations/codex-desktop/course-tools.mjs)、[course_tools API](../api/course_tools.py) | [course_connection.py](../classcue/course_connection.py)、[CourseTools](../classcue/course_tools.py)、[播放链接](../classcue/playback_links.py)、[命令行桥接入口](../scripts/codex_course_tools.py) | 连接登记、库身份、课程范围、字幕/PPT/任务；默认整份字幕及多视频分析读取，超容量续读；`play_url` 直接打开网页端，`open_video` 通过 IPC 打开桌面；不是 DSH 的工具代理 |
+| 课程 MCP | [course-tools.mjs](../integrations/agent/course-tools.mjs)、[course_tools API](../api/course_tools.py) | [course_connection.py](../classcue/course_connection.py)、[CourseTools](../classcue/course_tools.py)、[播放链接](../classcue/playback_links.py)、[命令行桥接入口](../scripts/classcue_mcp_tools.py) | 连接登记、库身份、课程范围、字幕/PPT/任务；默认整份字幕及多视频分析读取，超容量续读；`play_url` 直接打开网页端，`open_video` 通过 IPC 打开桌面；不是 DSH 的工具代理 |
 | B 站讲解检索 | 可选 Codex 插件及找题 Skill，见[安装说明](../integrations/bilibili/README.md) | [MCP 入口](../integrations/bilibili/server.py)、[批量浏览服务](../integrations/bilibili/bili_mcp/service.py)、[字幕匹配](../integrations/bilibili/bili_mcp/subtitle_search.py) | 直接读取 B 站视频元数据和字幕，独立管理缓存、扫码登录和请求预算 |
-| MCP 看图 | `list_slides`、`read_slide`、`read_video_frame`、`read_analysis` | `CourseTools._read_image()`、[MCP 服务](../integrations/codex-desktop/server.mjs) 的图片返回分支 | 已提取 PPT、实际视频帧、已保存题目；图片交给外部 Agent 理解，不先存入资料库 |
-| 片段讲解 | [视频片段界面](../frontend/src/components/CodexVideoClip.tsx)、[片段路由](../api/clip_discussion.py)、`read_clip` | [片段分享](../classcue/discussion/clip_share.py)、[片段预览](../classcue/codex_video_clip.py) | `clip_shares` 保存选区、授权范围、资料版本和所选图片，Agent 按需读取 |
-| Codex 原题和旧片段讨论 | [原题界面](../frontend/src/components/CodexDiscussion.tsx)、[Codex 路由](../api/codex_bridge.py) | [CodexBridge](../classcue/codex_bridge.py)、[原生草稿适配](../classcue/codex_native_draft.py) | `codex_bridge_*`、学习工作区、快照及原生讨论绑定，旧片段入口用于打开历史会话 |
-| DSH 桌面讨论 | [DiscussionSettings](../frontend/src/components/DiscussionSettings.tsx)、[DshQuestionActions](../frontend/src/components/DshQuestionActions.tsx)、[DSH API](../api/dsh_bridge.py) | [DshBridge](../classcue/dsh_bridge.py)、[命名管道客户端](../classcue/dsh_pipe.py)、[DSH 插件](../integrations/dsh-desktop/package.json) | `dsh_bridge_*`、DSH 会话与目录绑定；当前为单题，视频区间待接入，不整体随资料库退出 |
+| MCP 看图 | `list_slides`、`read_slide`、`read_video_frame`、`read_analysis` | `encode_mcp_image()`、[MCP 服务](../integrations/agent/server.mjs) 的图片返回分支 | 已提取 PPT、实际视频帧、已保存题目；图片交给外部 Agent 理解，不先存入资料库 |
+| 片段讲解 | [视频片段界面](../frontend/src/components/VideoClipDiscussion.tsx)、[片段路由](../api/clip_discussion.py)、`read_clip` | [片段分享](../classcue/discussion/clip_share.py)、[片段预览](../classcue/discussion/clip_preview.py) | `clip_shares` 保存选区、授权范围、资料版本和所选图片，Agent 按需读取 |
 | 学习资料与手动选题 | `/study-materials`、[StudyMaterialsPage](../frontend/src/pages/StudyMaterialsPage.tsx)、[资料 API](../api/study_materials.py) | [StudyMaterialStore](../classcue/study_materials.py)、[study_material_parser.py](../classcue/study_material_parser.py)、[StudyCourseStore](../classcue/study_courses.py) | `study_documents`、`study_questions` 等表及资料文件；课程身份已被其他功能复用 |
 | 旧分类复习资料库 | `/materials`；[构建开关](../frontend/src/featureFlags.ts)默认关闭 | [materials API](../api/materials.py)、[MaterialStore](../classcue/material_store.py)、[material_agent.py](../classcue/material_agent.py) | `material_*` 表及 `materials` 资源；与上一行是两套实现 |
 | B 站讲解检索 | [BilibiliStudyPanel](../frontend/src/components/BilibiliStudyPanel.tsx)、[B 站 API](../api/bilibili.py)；界面默认隐藏 | [bilibili_study.py](../classcue/bilibili_study.py)、[bilibili_harness.py](../classcue/bilibili_harness.py)、[BilibiliStore](../classcue/bilibili_store.py) | `bili_*`、检索与核验证据；部分通用题图/题目理解代码仍借用这里的能力 |
@@ -87,9 +85,8 @@ flowchart LR
 | `retrieve()` / `fuse()`，见 `semantic.py` | 搜索上下文、查询向量及模型版本 / 两路候选 → 排序候选 | `retrieve()` 读取数据库与原字幕核对证据；`fuse()` 合并排名，不生成解题答案 |
 | `CourseTools.search_library()`，见 `course_tools.py` | 已验证搜索参数与可选库身份 → 带时间、证据及覆盖率的结果 | 管课程范围与任务资源检查；语义查询会加载本地模型，同音回退可能预热派生索引 |
 | `CourseTools.start_semantic_setup()`，见同文件 | 明确范围、设备与请求身份 → 后台任务 ID | 组合模型准备和字幕建索引；用户界面与 MCP 复用这条业务路径 |
-| `CourseTools._read_image()`，见同文件 | 视频/PPT 身份或取帧时间 → 图片与元数据 | 读取图片或解码视频，返回时核对来源身份；不运行识题模型 |
-| `preview_clip()` / `clip_snapshot()`，见 `codex_video_clip.py` | 视频时间范围及所选 PPT → 预览 / 可传送的片段快照 | 读取字幕、图片并验证指纹；创建讨论由 `CodexBridge` 负责 |
-| `CodexBridge.configure()`，见 `codex_bridge.py` | 学习工作区和客户端位置 → 已保存配置 | 同时登记课程 MCP 的应用位置；当前不能把它视为纯讨论设置 |
+| `encode_mcp_image()`，见同文件 | 视频/PPT 身份或取帧时间 → 图片与元数据 | 读取图片或解码视频，返回时核对来源身份；不运行识题模型 |
+| `preview_clip()`、`save_clip()` | 视频区间、所选 PPT → 预览或片段 ID | 校验指纹，保存选区、资料版本及可补读范围 |
 | `StudyCourseStore.for_folder()` / `question()`，见 `study_courses.py` | 文件夹 / 统一题目 ID → 课程归属 / 题目详情 | 当前混合课程目录、资料题和视频例题；部分读取路径会登记或更新统一题目身份 |
 | `plan_migration()` / `migrate()`，见 `storage_migration.py` | 当前存储与目标配置 → 预览 / 执行结果 | 前者只预览；后者复制校验、提交路径并清理原文件，带恢复记录 |
 
@@ -101,13 +98,13 @@ flowchart LR
 | 数据 | 负责模块 | 其他主要使用方 | 拆除注意 |
 | --- | --- | --- | --- |
 | 视频、文件夹、正式字幕、考点/题目时间段 | `VideoStore` 与处理流程 | 播放、搜索、MCP、分享、同步、讨论 | 产品核心数据，不能随资料库或桥接卸载删除 |
-| `study_courses`、`course_questions` | `study_courses.py`；初始化由资料初始化入口间接调用 | MCP 课程列表/范围、`library_search/unified.py`、Codex 片段与原题 | 删除资料模块前，先保留或迁出课程身份与所需初始化 |
-| `study_documents`、`study_document_blocks`、`study_questions`、`study_question_regions` | `StudyMaterialStore` | 资料阅读、手动选题、讨论快照 | 属于上传资料链路；区别于 `video_markers` 中的视频题目 |
+| `study_courses`、`course_questions` | `study_courses.py`；初始化由资料初始化入口间接调用 | MCP 课程列表/范围、`library_search/unified.py`、片段 MCP | 删除资料模块前，先保留或迁出课程身份与所需初始化 |
+| `study_documents`、`study_document_blocks`、`study_questions`、`study_question_regions` | `StudyMaterialStore` | 资料阅读、手动选题 | 属于上传资料链路；区别于 `video_markers` 中的视频题目 |
 | `material_*` | `MaterialStore` | 旧分类整理与资料 Agent | 属于默认隐藏的旧资料库，不能与 `study_*` 混为同一套 |
 | `semantic_videos`、`semantic_chunks` | `semantic_index.py` | 语义检索、覆盖率状态 | 派生索引可重建；删除它不应删除字幕 |
 | `video_bookmarks`、`video_study_progress` | `StudyBookmarkStore` | 续看、提醒、搜索、MCP | 是视频学习记录，不属于资料文件 |
-| `dsh_bridge_*` / `codex_bridge_*` | 各自桥接模块 | 原讨论恢复与草稿流程 | 功能退役后可先保留旧记录；清除会话/工作区应另行决定 |
-| `question_captures`、`question_visuals`、`question_materials`、`question_analyses` | 题图、配图及题目存储模块 | 视频例题、MCP 相关来源、Codex 原题、应用内理解 | 分清图片保存、本地配图和 AI 理解，不能按“题目”一词整批删除 |
+| `dsh_bridge_*` / `codex_bridge_*` | 旧版桥接 | 已退役的绑定记录 | 数据保留，新版片段读取无须迁移旧记录 |
+| `question_captures`、`question_visuals`、`question_materials`、`question_analyses` | 题图、配图及题目存储模块 | 视频例题、MCP 相关来源、应用内理解 | 分清图片保存、本地配图和 AI 理解，不能按“题目”一词整批删除 |
 | `processing_jobs` 与持久请求 | `JobManager`、`VideoStore` 及各任务实现 | 页面任务中心、MCP 查询、重试及恢复 | 更改任务实现时要考虑旧记录，不能只改当前页面 |
 
 ## 已确认的耦合
@@ -117,10 +114,7 @@ flowchart LR
 
 | 位置与当前依赖 | 为什么增加维护成本 | 建议边界 |
 | --- | --- | --- |
-| `codex_bridge.py` 从 `dsh_bridge.py` 导入 `encode`、`study_snapshot`；多处 Codex 代码从 `dsh_pipe.py` 导入 `BridgeFailure` | 删除资料单题路径时，Codex 区间仍依赖混合模块；DSH 单题快照也先实例化资料存储 | 拆开资料单题与公共编码、快照及异常，保留 Codex 区间和 DSH 后续接入所需能力 |
 | `CourseTools` 和 `library_search/unified.py` 直接查询 `study_courses`；`StudyCourseStore` 同时处理资料题和视频题 | 课程范围是核心能力，却借用了可选资料功能的表和初始化入口 | 保留稳定课程身份，将资料数量、资料操作与课程目录职责分开 |
-| `CodexBridge.configure()` 同时保存讨论配置并调用 `register_application()` | 删除讨论设置后，课程 MCP 的连接登记入口也会丢失 | 将“连接课程 MCP”作为独立能力保留；讨论工作区设置按需存在 |
-| `DshQuestionActions.tsx` 同时决定 DSH/Codex 分支并导出 `VideoQuestionDiscussion`；Codex 使用 DSH 命名的 CSS | 文件名无法说明实际包含的共用职责，删除 DSH 组件会破坏 Codex/题图入口 | 分开提供者选择、共用讨论入口和具体实现；保留部分使用中样式时同步改名 |
 | `question_captures.py` 借用 `BilibiliStore.marker()`；题目理解复用 B 站模型和数据结构 | 普通截图和题目理解会随着可选 B 站功能变化；前端隐藏 B 站并未消除依赖 | 需要退役 B 站时先保留标记读取、图片验证和通用 AI 调用，避免直接删除整组文件 |
 | `api/main.py` 定义 `JobManager`、`StoreProvider`、大量路由与生命周期；`CourseTools` 等直接操作 `jobs._lock` | HTTP 装配、任务实现和并发保护的修改面叠加，调用者依赖内部锁协议 | 新变更优先沿现有 router 拆分；需要调整并发时再提炼明确的任务操作入口 |
 | 仅转写和批量重转已支持资源暂停后续跑。部分失败的批次在各入口提示的操作不同 | 批处理页能重试，任务中心和 MCP 查询却可能没有提示 | 根据任务状态和剩余工作提供可用操作。 |
@@ -143,7 +137,6 @@ RAG 的模型/索引/召回分工、存储迁移事务和独立书签存储。
 
 | 拟移除能力 | 相对工作量 | 先处理什么 | 保留什么及重点回归 |
 | --- | --- | --- | --- |
-| 资料单题讨论适配 | 中等 | 拆开资料快照与共用编码/异常；清理专属入口和调用，不整体删除 DSH 传输层 | Codex 视频区间、连接设置、课程工具及已有讨论；DSH 区间另行实现 |
 | 学习资料上传、阅读与手动框题 | 较大，已确定退出方向 | 拆开课程核心与资料统计，解除资料题适配；同步清理专属入口、初始化和打包项 | 课程列表与搜索、视频题图、字幕/PPT、已有课程 ID、视频区间讨论；历史资料不自动清除 |
 | 旧分类复习资料库 | 较小到中等，已确定退出方向 | 除隐藏页面外，还要清理 API 注册、初始化、专属任务、解析依赖与发行清单 | 当前视频/字幕流程和共用依赖；与新资料库分别核对删除范围 |
 | RAG 可选环境 | 运行资源卸载较小；移除整项功能为中等 | 用户运行资源清理由现有检索设置处理；源码退役另需处理混合搜索参数、任务与数据库初始化 | 字面/同音搜索、正式字幕；可重建索引与课程原数据分开处置 |
@@ -158,8 +151,8 @@ RAG 的模型/索引/召回分工、存储迁移事务和独立书签存储。
 5. 验证保留能力，尤其是新库启动、已有库打开、课程身份、MCP、图片与任务恢复。
 6. 把“禁用功能”“删除源码”“卸载依赖”“清除用户数据”分别说明；旧数据默认保留。
 
-可从[DSH 测试](../tests/test_dsh_bridge.py)、[Codex 测试](../tests/test_codex_bridge.py)、
-[片段测试](../tests/test_codex_video_clip.py)、[课程检索测试](../tests/test_course_retrieval.py)、
+可从[片段测试](../tests/test_clip_discussion.py)、[宿主测试](../tests/test_clip_mcp_hosts.py)、
+[片段预览测试](../tests/test_clip_preview.py)、[课程检索测试](../tests/test_course_retrieval.py)、
 [课程目录测试](../tests/test_study_courses.py)、[语义检索测试](../tests/test_semantic_search.py)
 和[发行清单测试](../tests/test_release_manifest.py)寻找现有行为约束。
 这些是回归入口，不表示文档整理时已执行这些测试。

@@ -14,9 +14,6 @@ vi.mock("../api/studyMaterials", async original => ({
 vi.mock("./StudyMaterialsPage", () => ({
   StudyMaterialsPage: ({ courseId }: { courseId: string }) => <div data-course-reader={courseId}>上传资料阅读器</div>,
 }));
-vi.mock("../components/DshQuestionActions", () => ({
-  DshQuestionActions: ({ questionId }: { questionId: string }) => <button data-discussion={questionId}>DSH 讨论</button>,
-}));
 
 let root: Root, container: HTMLDivElement, cache: QueryClient;
 const database: api.StudyCourse = { id: "db", name: "数据库", folder_id: 1, document_count: 3, question_count: 5 };
@@ -83,10 +80,10 @@ it("shows course folders first and opens a reader scoped to the chosen course", 
   expect(container.querySelector("[data-course-reader]")?.getAttribute("data-course-reader")).toBe("algo");
 });
 
-it("reads the course's video questions and uses the shared discussion identity", async () => {
+it("reads the course's video questions and links back to the original video time", async () => {
   await mount("/study-materials?course=db&tab=video");
   expect(api.getCourseVideoQuestions).toHaveBeenCalledWith("db");
-  expect(container.querySelector("[data-discussion]")?.getAttribute("data-discussion")).toBe("video-q");
+  expect(container.querySelector('img[alt="视频中的情景题"]')).not.toBeNull();
   expect(container.querySelector('a[href="/review/5?start_ms=1000&library_id=library"]')).not.toBeNull();
   expect(container.querySelector(".study-course-reader")?.hasAttribute("hidden")).toBe(true);
 });
@@ -136,7 +133,7 @@ it("retries the actual failed video-question request", async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("读取例题失败");
   await click("重新读取");
   expect(api.getCourseVideoQuestions).toHaveBeenCalledTimes(2);
-  expect(container.querySelector("[data-discussion]")).not.toBeNull();
+  expect(container.querySelector('img[alt="视频中的情景题"]')).not.toBeNull();
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 

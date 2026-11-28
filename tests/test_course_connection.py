@@ -38,21 +38,6 @@ def test_bridge_timeout_preserves_semantic_inference_budget(monkeypatch, tool, a
         assert timeout > INFERENCE_TIMEOUT_SECONDS
 
 
-def test_registration_preserves_workspaces_and_other_fields(tmp_path):
-    path = tmp_path / "connection.json"
-    path.write_text(json.dumps({"format": "classcue-codex-connection", "version": 1,
-                                "roots": [str(tmp_path)], "other": "preserved"}))
-    connection.register_application(path, tmp_path)
-    value = json.loads(path.read_text())
-    assert value["other"] == "preserved" and value["roots"] == [str(tmp_path)]
-    assert Path(value["application"]["project_root"]) == tmp_path
-    assert Path(value["application"]["python"]).is_absolute()
-    first = connection.connection_token(tmp_path)
-    assert first == connection.connection_token(tmp_path)
-    assert connection.authenticated(f"Bearer {first}", first)
-    assert not connection.authenticated("Bearer wrong", first)
-
-
 def test_navigation_ipc_rejects_nonlocal_and_unexpected_paths(tmp_path):
     called = []
     instance = SingleInstance(tmp_path, lambda payload: called.append(payload) or {"ok": True})

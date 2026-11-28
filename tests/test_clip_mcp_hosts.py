@@ -16,7 +16,7 @@ import pytest
 from PIL import Image
 
 from tests.test_clip_discussion import app_clip, read, share
-from tests.test_codex_video_clip import clip
+from tests.test_clip_preview import clip
 
 
 @pytest.fixture
@@ -27,10 +27,10 @@ def connection(app_clip, tmp_path):
     clip_id = share(app_clip, 15_000, 90_000)
     response = read(app_clip, clip_id).json()
     root = Path(__file__).resolve().parents[1]
-    folder = tmp_path / "integrations" / "codex-desktop"
+    folder = tmp_path / "integrations" / "agent"
     folder.mkdir(parents=True)
     entry = folder / "server.bundle.mjs"
-    shutil.copyfile(root / "integrations/codex-desktop/server.bundle.mjs", entry)
+    shutil.copyfile(root / "integrations/agent/server.bundle.mjs", entry)
     shutil.copytree(root / "classcue", tmp_path / "classcue",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     scripts = tmp_path / "scripts"

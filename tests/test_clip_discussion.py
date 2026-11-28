@@ -8,7 +8,7 @@ import pytest
 
 from api.clip_discussion import router
 from classcue.core import TranscriptSegment
-from tests.test_codex_video_clip import clip
+from tests.test_clip_preview import clip
 
 
 @pytest.fixture
@@ -108,3 +108,45 @@ def test_selected_image_changes_are_detected_before_returning_it(app_clip):
     clip_id = share(app_clip)
     (app_clip[3] / "0.png").write_bytes(b"modified")
     assert read(app_clip, clip_id).headers["X-ClassCue-Clip-Error"] == "clip_image_changed"
+
+
+def test_application_can_share_from_a_library_with_retired_bindings(app_clip, monkeypatch):
+    from api.main import create_app
+    from classcue import asr_storage
+    from classcue.course_connection import connection_token
+    from classcue.video_store import VideoStore
+
+    _, store, video_id, slide_root = app_clip
+    legacy_tables = ("codex_bridge_requests", "dsh_bridge_requests")
+    with store.connect() as db:
+        db.executescript("""
+            CREATE TABLE codex_bridge_requests (
+                request_id TEXT PRIMARY KEY, question_id TEXT NOT NULL, content_version INTEGER NOT NULL,
+                snapshot TEXT NOT NULL, receipt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE dsh_bridge_requests (
+                request_id TEXT PRIMARY KEY, question_id TEXT NOT NULL, content_version INTEGER NOT NULL,
+                instance_id TEXT NOT NULL, snapshot TEXT NOT NULL, receipt TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO codex_bridge_requests (request_id, question_id, content_version, snapshot, receipt)
+                VALUES ('old-test-id', 'question', 1, '{}', '{"status":"bound"}');
+            INSERT INTO dsh_bridge_requests (request_id, question_id, content_version, instance_id, snapshot, receipt)
+                VALUES ('old-test-id', 'question', 1, 'example-instance', '{}', '{"status":"bound"}');
+        """)
+    monkeypatch.setenv("CLASSROOM_DESKTOP_MODE", "1")
+    monkeypatch.setattr(asr_storage, "slide_directory", lambda *_: slide_root)
+    reopened = VideoStore(store.path)
+    with TestClient(create_app(reopened)) as client:
+        sample = (client, reopened, video_id, slide_root)
+        clip_id = share(sample)
+        library_id = client.get("/api/health").json()["library_id"]
+        result = client.post("/api/clip-discussion/read", json={
+            "library_id": library_id, "arguments": {"clip_id": clip_id},
+        }, headers={"Authorization": f"Bearer {connection_token()}"})
+        assert [part["type"] for part in result.json()["content"]] == ["text", "image", "text"]
+        assert client.get("/api/codex-bridge/settings").status_code == 404
+        assert client.get("/api/dsh-bridge/status").status_code == 404
+    with reopened.connect() as db:
+        for table in legacy_tables:
+            assert db.execute(f"SELECT receipt FROM {table} WHERE request_id = ?", ("old-test-id",)).fetchone()[0] == (
+                '{"status":"bound"}'
+            )

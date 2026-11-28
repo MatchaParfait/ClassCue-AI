@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import hmac
-import json
 import os
 from pathlib import Path
 import secrets
@@ -40,17 +39,6 @@ def connection_token(project=PROJECT_ROOT):
 
 def authenticated(header, token):
     return hmac.compare_digest(header or "", f"Bearer {token}")
-
-
-def register_application(file, project=PROJECT_ROOT):
-    path = Path(file)
-    with FileLock(str(path.with_suffix(".lock")), timeout=5):
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-        if value.get("format") != "classcue-codex-connection" or value.get("version") != 1:
-            raise ValueError("插件连接设置格式无效")
-        value["application"] = {"project_root": str(Path(project).resolve()),
-                                "python": sys.executable}
-        atomic_json(path, value)
 
 
 def ensure_service():

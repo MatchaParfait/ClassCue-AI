@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "classcue": {
-      "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.bundle.mjs"]
-    }
-  }
-}

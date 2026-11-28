@@ -112,13 +112,8 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 在课堂视频里框选一段，复制讲解指令，粘贴到 Codex 或 DeepSeek Harness 后发送。
 Agent 通过本机 MCP 读取所选 PPT 和字幕。[首次连接与使用说明](docs/features/clip-discussion-mcp.md)。
 
-使用 Codex Desktop 的用户可以额外安装 ClassCue 插件，让 Agent 搜索已有字幕、
-查看指定时刻的 PPT 或视频画面，读取考点题目，或按需提交转写和批处理任务。
-也可以从 APP 的题目打开持续讨论。
-
-插件与 APP 在同一仓库维护，单独安装、单独更新；不安装插件也能正常使用 APP。
-安装步骤、连接方式与更新说明见[Codex 可选配套](docs/features/codex-plugin-install.md)。
-工具返回的字幕和图片会进入当前 Codex 对话，按所用 Codex 服务处理。
+可单独连接 ClassCue 课程 MCP，搜索字幕、读取 PPT、考点和题目，或提交后台转写和批处理任务。
+连接方式见[课程 MCP](docs/features/codex-course-tools.md)。工具读取的资料可能进入所选模型服务。
 
 如果常在 B 站找例题，推荐按需安装[「B 站讲解检索」插件](integrations/bilibili/README.md)。
 它能批量比较分 P、按考点搜索字幕，并跳到已核实的讲解时间。

@@ -8,9 +8,9 @@ from PIL import Image
 import pytest
 
 import api.main as api_main
+import classcue.course_tools as course_tools
 from classcue.asr_storage import slide_directory
 from classcue.course_connection import connection_token
-from classcue.course_tools import CourseTools
 from tests.test_course_tools import fixture, video
 from tests.test_course_retrieval import retrieval, seed_slides
 
@@ -37,7 +37,7 @@ def test_slow_image_read_keeps_task_cancellation_responsive(retrieval, monkeypat
     f = retrieval
     _, image, _, payload = image_request(f, kind)
     entered, release = Event(), Event()
-    original = CourseTools._image
+    original = course_tools.encode_mcp_image
 
     def blocked(path):
         entered.set()
@@ -51,7 +51,7 @@ def test_slow_image_read_keeps_task_cancellation_responsive(retrieval, monkeypat
             return image
         monkeypatch.setattr(api_main, "video_preview_frame", decode)
     else:
-        monkeypatch.setattr(CourseTools, "_image", staticmethod(blocked))
+        monkeypatch.setattr(course_tools, "encode_mcp_image", blocked)
     f.store.create_job("paused-for-cancel", "course_transcribe")
     f.store.update_job("paused-for-cancel", status="resource_paused")
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -73,7 +73,7 @@ def test_image_read_rejects_evidence_changed_while_encoding(retrieval, monkeypat
     kind = "frame" if change.startswith("frame") else "slide"
     video_id, image, slide_id, payload = image_request(f, kind)
     entered, release = Event(), Event()
-    original = CourseTools._image
+    original = course_tools.encode_mcp_image
 
     def blocked(path):
         result = original(path)
@@ -81,7 +81,7 @@ def test_image_read_rejects_evidence_changed_while_encoding(retrieval, monkeypat
         assert release.wait(5)
         return result
 
-    monkeypatch.setattr(CourseTools, "_image", staticmethod(blocked))
+    monkeypatch.setattr(course_tools, "encode_mcp_image", blocked)
     monkeypatch.setattr(api_main, "video_preview_frame", lambda *_args: image)
     with ThreadPoolExecutor(max_workers=1) as pool:
         picture = pool.submit(post_image, f, kind, payload)

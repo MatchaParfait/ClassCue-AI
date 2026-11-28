@@ -192,7 +192,7 @@ ID 校验、课程范围和任务互斥由程序保证，不依赖 Agent 记住�
 
 相关源码与说明：
 
-- [现有 MCP 服务](../../integrations/codex-desktop/server.mjs)
+- [现有 MCP 服务](../../integrations/agent/server.mjs)
 - [Codex 桌面讨论插件](../features/codex-desktop-bridge.md)
 - [字幕搜索接口](../api/subtitle-search.md)
 - [课程归属](../../classcue/study_courses.py)

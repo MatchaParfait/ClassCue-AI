@@ -65,26 +65,26 @@ jobs:
           python -m compileall -q classcue api scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # Codex 插件：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
-  codex-plugin:
+  # 独立 Agent MCP：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
+  agent-mcp:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: integrations/codex-desktop
+        working-directory: integrations/agent
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: integrations/codex-desktop/package-lock.json
+          cache-dependency-path: integrations/agent/package-lock.json
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Verify shipped plugin artifacts
+      - name: Verify shipped MCP artifacts
         run: npm run build:check
       - name: Check syntax
         run: npm run check
-      - name: Test plugin
+      - name: Test MCP
         run: npm test
 
   bilibili-plugin:
