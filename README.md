@@ -89,6 +89,14 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 
 **导入会将视频移入软件的视频库**，复制并校验成功后才删除原文件。请先备份重要视频。
 
+### 导出旧版学习资料
+
+原学习资料页已退役。若曾导入讲义或保存框题，可在 ClassCue 安装目录打开 PowerShell，导出原件、附件和题目索引。
+
+```powershell
+.\.runtime\venv\Scripts\python.exe -m scripts.export_study_materials .\学习资料备份.zip
+```
+
 ## 更新与公告
 
 在“设置 → 关于与更新”中检查新版本，也可以开启自动检查。更新安装前会征求你的确认，不会静默安装或强制重启。

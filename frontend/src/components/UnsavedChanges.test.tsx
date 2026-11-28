@@ -55,13 +55,13 @@ it("keeps drafts while switching settings categories and prompts only when leavi
 });
 it("still protects query navigation outside the settings page", async () => {
   await mount();
-  await act(async () => { await router.navigate("/study-materials?document=first"); });
+  await act(async () => { await router.navigate("/process?draft=first"); });
   await click("修改");
-  await act(async () => { await router.navigate("/study-materials?document=second"); });
-  expect(router.state.location.search).toBe("?document=first");
+  await act(async () => { await router.navigate("/process?draft=second"); });
+  expect(router.state.location.search).toBe("?draft=first");
   expect(document.querySelector(".unsaved-dialog")).not.toBeNull();
   await click("放弃修改");
-  expect(router.state.location.search).toBe("?document=second");
+  expect(router.state.location.search).toBe("?draft=second");
 });
 it("keeps the page and draft on save failure and proceeds only after a successful retry", async () => {
   await mount(); await click("修改"); await link("返回");

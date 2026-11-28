@@ -15,7 +15,7 @@
 | 查找 MCP 调用次数、返回格式与宿主传递的优化经验 | [MCP 优化心得](mcp-optimization-lessons.md) |
 | 审查测试场景、确认业务预期并推进测试修缮 | [测试审查与修缮计划](plans/test-review-plan.md) |
 | 了解两套资料库的用途及退出范围，保留视频区间讨论 | [资料库退役与视频区间讨论保留](plans/material-library-retirement.md) |
-| 开发资料阅读、课程归属和手动选题 | [学习资料与手动选题](features/study-materials.md) |
+| 导出旧讲义和已保存的题目 | [学习资料退役与历史导出](features/study-materials.md) |
 | 复制课堂片段指令并连接 Codex 或 DeepSeek Harness | [用 Agent 讲解课堂片段](features/clip-discussion-mcp.md) |
 | 在 Codex 检索本地课程、读取字幕和管理转写 | [Codex 课程工具](features/codex-course-tools.md) |
 | 查阅 Codex 课程工具的首版设计与修复记录 | [Codex 课程工具第一版草案](plans/codex-course-tools.md) |
@@ -54,7 +54,7 @@ docs/
 
 | 模块 | 文档 | 内容 |
 | --- | --- | --- |
-| 学习资料 | [学习资料与手动选题](features/study-materials.md) | 按课程导入资料、连续框选、原文定位、题目版本与接口 |
+| 历史学习资料 | [学习资料退役与历史导出](features/study-materials.md) | 旧页面回到视频库，原件和框题支持离线导出 |
 | Codex 课程工具 | [检索与转写](features/codex-course-tools.md) | MCP 课程范围、字幕证据、播放导航及后台纯转写 |
 | AI 配置 | [AI 服务连接](features/ai-connections.md) | 多连接、请求参数、密钥保存及配置迁移 |
 | 桌面运行 | [桌面生命周期](features/desktop-lifecycle.md) | 启动、复用、托盘、停止与重启 |
@@ -94,7 +94,7 @@ docs/
 | 文档 | 当前状态 |
 | --- | --- |
 | [测试审查与修缮计划](plans/test-review-plan.md) | 维护总索引、扫描规约和分工；先完成小范围修缮试点，再全量扫描和逐模块修缮 |
-| [资料库退役与视频区间讨论保留](plans/material-library-retirement.md) | 已完成用途和依赖盘点，删除尚未实施；区间已接入独立 MCP |
+| [资料库退役与视频区间讨论保留](plans/material-library-retirement.md) | 学习资料页已退役，区间已接入独立 MCP |
 | [资料题目与 DSH 学习记录计划](plans/material-question-study-plan.md) | 导入、选题和课程组织已实现，旧会话桥接已退役 |
 | [副视角语音自动对齐计划](plans/secondary-view-auto-alignment.md) | 首版已实现；保留阈值和设计决策，现行行为见功能说明 |
 | [Codex 课程工具第一版草案](plans/codex-course-tools.md) | 首版已交付；保留原始设计、后续扩展与修复记录，现行接口以功能说明为准 |

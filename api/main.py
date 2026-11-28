@@ -106,7 +106,7 @@ from classcue.storage.sqlite_connection import MAX_SQLITE_INTEGER
 from api.denoise import router as denoise_router
 from api.questions import router as question_router
 from api.materials import router as materials_router
-from api.study_materials import router as study_materials_router
+from api.course_identity import router as course_identity_router
 from api.study_bookmarks import router as study_bookmarks_router
 from api.upload_io import run_upload_io
 from api.secondary_alignment import router as secondary_alignment_router
@@ -1327,7 +1327,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         provider, jobs, lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
     ))
     api.include_router(materials_router(provider, jobs))
-    api.include_router(study_materials_router(provider, jobs))
+    api.include_router(course_identity_router(provider))
     api.include_router(study_bookmarks_router(provider))
     api.include_router(secondary_alignment_router(provider, jobs, storage_migrating.is_set))
     from api.clip_discussion import router as clip_discussion_router

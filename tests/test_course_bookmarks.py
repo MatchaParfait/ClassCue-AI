@@ -6,7 +6,7 @@ import pytest
 
 from classcue.course_mcp.connection import connection_token
 from classcue.playback.bookmarks import StudyBookmarkStore
-from classcue.study_material_library.courses import StudyCourseStore
+from classcue.course_identity.service import CourseStore
 from tests.test_course_tools import fixture, video, call
 
 
@@ -53,7 +53,7 @@ def test_recursive_course_video_intersection_and_root_scopes(fixture):
     f = fixture
     parent = f.store.create_folder("机器学习")
     child = f.store.create_folder("第二章", parent)
-    binding = StudyCourseStore(f.store).create(folder_id=parent)
+    binding = CourseStore(f.store).create(folder_id=parent)
     one, two = video(f, "第一课", parent), video(f, "第二课", child)
     outside = video(f, "其他课")
     repo = StudyBookmarkStore(f.store)

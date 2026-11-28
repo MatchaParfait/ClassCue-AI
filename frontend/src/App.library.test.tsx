@@ -1617,9 +1617,7 @@ describe("folder window", () => {
     click(container.querySelector(".folder-card-link"));
     await flushUpdates();
     const close = container.querySelector<HTMLButtonElement>(".folder-window-close")!;
-    const materials = container.querySelector<HTMLAnchorElement>('.folder-window-actions a[href^="/study-materials?folder="]')!;
-    expect(materials).not.toBeNull();
-    expect(container.querySelector('.folder-window-content a[href^="/study-materials?folder="]')).toBeNull();
+    expect(container.querySelector('.folder-window-actions a[href^="/study-materials"]')).toBeNull();
     const last = container.querySelector<HTMLButtonElement>(".folder-window-actions > button:last-child")!;
     expect(keyDown("Tab", true).defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(last);

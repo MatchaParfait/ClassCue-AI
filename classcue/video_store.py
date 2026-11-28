@@ -382,8 +382,6 @@ class VideoStore:
             initialize_course_identity(connection)
             from classcue.legacy_material_library.store import initialize_materials
             initialize_materials(connection)
-            from classcue.study_material_library.store import initialize_study_materials
-            initialize_study_materials(connection)
             from classcue.device_exchange.study_sync import initialize as initialize_study_sync
             initialize_study_sync(connection)
             self._restore_completed_analysis_status(connection)

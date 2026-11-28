@@ -29,8 +29,6 @@ function Fixture() {
     <button onClick={() => tabs.setLibrary("library-b")}>Library B</button>
     <button onClick={() => tabs.setLibrary("library-a")}>Library A</button>
     <button onClick={() => tabs.register(video(1, "library-b", "Other library"))}>Open B</button>
-    <button onClick={() => tabs.registerStudyMaterials("library-a", "/study-materials?course=course&document=1")}>Open materials</button>
-    <button onClick={() => tabs.registerStudyMaterials("library-a", "/study-materials?course=other&document=2")}>Other document</button>
     <input aria-label="测试笔记" onChange={() => setDirty(true)} />
     <input aria-label="录入快捷键" data-shortcut-recorder readOnly />
     <button onClick={() => setDirty(true)}>Edit note</button>
@@ -137,48 +135,18 @@ it("moves keyboard focus without switching until activated, and Delete closes on
   expect(router.state.location.pathname).toBe("/review/2");
 });
 
-it("keeps one materials tab among videos and updates its destination without changing its position", async () => {
-  await click(button("Open 1")); await click(button("Open materials")); await click(button("Open 2"));
-  await click(button("Open materials")); await click(button("Other document"));
-  expect(links().map(link => link.textContent)).toEqual(["Lesson 1", "学习资料", "Lesson 2"]);
-  expect(links()[1].querySelector(".lucide-file-text")).not.toBeNull();
-  await click(links()[1]);
-  expect(router.state.location.pathname).toBe("/study-materials");
-  expect(new URLSearchParams(router.state.location.search).get("document")).toBe("2");
-  expect(new URLSearchParams(router.state.location.search).get("course")).toBe("other");
-  expect(links()[1].getAttribute("aria-current")).toBe("page");
-  await click(button("关闭资料标签：学习资料"));
-  expect(router.state.location.pathname).toBe("/review/2");
-  expect(links().map(link => link.textContent)).toEqual(["Lesson 1", "Lesson 2"]);
-});
-
-it("isolates the materials tab by library and keeps it active across every materials view", async () => {
-  await click(button("Open materials"));
-  for (const path of ["/study-materials", "/study-materials?course=course&tab=video", "/study-materials?view=unassigned"]) {
-    await go(path);
-    expect(links()[0].getAttribute("aria-current")).toBe("page");
-  }
-  await click(button("Library B"));
-  expect(links()).toHaveLength(0);
-  await click(button("Library A"));
-  expect(links().map(link => link.textContent)).toEqual(["学习资料"]);
-});
-
-it("cycles in visible order through videos and the latest materials destination, wrapping both ways", async () => {
-  await go("/review/1"); await click(button("Open materials")); await go("/review/2");
-  await click(button("Other document"));
+it("cycles in visible order through videos, wrapping both ways", async () => {
+  await go("/review/1"); await go("/review/2"); await go("/review/3");
   const forward = await key({ key: "Tab" });
   expect(forward.defaultPrevented).toBe(true);
   expect(router.state.location.pathname).toBe("/review/1");
   expect(document.activeElement).toBe(links()[0]);
   await key({ key: "Tab" });
-  expect(router.state.location.pathname + router.state.location.search).toBe("/study-materials?course=other&document=2");
-  expect(links()[1].getAttribute("aria-current")).toBe("page");
-  await key({ key: "Tab" });
   expect(router.state.location.pathname).toBe("/review/2");
-  await key({ key: "Tab" });
   await key({ key: "Tab", shiftKey: true });
-  expect(router.state.location.pathname).toBe("/review/2");
+  expect(router.state.location.pathname).toBe("/review/1");
+  await key({ key: "Tab", shiftKey: true });
+  expect(router.state.location.pathname).toBe("/review/3");
 });
 
 it("supports PageUp and PageDown, shows the active tab, and exposes shortcut help", async () => {

@@ -155,7 +155,7 @@ OCR 缓存属于每张来源图片，独立于查询是否与历史图片相同�
 ### 标签身份与返回位置分别维护
 
 2026-11-07 · 关联源码：[标签栏](../frontend/src/components/ReviewTabs.tsx)、
-[资料阅读页](../frontend/src/pages/StudyMaterialsPage.tsx)
+[资料页退役记录](features/study-materials.md)
 
 **问题：** 每份资料单独登记标签会挤占顶部空间；整体入口若只记固定地址，
 又容易在切回时丢失当前课程和文件。关闭标签若先删除记录再确认离开，

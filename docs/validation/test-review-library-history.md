@@ -6,7 +6,7 @@
 后续人工已确认 D1、D2 的主要规则；删除确认框已按要求精简，验证结果另记。
 副视频联动删除与课程绑定恢复待整模块修缮，D3 至 D8 仍待确认。
 随后确定退出两套资料库并保留视频区间讨论，已完成
-[用途与依赖盘点](../plans/material-library-retirement.md)；尚未实施删除。
+[用途与依赖盘点](../plans/material-library-retirement.md)。下文的资料页场景记录退役前的行为。
 
 [返回测试审查与修缮计划](../plans/test-review-plan.md)。
 
@@ -369,7 +369,7 @@ Windows 无法回收时取消删除，不回退为永久删除。
 | [main.py](../../api/main.py) 的库删除及历史路由 | 文件变更保护、任务锁、HTTP 错误、传递当前截图目录 |
 | [video_store.py](../../classcue/video_store.py) | 回收快照、文件身份、失败补偿、持久日志、子树及统一历史 |
 | [windows_recycle.py](../../classcue/library_edit/windows_recycle.py) | 独立 Shell worker、回收凭据、原项目恢复、拒绝永久删除 |
-| [study_courses.py](../../classcue/study_material_library/courses.py)、[study_materials.py](../../classcue/study_material_library/store.py) | 课程与视频文件夹、独立上传资料的归属 |
+| [课程身份](../../classcue/course_identity/README.md)、[历史资料导出](../features/study-materials.md) | 课程与视频文件夹绑定、旧讲义归属 |
 | [study_bookmarks.py](../../classcue/playback/bookmarks.py)、题图/PPT/分享/同步存储 | 需要随回收恢复的关联记录和资源 |
 | [semantic_index.py](../../classcue/library_search/semantic_index.py) | 可重建的语义索引，与正式字幕数据区分 |
 

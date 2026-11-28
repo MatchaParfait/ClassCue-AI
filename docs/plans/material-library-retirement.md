@@ -1,6 +1,11 @@
 # 资料库退役与视频区间讨论保留
 
-更新日期：2026-11-17。
+更新日期：2026-11-28。
+
+学习资料页及其专用在线接口已退役。旧链接返回视频库，原讲义和框题支持[离线导出](../features/study-materials.md)。课程身份、视频题图和区间讨论继续工作，区间讨论已通过独立 MCP 支持 Codex 和 DeepSeek Harness。旧分类“复习资料”仍默认隐藏。
+
+以下为 2026-11-17 的调查记录，描述当时的实现和移除计划。具体操作以现行功能说明为准。
+
 状态：已完成前端、后端和讨论链路的三份只读调查，主 agent 核查并汇总。
 删除确认框修复已单独提交 `dddeb74`；本报告尚未对应资料库删除实现。
 
@@ -87,14 +92,14 @@ DSH 是后续区间讨论的目标之一，不把整个 DSH 传输层当成资�
 | 当前资料前端 | `StudyCoursesPage.*`、`StudyMaterialsPage.*`、`StudyPageCanvas.tsx`、`StudyMarkdown.tsx`、`StudyQuestionPreview.tsx`、两种 `useStudy*BoxSelection`；同步移除专属测试 |
 | 旧分类前端 | `MaterialsPage.*`、`MaterialDialogs.tsx`、`MaterialReader.tsx`、`api/materials.ts` 及资料开关 |
 | 混合前端 | [App.tsx](../../frontend/src/App.tsx)、[ReviewTabs.tsx](../../frontend/src/components/ReviewTabs.tsx)、[TaskCenter.tsx](../../frontend/src/components/TaskCenter.tsx) 只清理资料分支；标签页仍管理视频状态 |
-| 当前资料后端 | [study_materials.py](../../classcue/study_material_library/store.py)、[study_material_parser.py](../../classcue/study_material_library/parser.py)、[资料 API](../../api/study_materials.py) 中的文档、选区、资料题、补充图片和删除恢复路径 |
+| 当前资料后端 | `store.py`、`parser.py`、`study_materials.py` 中的文档、选区、资料题、补充图片和删除恢复路径 |
 | 旧分类后端 | [materials API](../../api/materials.py)、[material_store.py](../../classcue/legacy_material_library/store.py)、[material_parser.py](../../classcue/legacy_material_library/parser.py)、[material_agent.py](../../classcue/legacy_material_library/agent.py) |
 | 应用与发行 | [main.py](../../api/main.py) 当前无条件注册两套 router；[video_store.py](../../classcue/video_store.py) 初始化两套数据；同步核对 [release_manifest.toml](../../release_manifest.toml) |
 | 依赖候选 | `pdfplumber`、`pypdfium2`、`markdown-it-py`、`python-docx` 在本次检索的业务源码中用于资料解析；退役时复查剩余调用后同步锁文件。Pillow 仍用于视频图片，reportlab 仍用于 PPT 导出 PDF |
 
 ### 必须先解除的依赖
 
-- [study_courses.py](../../classcue/study_material_library/courses.py) 的 `initialize_courses()` 当前由资料初始化间接调用；
+- `courses.py` 的 `initialize_courses()` 当前由资料初始化间接调用；
   `COURSE_SELECT` 查询 `study_documents`、`study_questions`。
   只移动初始化仍不够，`course()`、`for_folder()` 的查询也需要分离。
 - [course_tools.py](../../classcue/course_mcp/tools.py)、[统一检索](../../classcue/library_search/unified.py)
@@ -116,7 +121,7 @@ DSH 是后续区间讨论的目标之一，不把整个 DSH 传输层当成资�
 ### 测试与验收调整
 
 - 专属测试候选：[test_materials.py](../../tests/test_materials.py)、
-  [test_study_materials.py](../../tests/test_study_materials.py)、资料页面组件测试，
+  `test_study_materials.py`、资料页面组件测试，
   以及资料浏览器脚本和合成服务。随功能退役，不继续维护其旧业务预期。
 - 混合测试按保留场景改写：[test_study_courses.py](../../tests/test_study_courses.py)、
   视频库历史、搜索、桥接、任务中心和应用路由；不能整文件删除。

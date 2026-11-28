@@ -1,3 +1,4 @@
-"""Study documents, question regions, and their course library views.
-学习资料、选题区域及课程资料视图。
+"""Export retired study documents and question regions.
+
+导出已退役的学习资料及选题区域。
 """

@@ -2,7 +2,7 @@
 
 核对日期为 2026-11-28。
 本文描述当前源码工作区的主要边界，不是重构完成记录。
-两套资料库仍接入应用，退出方向已确定，拆除尚未执行；
+学习资料页已退役并保留离线导出。旧分类复习资料仍默认隐藏。
 视频区间讲解通过独立片段 MCP 接入 Codex 和 DSH。
 用途与实施边界见[资料库退役报告](plans/material-library-retirement.md)。
 具体功能参数与使用规则从[文档索引](README.md)进入对应说明。
@@ -44,7 +44,7 @@ flowchart LR
 | --- | --- |
 | 视频与复习 | [导入](../classcue/video_import/README.md)、[库编辑](../classcue/library_edit/README.md)、[搜索](../classcue/library_search/README.md)、[播放与复习记录](../classcue/playback/README.md)、[副视角](../classcue/secondary_alignment/README.md) |
 | 转写与分析 | [转写与模型](../classcue/video_transcription/README.md)、[视频处理](../classcue/video_processing/README.md)、[召回分析](../classcue/recall_analysis/README.md)、[AI 连接](../classcue/ai_connection/README.md)、[PPT](../classcue/slides/README.md) |
-| 课程与题目 | [课程身份](../classcue/course_identity/README.md)、[课程 MCP](../classcue/course_mcp/README.md)、[片段讲解](../classcue/discussion/README.md)、[题目证据](../classcue/question_evidence/README.md)、[学习资料库](../classcue/study_material_library/README.md)、[旧分类资料库](../classcue/legacy_material_library/README.md) |
+| 课程与题目 | [课程身份](../classcue/course_identity/README.md)、[课程 MCP](../classcue/course_mcp/README.md)、[片段讲解](../classcue/discussion/README.md)、[题目证据](../classcue/question_evidence/README.md)、[历史学习资料导出](../classcue/study_material_library/README.md)、[旧分类资料库](../classcue/legacy_material_library/README.md) |
 | 桌面与维护 | [桌面](../classcue/desktop/README.md)、[更新](../classcue/updates/README.md)、[存储](../classcue/storage/README.md)、[设备交换](../classcue/device_exchange/README.md) |
 
 包根保留 [视频库存储入口](../classcue/video_store.py)、[字幕与分析共用类型](../classcue/core.py)、[媒体读写](../classcue/media.py)、[安装路径](../classcue/paths.py)、[进程归属](../classcue/owned_process.py)、[诊断](../classcue/diagnostics.py)及两个命令行入口。业务目录中的 README 记录实现、调用入口和回归用例。
@@ -72,7 +72,7 @@ flowchart LR
 | B 站讲解检索 | 可选 Codex 插件及找题 Skill，见[安装说明](../integrations/bilibili/README.md) | [MCP 入口](../integrations/bilibili/server.py)、[批量浏览服务](../integrations/bilibili/bili_mcp/service.py)、[字幕匹配](../integrations/bilibili/bili_mcp/subtitle_search.py) | 直接读取 B 站视频元数据和字幕，独立管理缓存、扫码登录和请求预算 |
 | MCP 看图 | `list_slides`、`read_slide`、`read_video_frame`、`read_analysis` | `encode_mcp_image()`、[MCP 服务](../integrations/agent/server.mjs) 的图片返回分支 | 已提取 PPT、实际视频帧、已保存题目；图片交给外部 Agent 理解，不先存入资料库 |
 | 片段讲解 | [视频片段界面](../frontend/src/components/VideoClipDiscussion.tsx)、[片段路由](../api/clip_discussion.py)、`read_clip` | [片段分享](../classcue/discussion/clip_share.py)、[片段预览](../classcue/discussion/clip_preview.py) | `clip_shares` 保存选区、授权范围、资料版本和所选图片，Agent 按需读取 |
-| 学习资料与手动选题 | `/study-materials`、[StudyMaterialsPage](../frontend/src/pages/StudyMaterialsPage.tsx)、[资料 API](../api/study_materials.py) | [StudyMaterialStore](../classcue/study_material_library/store.py)、[study_material_parser.py](../classcue/study_material_library/parser.py)、[StudyCourseStore](../classcue/study_material_library/courses.py) | `study_documents`、`study_questions` 等表及资料文件；课程身份已被其他功能复用 |
+| 历史学习资料导出 | [本机导出命令](../scripts/export_study_materials.py) | [资料归档](../classcue/study_material_library/archive.py) | 从原库读取 `study_documents`、`study_questions` 等表以及资料文件，输出 ZIP |
 | 旧分类复习资料库 | `/materials`；[构建开关](../frontend/src/featureFlags.ts)默认关闭 | [materials API](../api/materials.py)、[MaterialStore](../classcue/legacy_material_library/store.py)、[material_agent.py](../classcue/legacy_material_library/agent.py) | `material_*` 表及 `materials` 资源；与上一行是两套实现 |
 | 学习结果分享、USB 交换与修改同步 | [StudyShareControls](../frontend/src/components/StudyShareControls.tsx)、[DeviceTransferControls](../frontend/src/components/DeviceTransferControls.tsx)、[设备 API](../api/device_transfers.py) | [study_share.py](../classcue/device_exchange/share.py)、[device_transfers.py](../classcue/device_exchange/transfers.py)、[study_sync.py](../classcue/device_exchange/study_sync.py) | 视频身份、字幕、考点、同步基线与回执；名字带 `study`，不代表属于上传资料库 |
 | 副视角与播放降噪 | [SecondaryViewControl](../frontend/src/components/SecondaryViewControl.tsx)、[SecondaryAlignmentControl](../frontend/src/components/SecondaryAlignmentControl.tsx)、[AudioChannelControl](../frontend/src/components/AudioChannelControl.tsx) | [secondary_alignment_service.py](../classcue/secondary_alignment/tasks.py)、[playback_denoise.py](../classcue/playback/denoise.py) | 副视角关联、时间偏移、GTCRN；独立于资料库和 DSH |
@@ -99,7 +99,7 @@ flowchart LR
 | `CourseTools.start_semantic_setup()`，见同文件 | 明确范围、设备与请求身份 → 后台任务 ID | 组合模型准备和字幕建索引；用户界面与 MCP 复用这条业务路径 |
 | `encode_mcp_image()`，见同文件 | 视频/PPT 身份或取帧时间 → 图片与元数据 | 读取图片或解码视频，返回时核对来源身份；不运行识题模型 |
 | `preview_clip()`、`save_clip()` | 视频区间、所选 PPT → 预览或片段 ID | 校验指纹，保存选区、资料版本及可补读范围 |
-| `StudyCourseStore.for_folder()` / `question()`，见 `study_courses.py` | 文件夹 / 统一题目 ID → 课程归属 / 题目详情 | 当前混合课程目录、资料题和视频例题；部分读取路径会登记或更新统一题目身份 |
+| `CourseStore.for_folder()` / `bind()`，见 [课程服务](../classcue/course_identity/service.py) | 文件夹 → 课程；课程与目标文件夹 → 更新后的绑定 | 更改绑定可在同一事务中保存撤销记录 |
 | `plan_migration()` / `migrate()`，见 `storage_migration.py` | 当前存储与目标配置 → 预览 / 执行结果 | 前者只预览；后者复制校验、提交路径并清理原文件，带恢复记录 |
 
 ## 数据归属
@@ -110,8 +110,8 @@ flowchart LR
 | 数据 | 负责模块 | 其他主要使用方 | 拆除注意 |
 | --- | --- | --- | --- |
 | 视频、文件夹、正式字幕、考点/题目时间段 | `VideoStore` 与处理流程 | 播放、搜索、MCP、分享、同步、讨论 | 产品核心数据，不能随资料库或桥接卸载删除 |
-| `study_courses`、`course_questions` | `study_courses.py`；初始化由资料初始化入口间接调用 | MCP 课程列表/范围、`library_search/unified.py`、片段 MCP | 删除资料模块前，先保留或迁出课程身份与所需初始化 |
-| `study_documents`、`study_document_blocks`、`study_questions`、`study_question_regions` | `StudyMaterialStore` | 资料阅读、手动选题 | 属于上传资料链路；区别于 `video_markers` 中的视频题目 |
+| `study_courses` | [课程身份](../classcue/course_identity/README.md) | MCP 课程列表与范围、统一检索、文件夹历史 | 保留原课程 ID 与绑定，启动时独立初始化 |
+| `study_documents`、`study_document_blocks`、`study_questions`、`study_question_regions` | 旧库保留，读取见[导出](features/study-materials.md) | 历史资料导出 | 新库无需建立这些表。旧 `course_questions` 也保留在原库中 |
 | `material_*` | `MaterialStore` | 旧分类整理与资料 Agent | 属于默认隐藏的旧资料库，不能与 `study_*` 混为同一套 |
 | `semantic_videos`、`semantic_chunks` | `semantic_index.py` | 语义检索、覆盖率状态 | 派生索引可重建；删除它不应删除字幕 |
 | `video_bookmarks`、`video_study_progress` | `StudyBookmarkStore` | 续看、提醒、搜索、MCP | 是视频学习记录，不属于资料文件 |
@@ -127,7 +127,6 @@ flowchart LR
 
 | 位置与当前依赖 | 为什么增加维护成本 | 建议边界 |
 | --- | --- | --- |
-| `CourseTools` 和 `library_search/unified.py` 直接查询 `study_courses`；`StudyCourseStore` 同时处理资料题和视频题 | 课程范围是核心能力，却借用了可选资料功能的表和初始化入口 | 保留稳定课程身份，将资料数量、资料操作与课程目录职责分开 |
 | `api/main.py` 定义 `JobManager`、`StoreProvider`、大量路由与生命周期；`CourseTools` 等直接操作 `jobs._lock` | HTTP 装配、任务实现和并发保护的修改面叠加，调用者依赖内部锁协议 | 新变更优先沿现有 router 拆分；需要调整并发时再提炼明确的任务操作入口 |
 | 仅转写和批量重转已支持资源暂停后续跑。部分失败的批次在各入口提示的操作不同 | 批处理页能重试，任务中心和 MCP 查询却可能没有提示 | 根据任务状态和剩余工作提供可用操作。 |
 | 默认隐藏的旧资料库仍注册后端路由、初始化数据表并进入发行清单 | “隐藏”容易被误认为“已经卸载”，后续删文件才暴露启动依赖 | 功能状态同时记录页面、路由、初始化、后台任务与打包状态 |
@@ -149,7 +148,7 @@ RAG 的模型/索引/召回分工、存储迁移事务和独立书签存储。
 
 | 拟移除能力 | 相对工作量 | 先处理什么 | 保留什么及重点回归 |
 | --- | --- | --- | --- |
-| 学习资料上传、阅读与手动框题 | 较大，已确定退出方向 | 拆开课程核心与资料统计，解除资料题适配；同步清理专属入口、初始化和打包项 | 课程列表与搜索、视频题图、字幕/PPT、已有课程 ID、视频区间讨论；历史资料不自动清除 |
+| 学习资料上传、阅读与手动框题 | 已退役 | 页面、专属 API 和初始化已移除 | 课程身份、视频题图和历史资料导出 |
 | 旧分类复习资料库 | 较小到中等，已确定退出方向 | 除隐藏页面外，还要清理 API 注册、初始化、专属任务、解析依赖与发行清单 | 当前视频/字幕流程和共用依赖；与新资料库分别核对删除范围 |
 | RAG 可选环境 | 运行资源卸载较小；移除整项功能为中等 | 用户运行资源清理由现有检索设置处理；源码退役另需处理混合搜索参数、任务与数据库初始化 | 字面/同音搜索、正式字幕；可重建索引与课程原数据分开处置 |
 | 应用内 AI 题目理解 | 中等 | 保留图片数据类型、截图验证和其他实际调用方；再移除分析 UI/API/任务 | MCP 原图返回与本地自动配图；无需强制保留应用内识题模型调用 |

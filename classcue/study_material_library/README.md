@@ -1,14 +1,5 @@
-# 学习资料库
+# 历史学习资料导出
 
-这个目录管理课程资料、原文阅读和手动选题。课程与视频目录的核心绑定由 [course_identity](../course_identity/README.md) 维护，这里为课程页提供资料统计及文档题、视频题的查询。
+[archive.py](archive.py) 从旧库读取资料、框题与资源，生成一个带索引的 ZIP。[导出命令](../../scripts/export_study_materials.py) 默认读取当前安装的活动视频库，支持读取指定备份。应用启动时只初始化 [课程身份](../course_identity/README.md)。
 
-| 文件 | 负责什么 |
-| --- | --- |
-| [courses.py](courses.py) | 读取课程资料统计，管理资料归属，组织视频例题与文档题目。 |
-| [parser.py](parser.py) | 解析 PDF、Markdown 和图片，保留原文位置并按需渲染页面。 |
-| [store.py](store.py) | 保存资料、阅读进度、题目区域和版本，管理附件在库中的路径。 |
-
-课程资料页和资料阅读页通过 [学习资料路由](../../api/study_materials.py) 查询课程、上传资料、保存选题和读取原文。
-
-- **从课程视频列表查看视频例题。** 课程改绑之后保留课程编号，资料统计暂时不可用时仍能完成改绑与撤销。[课程与视频例题测试](../../tests/test_study_courses.py)
-- **在 PDF 里框选跨页题目。** 页面按需渲染，选中的位置可以在重开视频库后恢复，也可以从题目回到原文。[资料阅读与选题测试](../../tests/test_study_materials.py)
+例如升级后需要查找旧 PDF 中框选的题目，可打开导出包的 `index.json` 查看题目页码，再用 PDF 阅读器打开对应原文件。[操作说明](../../docs/features/study-materials.md) · [导出测试](../../tests/test_study_material_archive.py)

@@ -1,15 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, FileText, Library, Play, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Library, Play, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { Video } from "../types";
 import { useUnsavedLeave } from "./UnsavedChanges";
 
-type OpenTab = { key: string; kind: "video" | "materials"; title: string; href: string };
+type OpenTab = { key: string; title: string; href: string };
 const SWITCH_HINT = "切换标签：Ctrl+Tab 向右，Ctrl+Shift+Tab 向左；也可用 Ctrl+PageUp / PageDown";
 type ReviewTabsContextValue = {
   tabs: OpenTab[];
   register: (video: Video) => void;
-  registerStudyMaterials: (libraryId: string, href: string) => void;
   setLibrary: (libraryId: string) => void;
   remove: (key: string) => void;
   positions: Map<string, number>;
@@ -34,18 +33,13 @@ export function ReviewTabsProvider({ children }: { children: ReactNode }) {
   const register = useCallback((video: Video) => {
     if (!video.library_id) return;
     registerTab(video.library_id, {
-      key: `video:${video.id}`, kind: "video", title: video.display_name, href: `/review/${video.id}`,
-    });
-  }, [registerTab]);
-  const registerStudyMaterials = useCallback((libraryId: string, href: string) => {
-    registerTab(libraryId, {
-      key: "study-materials", kind: "materials", title: "学习资料", href,
+      key: `video:${video.id}`, title: video.display_name, href: `/review/${video.id}`,
     });
   }, [registerTab]);
   const remove = useCallback((key: string) => {
     setLibraries(current => ({ ...current, [library]: (current[library] ?? []).filter(tab => tab.key !== key) }));
   }, [library]);
-  return <ReviewTabsContext.Provider value={{ tabs: libraries[library] ?? [], register, registerStudyMaterials, setLibrary, remove, positions: positions.current }}>
+  return <ReviewTabsContext.Provider value={{ tabs: libraries[library] ?? [], register, setLibrary, remove, positions: positions.current }}>
     {children}
   </ReviewTabsContext.Provider>;
 }
@@ -64,8 +58,7 @@ export function ReviewTabs() {
   const [edges, setEdges] = useState({ left: false, right: false });
   const tabs = context?.tabs ?? [];
   const match = /^\/review\/(\d+)$/.exec(location.pathname);
-  const activeKey = match ? `video:${Number(match[1])}`
-    : location.pathname === "/study-materials" ? "study-materials" : null;
+  const activeKey = match ? `video:${Number(match[1])}` : null;
   const libraryActive = location.pathname === "/" || location.pathname.startsWith("/library/folder/");
 
   useEffect(() => {
@@ -153,7 +146,7 @@ export function ReviewTabs() {
       list.current.scrollLeft = Math.max(0, item.offsetLeft - (list.current.clientWidth - item.offsetWidth) / 2);
     }
   };
-  return <nav className="review-tabs" aria-label="已打开的视频与资料"
+  return <nav className="review-tabs" aria-label="已打开的视频"
     title={SWITCH_HINT}
     aria-keyshortcuts="Control+Tab Control+Shift+Tab Control+PageUp Control+PageDown">
     <Link className="review-tabs-library" to="/" aria-current={libraryActive ? "page" : undefined} title="返回视频库">
@@ -165,9 +158,9 @@ export function ReviewTabs() {
       {tabs.map(tab => <div className={`review-tab${tab.key === activeKey ? " is-active" : ""}`} key={tab.key}>
         <Link to={tab.href} className="review-tab-link" title={`${tab.title}\n${SWITCH_HINT}`} data-tab-key={tab.key}
           aria-current={tab.key === activeKey ? "page" : undefined} onKeyDown={event => keydown(event, tab.key)}>
-          {tab.kind === "video" ? <Play size={13} aria-hidden="true" /> : <FileText size={13} aria-hidden="true" />}<span>{tab.title}</span>
+          <Play size={13} aria-hidden="true" /><span>{tab.title}</span>
         </Link>
-        <button type="button" className="review-tab-close" aria-label={`关闭${tab.kind === "video" ? "视频" : "资料"}标签：${tab.title}`} title={`关闭标签：${tab.title}`}
+        <button type="button" className="review-tab-close" aria-label={`关闭视频标签：${tab.title}`} title={`关闭标签：${tab.title}`}
           onClick={() => close(tab.key, true)}><X size={13} /></button>
       </div>)}
     </div>

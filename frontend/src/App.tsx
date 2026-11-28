@@ -98,7 +98,6 @@ const SettingsPage = lazy(() => import("./pages/SettingsPage").then(module => ({
 const BatchProcessPage = lazy(() => import("./pages/BatchProcessPage").then(module => ({ default: module.BatchProcessPage })));
 const ReviewPage = lazy(() => import("./pages/ReviewPage").then(module => ({ default: module.ReviewPage })));
 const MaterialsPage = lazy(() => import("./pages/MaterialsPage").then(module => ({ default: module.MaterialsPage })));
-const StudyMaterialsPage = lazy(() => import("./pages/StudyCoursesPage").then(module => ({ default: module.StudyCoursesPage })));
 
 function PageLoading() {
   return <div className="library-state" role="status"><LoaderCircle className="spin" size={18} />正在打开页面…</div>;
@@ -144,7 +143,7 @@ function ApplicationViews() {
   </ReviewTabsProvider>;
 }
 
-const PAGE_PATHS = ["/process", "/batch-process", "/settings", "/materials", "/study-materials"];
+const PAGE_PATHS = ["/process", "/batch-process", "/settings", "/materials"];
 
 function Workbench({ visible }: { visible: boolean }) {
   const reviewTabs = useReviewTabs();
@@ -300,7 +299,6 @@ function WorkbenchContents({ visible, scope, activeJobId, libraryId, workspaceSe
                 if (active) navigate(`/process?videoId=${video.id}`, { replace: true, state: { ...location.state, draftKey: panelKey(screen) } });
               }} />} />
             <Route path="/batch-process" element={<BatchProcessPage active={active} onClose={close} onJob={onJob} />} />
-            <Route path="/study-materials" element={<StudyMaterialsPage key={scope} scope={scope} libraryId={libraryId} active={active} />} />
             <Route path="/materials" element={MATERIALS_ENABLED
               ? <MaterialsPage key={scope} scope={scope} active={active} onJob={onJob} />
               : <Navigate to="/" replace />} />
@@ -316,7 +314,7 @@ function WorkbenchContents({ visible, scope, activeJobId, libraryId, workspaceSe
         onRetryLoad={() => { if (jobId != null) void job.refetch(); void recent.refetch(); void latest.refetch(); void paused.refetch(); }}
         onJob={onJob} onSettings={() => open("/settings?section=ai")} onOpen={value => open(taskDestination(value))} />}
     </WorkbenchPanel>
-    <OnboardingGuide active={visible && workspaceSettled && !isPanel && pageLocation.pathname !== "/study-materials"}
+    <OnboardingGuide active={visible && workspaceSettled && !isPanel}
       scope={scope} onActiveChange={setOnboardingActive} />
   </div>;
 }
@@ -940,7 +938,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         ...state,
         folders: state.folders.map((folder) => folder.id === renamingFolder.id ? { ...folder, name } : folder),
       }));
-      if (apiId !== null) await Promise.all(["library", "library-undo-latest", "library-redo-latest", "study-courses"]
+      if (apiId !== null) await Promise.all(["library", "library-undo-latest", "library-redo-latest"]
         .map(key => queryClient.invalidateQueries({ queryKey: [key] })));
       setOperationError(null);
       setRenamingFolder(null);
@@ -1021,8 +1019,6 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         queryClient.invalidateQueries({ queryKey: ["videos"] }),
         queryClient.invalidateQueries({ queryKey: ["library"] }),
         queryClient.invalidateQueries({ queryKey: ["library-status"] }),
-        queryClient.invalidateQueries({ queryKey: ["study-courses"] }),
-        queryClient.invalidateQueries({ queryKey: ["study-course-folders"] }),
         queryClient.invalidateQueries({ queryKey: ["library-undo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["library-redo-latest"] }),
         queryClient.invalidateQueries({ queryKey: ["recycle-bin-latest"] }),
@@ -1093,8 +1089,6 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         : result.message || "视频已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销");
       if (target.kind === "folder") {
         if (folderId === target.folder.id) setFolderId(null);
-        void queryClient.invalidateQueries({ queryKey: ["study-courses"] });
-        void queryClient.invalidateQueries({ queryKey: ["study-course-folders"] });
       }
       void queryClient.invalidateQueries({ queryKey: ["videos"] });
       void queryClient.invalidateQueries({ queryKey: ["library"] });
@@ -1423,7 +1417,6 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
         <div className="library-heading">
           <div className="library-heading-copy"><p className="character-tagline">收藏课程，温习重点。</p><h1 tabIndex={-1}>视频库</h1><span className="library-total">{videoList.length} 个视频 · {visibleFolders.length} 个文件夹</span></div>
           <div className="library-heading-actions">
-            <Link className="secondary-button" to="/study-materials"><BookOpen size={17} />学习资料</Link>
             {MATERIALS_ENABLED && <Link className="secondary-button" to="/materials"><BookOpen size={17} />复习资料</Link>}
             <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
             <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
@@ -1499,8 +1492,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           onNavigate={(id) => { clearDragState(); if (id) setFolderId(id); else closeFolder(); }}
           onCreateFolder={() => { setCreateError(null); setIsCreatingFolder(true); }}
           toolbarActions={<>{libraryHistoryControls}{libraryId && <button type="button" className="icon-button" title="本文件夹书签" aria-label="本文件夹书签" aria-haspopup="dialog"
-            onClick={() => setBookmarkScope({ title: activeFolder?.name ?? "文件夹", folderId: parseFolderId(folderId) ?? undefined })}><Bookmark size={16} /></button>}
-            {activeFolder && <Link className="secondary-button compact" to={`/study-materials?folder=${parseFolderId(folderId)}`}><BookOpen size={17} />本课程资料</Link>}</>}
+            onClick={() => setBookmarkScope({ title: activeFolder?.name ?? "文件夹", folderId: parseFolderId(folderId) ?? undefined })}><Bookmark size={16} /></button>}</>}
           outsideDropLabel={activeFolder?.parentId ? "移至上一级文件夹" : "移至一级目录"}
           sortMode={folderSortMode} onSortChange={setFolderSortMode} onClose={closeFolder}
           canDropOutside={Boolean(draggedKey && dragSourceRef.current?.folderId === folderId)}

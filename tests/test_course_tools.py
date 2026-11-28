@@ -15,7 +15,7 @@ from classcue.core import TranscriptSegment
 from classcue.course_mcp.connection import connection_token
 from classcue.course_identity import create as create_course_identity
 from classcue.course_mcp.tools import CourseTools, SCHEMAS
-from classcue.study_material_library.courses import StudyCourseStore
+from classcue.course_identity.service import CourseStore
 from classcue.video_store import VideoStore
 
 
@@ -101,7 +101,7 @@ def test_folder_course_root_and_search_share_recursive_scope(fixture):
     f = fixture
     parent = f.store.create_folder("数据库")
     child = f.store.create_folder("第二章", parent)
-    binding = StudyCourseStore(f.store).create(folder_id=parent)
+    binding = CourseStore(f.store).create(folder_id=parent)
     one = video(f, "第一课", parent, "第三范式")
     two = video(f, "第二课", child, "第三范式函数依赖")
     outside = video(f, "库外课", text="第三范式")
@@ -121,7 +121,6 @@ def test_folder_course_root_and_search_share_recursive_scope(fixture):
 
 def test_course_identity_bootstraps_without_study_materials(tmp_path, monkeypatch):
     monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path / "app")
-    monkeypatch.setattr("classcue.study_material_library.store.initialize_study_materials", lambda _db: None)
     store = VideoStore(tmp_path / "library" / "project.db")
     parent = store.create_folder("旧课程名")
     child = store.create_folder("第二章", parent)

@@ -9,7 +9,7 @@ import pytest
 from classcue.core import TranscriptSegment
 from classcue.course_mcp.connection import connection_token
 from classcue.playback.bookmarks import StudyBookmarkStore
-from classcue.study_material_library.courses import StudyCourseStore
+from classcue.course_identity.service import CourseStore
 from tests.test_course_tools import fixture, video, call
 
 
@@ -113,7 +113,7 @@ def test_recursive_course_and_video_intersection_remain_strict(fixture):
     f = fixture
     parent = f.store.create_folder("算法")
     child = f.store.create_folder("第二章", parent)
-    course = StudyCourseStore(f.store).create(folder_id=parent)
+    course = CourseStore(f.store).create(folder_id=parent)
     one = video(f, "第一课", parent, "递归")
     two = video(f, "第二课", child, "递归")
     outside = video(f, "其他课", text="递归")
@@ -131,7 +131,7 @@ def test_recursive_course_and_video_intersection_remain_strict(fixture):
 
 def test_catalog_search_includes_course_and_folder_names_without_claiming_speech(fixture):
     f = fixture
-    course = StudyCourseStore(f.store).create(name="机器学习")
+    course = CourseStore(f.store).create(name="机器学习")
     folder = f.store.create_folder("第二学期", course["folder_id"])
     identity = video(f, "lecture", folder)
     found = search(f, query="机器学习", sources=["catalog"])

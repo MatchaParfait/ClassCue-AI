@@ -12,7 +12,6 @@ vi.mock("./pages/MaterialsPage", () => ({ MaterialsPage: () => {
   materialFeature.render();
   return <div data-materials-page>Materials fixture</div>;
 } }));
-vi.mock("./pages/StudyCoursesPage", () => ({ StudyCoursesPage: () => <div data-study-materials-page>Study materials fixture</div> }));
 
 vi.mock("./api/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/client")>(),
@@ -107,8 +106,9 @@ async function back() { await act(async () => { window.history.back(); await new
 
 it("shows both import links directly and opens complete pages", async () => {
   await mount();
-  expect([...container.querySelectorAll('.library-heading-actions a')].map((item) => item.textContent)).toEqual(["学习资料", "导入视频", "导入文件夹"]);
+  expect([...container.querySelectorAll('.library-heading-actions a')].map((item) => item.textContent)).toEqual(["导入视频", "导入文件夹"]);
   expect(container.querySelector('a[href="/materials"]')).toBeNull();
+  expect(container.querySelector('a[href^="/study-materials"]')).toBeNull();
   expect(container.querySelector('a[href="/demo"]')).toBeNull();
   click(container.querySelector('.library-heading-actions a[href="/process"]')!);
   await settle(() => expect(visibleScreen().querySelector("[data-process-active]")).not.toBeNull());
@@ -118,19 +118,22 @@ it("shows both import links directly and opens complete pages", async () => {
   expect(container.querySelectorAll('[aria-modal="true"]')).toHaveLength(0);
 });
 
-it("opens the independent manual study reader without enabling the old materials library", async () => {
-  await mount();
-  click(container.querySelector('a[href="/study-materials"]')!);
-  await settle(() => expect(visibleScreen().querySelector("[data-study-materials-page]")).not.toBeNull());
-  expect(window.location.pathname).toBe("/study-materials");
-  expect(materialFeature.render).not.toHaveBeenCalled();
-});
-
-it("does not block the independent study reader with the video onboarding guide", async () => {
-  await mount();
-  click(container.querySelector('a[href="/study-materials"]')!);
-  await settle(() => expect(visibleScreen().querySelector("[data-study-materials-page]")).not.toBeNull());
-  expect(document.querySelector(".onboarding-tip")).toBeNull();
+it.each([
+  "/study-materials", "/study-materials?folder=7#document", "/study-materials?course=course&document=2",
+  "/study-materials?course=course&tab=video", "/study-materials?view=unassigned",
+])("returns from retired learning materials %s to the video library", async path => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  await mount(path);
+  await settle(() => {
+    expect(window.location.pathname).toBe("/");
+    expect(container.querySelector(".library-page")?.closest("[hidden]")).toBeNull();
+    expect(container.querySelector(".folder-card-link")).not.toBeNull();
+  });
+  expect(window.location.search).toBe("");
+  expect(window.location.hash).toBe("");
+  expect(container.querySelector('.review-tab-link[href^="/study-materials"]')).toBeNull();
+  const requestedUrls = fetch.mock.calls.map(([input]) => input instanceof Request ? input.url : String(input));
+  expect(requestedUrls.filter(url => /\/api\/(study-(?:courses|documents|questions)|course-questions)\b/.test(url))).toEqual([]);
 });
 
 it.each(["/materials", "/materials?collection=saved#question"])("redirects paused materials route %s without mounting it or clearing navigation", async path => {

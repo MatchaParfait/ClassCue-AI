@@ -703,29 +703,9 @@ GitHub Actions 的 `Tests` 工作流在分支推送和 PR 时运行 Windows 后�
 
 视频复习页的「讲解片段」预览选区两端的字幕及精选 PPT。复制指令后，在 Codex 或 DeepSeek Harness 中发送，由 `read_clip` 读取材料。课程工具单独配置，支持课程搜索、字幕、图像及后台处理。详见[片段讲解与首次连接](features/clip-discussion-mcp.md)和[课程工具](features/codex-course-tools.md)。
 
-## 学习资料与手动选题
+## 历史学习资料
 
-首页“学习资料”打开 `/study-materials` 课程资料夹列表，一门课程绑定一个视频文件夹，
-默认涵盖子目录；视频文件夹内可进入“本课程资料”。课程内分为上传资料与视频例题，
-共用课程身份。
-原有未绑定文件可从“待归属资料”手动移入课程。
-上传支持多选或拖入 PDF、
-Markdown、JPEG/PNG/WebP。导入只复制原文件；同名和重复内容各自保留。
-单个资料上限 100 MiB；上传按块接收，仅保留最多 1 MiB 的暂存缓冲，
-更大请求暂存到资料库目录，PDF 与图片从文件解析。
-失败或中断会关闭暂存文件并清理未登记资料；解析器本身仍受页数和图片像素限制。
-PDF 可连续拖拽跨页并按每页全部文字的最大宽度向外吸附，扫描页和照片支持自由框选；
-跨页裁片按一次操作保存和撤销。连续框选默认每次生成一道独立草稿，
-显式“添加另一区域”才追加到当前题；阅读隐藏全部题框，切回选题恢复。
-Markdown 支持拖框自动选择原文结构块。
-保存后可预览、修改、定位原文及移除恢复，阅读位置和缩放随资料持久保存。
-
-`classcue/study_material_library/courses.py` 管理课程目录绑定与视频/资料题统一读取，
-`classcue/study_material_library/store.py` 管理独立 SQLite 表和库作用域内的相对资源引用，
-`classcue/study_material_library/parser.py` 提供本地结构解析与 PDF 按需渲染；
-`api/study_materials.py` 提供 `/api/study-documents` 和 `/api/study-questions`。
-本功能不依赖旧资料库分类、Agent、模型配置或 DSH。
-实现边界、接口和隔离验收命令见[学习资料与手动选题](features/study-materials.md)。
+原学习资料页已退役，旧链接回到视频库。资料原文件与选题记录留在既有库，支持[离线导出](features/study-materials.md)。课程 ID、文件夹绑定和更改关联的撤销记录由[课程身份](../classcue/course_identity/README.md)维护。
 
 ## 许可证
 
