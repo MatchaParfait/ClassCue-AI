@@ -33,14 +33,3 @@ def whisper_backend() -> BackendStatus:
         )
     except Exception as exc:
         return BackendStatus("Whisper", "cpu", "int8", f"CTranslate2 CUDA 不可用：{exc}")
-
-
-def qwen_backend() -> BackendStatus:
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return BackendStatus("Qwen", "cuda", "4-bit", f"PyTorch {torch.__version__} · CUDA {torch.version.cuda}")
-        return BackendStatus("Qwen", "cpu", "float32", f"PyTorch {torch.__version__} 没有可用 CUDA")
-    except Exception as exc:
-        return BackendStatus("Qwen", "cpu", "unavailable", f"PyTorch 不可用：{exc}")

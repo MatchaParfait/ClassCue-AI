@@ -15,68 +15,28 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from scripts import start_app, start_frontend
+from scripts import start_frontend
 from scripts import launcher_process
 from scripts.service_ports import API_BIND_FAILED, bind_server_socket
 
 
-def test_launcher_skips_an_occupied_ipv4_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        occupied = listener.getsockname()[1]
-        assert start_app.find_free_port(occupied, attempts=2) == occupied + 1
-
-
-def test_launcher_ignores_stale_state(tmp_path, monkeypatch):
-    state_path = tmp_path / "app_state.json"
-    state_path.write_text('{"pid": 99999999, "url": "http://127.0.0.1:8503"}', encoding="utf-8")
-    monkeypatch.setattr(start_app, "STATE_PATH", state_path)
-    monkeypatch.setattr(start_app, "url_is_ready", lambda _url: True)
-
-    assert start_app.load_running_url() is None
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows app startup priority")
-@pytest.mark.parametrize("launcher", ["streamlit", "frontend"])
-def test_standard_launchers_explicitly_keep_hosted_whisper_at_normal_priority(
-    tmp_path, monkeypatch, launcher,
-):
+def test_standard_launcher_explicitly_keeps_hosted_whisper_at_normal_priority(tmp_path, monkeypatch):
     calls = []
 
     def popen(command, **options):
         calls.append(options)
         return SimpleNamespace()
 
-    if launcher == "streamlit":
-        monkeypatch.setattr(start_app, "LOG_DIR", tmp_path / "logs")
-        monkeypatch.setattr(start_app.subprocess, "Popen", popen)
-        start_app.start_server(8503)
-    else:
-        monkeypatch.setattr(start_frontend.subprocess, "Popen", popen)
-        monkeypatch.setattr(start_frontend, "attach_cleanup_job", lambda _process: None)
-        monkeypatch.setattr(start_frontend, "resume_owned_process", lambda _process: None)
-        start_frontend.start_process(["python", "-m", "api.main"], tmp_path)
-    options = calls[0]
-    try:
-        assert options["creationflags"] & start_app.subprocess.NORMAL_PRIORITY_CLASS
-        assert options["creationflags"] & start_app.subprocess.CREATE_NO_WINDOW
-        assert options["creationflags"] & start_app.subprocess.CREATE_NEW_PROCESS_GROUP
-        assert not options["creationflags"] & start_app.subprocess.BELOW_NORMAL_PRIORITY_CLASS
-    finally:
-        if launcher == "streamlit":
-            options["stdout"].close()
-            options["stderr"].close()
-
-
-def test_windows_probe_never_uses_kill(monkeypatch):
-    calls = []
-    monkeypatch.setattr(start_app, "os", SimpleNamespace(
-        name="nt", kill=lambda *_args: pytest.fail("Windows probe sent a signal"),
-    ))
-    monkeypatch.setattr(start_app, "windows_process_is_alive", lambda pid: calls.append(pid) or True)
-    assert start_app.process_is_alive(1234)
-    assert not start_app.process_is_alive(0)
-    assert calls == [1234]
+    monkeypatch.setattr(start_frontend.subprocess, "Popen", popen)
+    monkeypatch.setattr(start_frontend, "attach_cleanup_job", lambda _process: None)
+    monkeypatch.setattr(start_frontend, "resume_owned_process", lambda _process: None)
+    start_frontend.start_process(["python", "-m", "api.main"], tmp_path)
+    creationflags = calls[0]["creationflags"]
+    assert creationflags & subprocess.NORMAL_PRIORITY_CLASS
+    assert creationflags & subprocess.CREATE_NO_WINDOW
+    assert creationflags & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert not creationflags & subprocess.BELOW_NORMAL_PRIORITY_CLASS
 
 
 @pytest.mark.parametrize("change", [

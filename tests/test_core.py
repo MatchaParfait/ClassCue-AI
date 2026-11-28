@@ -16,7 +16,6 @@ from classcue.core import (
     validate_decision,
     validate_trigger_groups,
 )
-from classcue.db import Database
 from classcue.runtime import select_whisper_backend
 
 
@@ -147,37 +146,6 @@ def test_validation_rejects_out_of_window_range(segments):
     checked = validate_decision(decision, segments[:3])
     assert checked.is_exam_point is False
     assert checked.confidence == 0
-
-
-def test_database_keeps_evidence_and_allows_reused_segment_ids(tmp_path):
-    database = Database(tmp_path / "demo.db")
-    first = database.create_recording("first.mp3", "first.mp3")
-    second = database.create_recording("second.mp3", "second.mp3")
-    source = [TranscriptSegment(1, 0, 1000, "这个会考。")]
-    database.replace_transcript(first, source)
-    database.replace_transcript(second, source)
-    assert database.get_segments(first)[0].id == 1
-    assert database.get_segments(second)[0].id == 1
-
-    decision = CandidateDecision(
-        is_exam_point=True,
-        trigger_sentence_ids=[1],
-        start_sentence_id=1,
-        end_sentence_id=1,
-        knowledge_point="原始标题",
-        summary="原始摘要",
-        exam_signal_quote="这个会考。",
-        confidence=0.9,
-    )
-    candidate_id = database.create_candidate(first, "会考", decision, source)
-    database.confirm_candidate(candidate_id, "用户编辑后的标题", "用户笔记", 0, 1000)
-    point = database.list_points(first)[0]
-    assert point["title"] == "用户编辑后的标题"
-    assert point["source_quote"] == "这个会考。"
-    database.update_point(point["id"], "再次编辑", "更新笔记", 100, 900)
-    updated = database.list_points(first)[0]
-    assert updated["title"] == "再次编辑"
-    assert updated["source_quote"] == "这个会考。"
 
 
 def test_whisper_uses_ctranslate2_cuda_not_pytorch_state():

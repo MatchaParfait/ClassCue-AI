@@ -1,4 +1,4 @@
-"""Non-blocking Windows path picker helpers for the Streamlit UI."""
+"""Non-blocking Windows path picker helpers for local file and folder selection."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ LOGGER = get_logger(__name__)
 
 
 def start_path_picker(kind: PickerKind) -> dict[str, object]:
-    """Launch the native dialog without blocking the Streamlit process."""
+    """Launch the native dialog without blocking the calling process."""
     if kind not in {"file", "directory"}:
         raise ValueError(f"Unknown picker kind: {kind}")
     PICKER_DIR.mkdir(parents=True, exist_ok=True)

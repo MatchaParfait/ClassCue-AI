@@ -1,4 +1,4 @@
-"""Shared resumable batch runner used by the Streamlit UI and CLI."""
+"""Resumable batch runner for the command-line interface."""
 
 from __future__ import annotations
 

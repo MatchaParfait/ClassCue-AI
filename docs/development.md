@@ -11,7 +11,6 @@
 ```text
 classcue/    Python 应用模块：转写、考点提取、存储、桌面与更新
   paths.py   安装根目录定位，资源和用户数据仍在原位置
-  pages/     旧版 Streamlit 复习页面
 api/         本地 HTTP API
 scripts/     启动、模型准备、发行及维护入口
 frontend/    React 界面
@@ -52,7 +51,7 @@ Git 保留被忽略的文件并不保证依赖已经同步或旧数据库已经�
 
 有任务时关闭窗口会提示“后台继续／取消关闭”，托盘提供“打开主窗口”和“退出”。无任务时关闭窗口会退出并停止所属服务。窗口左下角“桌面”中可设置启动/唤起快捷键，留空关闭。完整说明见 [桌面生命周期](features/desktop-lifecycle.md)。
 
-桌面正常运行由 API 直接提供构建后的页面，无需启动 Node/Vite。`scripts/启动本地前端.cmd` 保留浏览器与 Vite 开发入口，仅用于源码开发，不随用户发行包分发；首次需在 `frontend` 执行 `npm install`。端口默认 API `8765`、开发前端 `5173`，已有运行记录时沿用记录。旧版 Streamlit 仍可通过 `scripts/bootstrap.ps1` / `scripts/start_app.py` 启动。
+桌面正常运行由 API 直接提供构建后的页面，无需启动 Node/Vite。`scripts/启动本地前端.cmd` 保留浏览器与 Vite 开发入口，仅用于源码开发，不随用户发行包分发；首次需在 `frontend` 执行 `npm install`。端口默认 API `8765`、开发前端 `5173`，已有运行记录时沿用记录。旧版 Streamlit 页面已退役。
 
 首次准备需要联网，通常会下载数百 MB 的 Python 和依赖。网页和桌面在 ASR 设置中通过「准备模型」补齐所选设备需要的文件和依赖，准备成功后即可选择并保存。默认模型是 Whisper `turbo`。运行环境保存在项目内的 `.runtime`，不会修改系统 Python、PyCharm 解释器或开发用 `.venv`。
 
@@ -184,15 +183,7 @@ OPENAI_MODEL=your-model-name
 
 ## 开发启动
 
-```powershell
-python -m streamlit run classcue/video_app.py --server.port 8503
-```
-
-在浏览器打开 `http://localhost:8503`。扫描本机视频文件夹，勾选需要的视频开始批量处理。完成后从“复习视频库”进入重点复习页。
-
-### React 重点复习页
-
-本地浏览器复习页与旧版 Streamlit 共存。桌面应用使用根目录的主启动入口，辅助启停入口位于 `scripts/`；浏览器开发使用 `scripts/启动本地前端.cmd`，也可在终端统一控制：
+桌面应用使用根目录的主启动入口，辅助启停入口位于 `scripts/`；浏览器开发使用 `scripts/启动本地前端.cmd`，也可在终端统一控制：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/start_frontend.py start
@@ -209,7 +200,7 @@ npm install
 npm run dev
 ```
 
-API 默认只监听 `127.0.0.1:8765`，前端默认地址为 `http://127.0.0.1:5173`。打开前端根路径进入视频库；`http://127.0.0.1:5173/demo` 使用显式 mock 数据验证复习交互。API 与旧版 Streamlit 共用应用的唯一视频库；`classcue/app_storage.py` 统一管理数据路径。
+API 默认只监听 `127.0.0.1:8765`，前端默认地址为 `http://127.0.0.1:5173`。打开前端根路径进入视频库；`http://127.0.0.1:5173/demo` 使用显式 mock 数据验证复习交互。桌面、浏览器和 CLI 共用 `classcue/app_storage.py` 管理的视频库。
 
 视频库与视频复习页的顶栏共用“任务”入口，默认显示运行中的任务，无运行任务时显示最近结束的任务。
 打开后可在最近任务列表中切换查看详情，包括单视频处理、考点和题目提取、PPT 提取、
@@ -312,7 +303,7 @@ python -m classcue.batch_process --videos "D:\课堂视频" --base-url "https://
 - FireRed 模型准备包含独立的 AED 和离线 `FireRedVAD/VAD` 权重，已有完整 AED 缓存会复用，只补下载 VAD（约 2.3 MB）；缺少任一组件都不会标记为已下载。进度显示音频读取、VAD 检测和逐段转写，原有停止按钮仍会终止独立 worker 并释放资源。
 - FireRed 运行环境固定官方源码版本，GPU 使用 PyTorch 2.10/CUDA 12.8，需兼容的 NVIDIA 驱动。准备时同时检查特征提取和应用 worker 依赖；旧运行环境标记会在下次准备时更新。
 - FireRed 在 GPU 上启用官方半精度模式（支持时 BF16，否则 FP16），CPU 保持 FP32；AED 字词时间戳仍开启。
-- FireRed 默认选择 GPU；可在 React 或 Streamlit 的 ASR 设置中手动选择 CPU，设备选择会保存到本机配置。GPU 不可用时不会静默回退，需手动选择 CPU。CPU 使用 BS=3、同一份 AED/VAD 权重和字词时间戳，并禁用 CUDA；启动及逐批处理检查系统内存余量。选择 CPU 时会提示：60 分钟视频预计需要约 50 分钟、占用约 10 GB 内存，建议离线处理；这是估计值，实际结果随硬件和音频变化。
+- FireRed 默认选择 GPU；可在 ASR 设置中手动选择 CPU，设备选择会保存到本机配置。GPU 不可用时不会静默回退，需手动选择 CPU。CPU 使用 BS=3、同一份 AED/VAD 权重和字词时间戳，并禁用 CUDA；启动及逐批处理检查系统内存余量。选择 CPU 时会提示：60 分钟视频预计需要约 50 分钟、占用约 10 GB 内存，建议离线处理；这是估计值，实际结果随硬件和音频变化。
 - FireRed 加载 ZIP 格式 PyTorch 权重时使用 `mmap=True`，AED 使用官方模型类创建空参数后以 `assign=True` 严格装载检查点，避免随机权重和检查点双份分配，降低 Windows 加载峰值内存；官方推理逻辑不变。
 - AED 的 CTC 对齐输入单独转为 FP32，兼容 torchaudio 不接受 BF16 的限制；强制对齐失败时禁止官方平均时间戳回退，任务报错并保留原结果。
 - Hugging Face 无法连接时，模型准备自动回退到 FireRed 官方 ModelScope 仓库；也可运行 `python scripts/prepare_firered_modelscope.py`。脚本复用经过 SHA-256 校验的已有 AED/VAD 文件，并使用项目附带 aria2 断点下载（无 aria2 时使用流式 HTTP）；只有全部必需文件校验通过才写入就绪标记。运行环境仍通过页面“准备模型”安装。
@@ -341,7 +332,7 @@ Windows 加载 Qwen 权重时使用 safetensors 0.8.0 的 `pread` 读取方式�
 ## 一键启动原理
 
 - 桌面主启动及辅助停止、重启入口调用 `scripts/desktop_launcher.vbs`，使用已有 `.venv` 或 `.runtime/venv`；需要准备环境时由 `scripts/desktop_bootstrap.ps1` 处理，桌面正常运行不依赖 Vite。
-- 浏览器开发入口 `scripts/启动本地前端.cmd` 调用 `scripts/webui.ps1`，优先使用已有 `.venv` 或 `.runtime/venv`，统一控制 API 和 Vite；尚无 Python 环境时调用 `scripts/bootstrap.ps1 -WebUI`，从 uv 官方地址下载便携 `uv`，再按照提交的 `uv.lock` 准备固定依赖。
+- 浏览器开发入口 `scripts/启动本地前端.cmd` 调用 `scripts/webui.ps1`，优先使用已有 `.venv` 或 `.runtime/venv`，统一控制 API 和 Vite；尚无 Python 环境时调用 `scripts/bootstrap.ps1`，从 uv 官方地址下载便携 `uv`，再按照提交的 `uv.lock` 准备固定依赖。
 - 默认将 Python、依赖、下载缓存和运行日志保存在 `.runtime`，该目录不会提交到 Git。配置外部 ASR 存储目录后，Qwen/FireRed 环境和其依赖缓存改用外部目录；主应用环境和日志仍保留在项目内。
 - `scripts/start_frontend.py` 串行管理启动、停止和重启，验证服务及所属进程身份，并记住数据目录和端口；不关闭占用端口的无关程序。
 - 网页地址只监听 `127.0.0.1`，不会向局域网公开应用。
@@ -359,7 +350,7 @@ temporary_audio\ # 仅在个别视频直接解码失败时短暂存放 WAV
 videos\         # WebUI 导入视频的持久视频库，不属于缓存
 ```
 
-单视频、桌面拖入（包括多文件）、目录批量、副视角和旧版 Streamlit／CLI 均归档到持久视频库。
+单视频、桌面拖入（包括多文件）、目录批量、副视角和 CLI 均归档到持久视频库。
 设置中的“本机视频导入方式”统一选择复制或移动；未保存过设置时统一默认复制，
 不再根据视频库数据库是否存在推断移动，已有明确设置保持不变。复制保留来源，移动在完整校验、登记及必要关联保存后
 才删除来源。同名不同内容分别保存；删除失败保留两份并提示。视频目录不属于可清理缓存。
@@ -381,7 +372,7 @@ WebUI 批量导入支持包含多层子文件夹的目录，在视频库同步�
 上述重复规则同样适用于单视频、桌面拖入、副视角和 CLI：先校验已有库文件，再复用原名称、
 显示名、归属和学习结果，并保留本次重复来源。旧外部引用或缺失库文件可从新来源补齐，
 仍保留原名称和重复来源；已有库文件损坏时拒绝复用。显式修改文件名沿用改名流程。
-CLI 和 Streamlit 重新扫描来源目录时同时按已保存的来源归属找回托管视频，
+CLI 重新扫描来源目录时按已保存的来源归属找回托管视频，
 移动模式下原目录变空也可继续处理。
 
 批量归档按规范化来源目录匹配：同一来源追加导入时复用原视频库文件夹，即使用户改过名称；不同来源重名时新建 `课程 (1)`、`课程 (2)`，不按名称合并。批次保存完整视频 ID 队列和逐项进度，刷新或重启后可恢复；“重试未完成视频”不再扫描原下载目录，已有字幕直接用于 AI 筛选，成功项不重复处理。

@@ -1,4 +1,4 @@
-"""Run classroom video processing without keeping a Streamlit page open.
+"""Run classroom video processing from the command line.
 
 Example:
     python -m classcue.batch_process --videos "D:\\course-videos"

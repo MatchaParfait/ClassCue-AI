@@ -5,7 +5,7 @@ import pytest
 
 from classcue.video_transcription import media as transcription_media
 from classcue.core import SemanticCandidate, SemanticSelection, TranscriptSegment
-from classcue.judge import SemanticResponseError
+from classcue.core import SemanticResponseError
 from classcue.video_pipeline import (
     MAX_CONCURRENT_AI_REQUESTS,
     analyze_prepared_video_once,

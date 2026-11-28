@@ -1,4 +1,4 @@
-param([switch]$WebUI, [switch]$Desktop, [switch]$PrepareOnly)
+param([switch]$Desktop, [switch]$PrepareOnly)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -53,18 +53,15 @@ if (-not (Test-Path -LiteralPath $RuntimePython)) {
     throw "Setup completed, but the private Python executable is missing: $RuntimePython"
 }
 
-if ($WebUI -or $Desktop) {
-    Write-Host "Checking the bundled GTCRN playback model..." -ForegroundColor Cyan
-    & $RuntimePython (Join-Path $PSScriptRoot "prepare_gtcrn.py")
-    if ($LASTEXITCODE -ne 0) {
-        throw "Bundled GTCRN resources are missing or damaged. Download a complete project copy and retry."
-    }
+Write-Host "Checking the bundled GTCRN playback model..." -ForegroundColor Cyan
+& $RuntimePython (Join-Path $PSScriptRoot "prepare_gtcrn.py")
+if ($LASTEXITCODE -ne 0) {
+    throw "Bundled GTCRN resources are missing or damaged. Download a complete project copy and retry."
 }
 
 if ($PrepareOnly) { exit 0 }
 Write-Host "Starting Classroom Video Study..." -ForegroundColor Cyan
-$Launcher = if ($WebUI) { "start_frontend.py" } else { "start_app.py" }
-& $RuntimePython (Join-Path $PSScriptRoot $Launcher)
+& $RuntimePython (Join-Path $PSScriptRoot "start_frontend.py") start
 if ($LASTEXITCODE -ne 0) {
     throw "The app failed to start. Review the launcher message and service logs."
 }

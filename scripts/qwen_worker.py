@@ -1,4 +1,4 @@
-"""Line-delimited JSON worker; heavy Qwen imports stay out of Streamlit."""
+"""Line-delimited JSON worker; heavy Qwen imports stay out of the application process."""
 
 from __future__ import annotations
 

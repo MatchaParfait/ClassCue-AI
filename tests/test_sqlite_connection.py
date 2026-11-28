@@ -2,7 +2,6 @@ import sqlite3
 
 import pytest
 
-from classcue.db import Database
 from classcue.sqlite_connection import ClosingConnection
 from classcue.video_store import VideoStore
 
@@ -12,9 +11,8 @@ def assert_closed(connection):
         connection.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("store_type", [Database, VideoStore])
-def test_store_connections_commit_close_and_leave_rows_readable(tmp_path, store_type):
-    store = store_type(tmp_path / "test.db")
+def test_store_connections_commit_close_and_leave_rows_readable(tmp_path):
+    store = VideoStore(tmp_path / "test.db")
     with store.connect() as connection:
         assert isinstance(connection, ClosingConnection)
         connection.execute("CREATE TABLE example (value INTEGER)")

@@ -116,7 +116,7 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
     }
     assert not any(name.startswith(("tests/", "experiments/", ".github/")) for name in files)
     assert not {f"scripts/{name}" for name in source_only_scripts} & files
-    assert {"LICENSE", "scripts/desktop_launcher.vbs", "api/main.py", "classcue/pages/review.py"} <= files
+    assert {"LICENSE", "scripts/desktop_launcher.vbs", "api/main.py", "scripts/start_frontend.py"} <= files
 
     # Follow local static imports so a new runtime dependency cannot be silently omitted.
     for name in files:

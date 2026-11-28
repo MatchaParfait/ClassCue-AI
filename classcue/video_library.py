@@ -24,7 +24,7 @@ DUPLICATE_NOTICE = "重复视频已复用，保留原视频库归属和来源文
 
 def import_local_video(store: VideoStore, path: str | Path, audio_dir: Path, *,
                        project_root: Path | None = None, **options):
-    """Use the same storage settings for desktop, CLI and Streamlit imports."""
+    """Use the same storage settings for desktop and CLI imports."""
     if project_root is None:
         from classcue.paths import PROJECT_ROOT
         project_root = PROJECT_ROOT

@@ -12,6 +12,8 @@
 
 ## 整体结构
 
+桌面和浏览器开发共用 React 界面。旧 Streamlit 页面、启动脚本及专用依赖已退役，保留独立 CLI 批处理。
+
 ```mermaid
 flowchart LR
     UI["React 页面"] --> API["本地 HTTP API"]

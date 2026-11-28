@@ -21,7 +21,7 @@ if (-not $Python) {
         Write-Host "Frontend and API are not running."
         exit 0
     }
-    & (Join-Path $PSScriptRoot "bootstrap.ps1") -WebUI
+    & (Join-Path $PSScriptRoot "bootstrap.ps1")
     exit $LASTEXITCODE
 }
 
