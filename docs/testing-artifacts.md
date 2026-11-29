@@ -54,7 +54,7 @@ pytest 的 `tmp_path`、`tempfile`、缓存和 JUnit 报告统一归档。
 pytest 与 Vitest 的通过、失败和跳过明细可从各自的 JUnit 报告查看。
 
 统一启动器接受 `--cwd <目录>`，并把 `--` 后的命令参数直接传给子进程，
-不通过 shell 拼接。以下命令从 ClassCue 独立 MCP 的目录运行测试。
+不通过 shell 拼接。例如，可以从 ClassCue 的独立 MCP 目录运行测试。
 
 ```powershell
 node tests/run_validation.cjs --label agent-mcp --cwd integrations/agent -- npm test
