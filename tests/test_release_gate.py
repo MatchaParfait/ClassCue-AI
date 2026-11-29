@@ -11,6 +11,7 @@ from classcue.updates.version import VERSION
 from classcue.updates.security import digest, sign
 from scripts.release import build
 from scripts.release_gate import verify_candidate
+from scripts.windows_setup import setup_name
 
 
 @pytest.fixture
@@ -55,12 +56,14 @@ def candidate(tmp_path, monkeypatch):
     git("tag", tag)
     directory = tmp_path / "dist"
     package = build(root, directory, tag=tag)
+    installer = directory / setup_name(VERSION)
+    installer.write_bytes(b"reviewed installer")
     commit = git("rev-parse", "HEAD")
     release = {"tagName": tag, "targetCommitish": commit, "isDraft": True,
                "isPrerelease": False, "assets": [
-                   {"name": package.name}, {"name": "app-release.json"},
+                   {"name": package.name}, {"name": installer.name}, {"name": "app-release.json"},
                ]}
-    options = dict(tag=tag, commit=commit, checksum=digest(package), release=release)
+    options = dict(tag=tag, commit=commit, checksum=digest(package), setup_checksum=digest(installer), release=release)
     return root, directory, options, private
 
 
@@ -69,6 +72,13 @@ def test_reviewed_draft_and_idempotent_public_retry_pass(candidate):
     assert verify_candidate(root, directory, **options)["commit"] == options["commit"]
     options["release"]["isDraft"] = False
     assert verify_candidate(root, directory, **options)["sha256"] == options["checksum"]
+
+
+def test_setup_must_match_the_reviewed_bytes(candidate):
+    root, directory, options, _ = candidate
+    (directory / setup_name(VERSION)).write_bytes(b"different installer")
+    with pytest.raises(ValueError, match="Setup.exe does not match"):
+        verify_candidate(root, directory, **options)
 
 
 @pytest.mark.parametrize("field,value", [

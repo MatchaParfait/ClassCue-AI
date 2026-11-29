@@ -16,14 +16,17 @@ if str(ROOT) not in sys.path:
 
 from classcue.updates.security import config, digest, runtime_hash, verify, version
 from scripts.release import source_files, verify_package
+from scripts.windows_setup import setup_name
 
 
-def verify_candidate(root, directory, *, tag, commit, checksum, release, latest=None):
+def verify_candidate(root, directory, *, tag, commit, checksum, setup_checksum, release, latest=None):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Expected a stable version tag")
     version(tag[1:])
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or not re.fullmatch(r"[a-f0-9]{64}", checksum):
         raise ValueError("Expected a full commit SHA and ZIP SHA-256")
+    if not re.fullmatch(r"[a-f0-9]{64}", setup_checksum):
+        raise ValueError("Expected the reviewed Setup.exe SHA-256")
     for ref in ("HEAD", f"refs/tags/{tag}^{{commit}}"):
         actual = subprocess.check_output(["git", "rev-parse", ref], cwd=root, text=True).strip()
         if actual != commit:
@@ -48,8 +51,11 @@ def verify_candidate(root, directory, *, tag, commit, checksum, release, latest=
     if value.get("url") != asset_url(cfg["repository"], tag, expected_name):
         raise ValueError("Signed download URL does not match the version tag")
     assets = release.get("assets", [])
-    if sorted(item["name"] for item in assets) != sorted([expected_name, "app-release.json"]):
-        raise ValueError("Draft must have exactly the two expected release assets")
+    installer = directory / setup_name(tag[1:])
+    if sorted(item["name"] for item in assets) != sorted([expected_name, installer.name, "app-release.json"]):
+        raise ValueError("Draft must have exactly the ZIP, Setup.exe and signed descriptor")
+    if not installer.is_file() or digest(installer) != setup_checksum:
+        raise ValueError("Downloaded Setup.exe does not match the reviewed SHA-256")
     package = directory / expected_name
     if digest(package) != checksum or package.stat().st_size != value.get("size"):
         raise ValueError("Downloaded ZIP does not match the reviewed SHA-256 or size")
@@ -68,7 +74,8 @@ def verify_candidate(root, directory, *, tag, commit, checksum, release, latest=
         metadata = tomllib.loads(archive.read("pyproject.toml").decode("utf-8"))
         if metadata["project"]["version"] != tag[1:]:
             raise ValueError("Packaged project version does not match the tag")
-    return {"tag": tag, "commit": commit, "sha256": checksum, "files": len(inventory["files"])}
+    return {"tag": tag, "commit": commit, "sha256": checksum, "setup_sha256": setup_checksum,
+            "files": len(inventory["files"])}
 
 
 def main():
@@ -76,12 +83,13 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--setup-sha256", required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--release-info", type=Path, required=True)
     parser.add_argument("--latest")
     args = parser.parse_args()
     result = verify_candidate(
-        ROOT, args.directory, tag=args.tag, commit=args.commit, checksum=args.sha256,
+        ROOT, args.directory, tag=args.tag, commit=args.commit, checksum=args.sha256, setup_checksum=args.setup_sha256,
         release=json.loads(args.release_info.read_text(encoding="utf-8-sig")), latest=args.latest,
     )
     print(json.dumps(result))

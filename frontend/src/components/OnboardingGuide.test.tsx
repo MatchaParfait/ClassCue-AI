@@ -140,6 +140,7 @@ it("highlights real settings without embedding forms, blocks unrelated clicks/hi
   await mount();
   await settle(() => expect(tip()).not.toBeNull());
   expect(tip()?.querySelector(".storage-directories-section")).toBeNull();
+  expect(tip()?.querySelector("a")?.textContent).toBe("帮你准备字幕模型");
   expect(document.querySelectorAll(".storage-directories-section")).toHaveLength(1);
   expect(document.body.style.overflow).toBe("hidden");
   expect(document.querySelector(".onboarding-mask")?.getAttribute("style")).toContain("clip-path");
@@ -219,7 +220,7 @@ it("does not rewrite storage when a paused job prevents changes", async () => {
   vi.mocked(api.getStorageDirectories).mockResolvedValue({ ...directories, has_paused_jobs: true });
   await mount(undefined, "/settings");
   await settle(() => expect(button("继续", tip()!).disabled).toBe(false));
-  expect(tip()?.textContent).toContain("暂不能修改存储");
+  expect(tip()?.textContent).toContain("有任务在运行或暂停");
   await click("继续", tip()!);
   await settle(() => expect(title()).toBe("准备字幕模型"));
   expect(api.saveStorageDirectories).not.toHaveBeenCalled();
@@ -233,7 +234,7 @@ it("waits for model readiness and freshly revalidates before continuing", async 
   await act(async () => client.setQueryData(["asr-status", model.id, undefined, false], model));
   await settle(() => expect(button("继续", tip()!).disabled).toBe(false));
   await click("继续", tip()!);
-  await settle(() => expect(tip()?.textContent).toContain("请先保存模型选择"));
+  await settle(() => expect(tip()?.textContent).toContain("请先准备模型"));
   expect(title()).toBe("准备字幕模型");
   vi.mocked(api.getAsrModelStatus).mockResolvedValue(model);
   await act(async () => client.setQueryData(["asr-status", model.id, undefined, false], model));
@@ -243,9 +244,10 @@ it("waits for model readiness and freshly revalidates before continuing", async 
 });
 
 it("requires configured AI and permits real nested dialogs without permitting background controls", async () => {
-  vi.mocked(api.getAiSettings).mockResolvedValue({ ...connected, configured: false, has_api_key: false });
+  vi.mocked(api.getAiSettings).mockResolvedValue({ ...connected, connections: [], configured: false, has_api_key: false });
   await mount({ started: true, step: "ai", storageConfirmed: true, modelConfirmed: true }, "/settings?section=ai");
   await settle(() => expect(button("继续", tip()!).disabled).toBe(true));
+  await settle(() => expect(tip()?.textContent).toContain("点「新增」"));
   await click("获取模型");
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   const dialogWheel = new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
@@ -264,6 +266,12 @@ it("requires configured AI and permits real nested dialogs without permitting ba
   await settle(() => expect(title()).toBe("认识常用快捷键"));
   expect(router.state.location.search).toBe("?section=ai");
   await click("shortcuts"); expect(router.state.location.search).toBe("?section=shortcuts");
+});
+
+it("points to the AI category when the guide resumes on the library page", async () => {
+  await mount({ started: true, step: "ai", storageConfirmed: true, modelConfirmed: true });
+  await settle(() => expect(tip()?.querySelector("#onboarding-description")?.textContent).toContain("设置 → AI 服务"));
+  expect(tip()?.querySelector("a")).toBeNull();
 });
 
 it("protects unsaved shortcut edits and only finishes after the leave decision", async () => {
@@ -411,7 +419,7 @@ it("blocks page wheel, touch and scroll keys without breaking text editing, shor
   expect(space.defaultPrevented).toBe(false);
 });
 
-it("automatically positions late tall targets and offers controlled region navigation while manual scrolling stays locked", async () => {
+it("lets the mouse wheel reveal more of a tall form once it has loaded", async () => {
   let ready = false;
   const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
   bounds.mockImplementation(function (this: HTMLElement) {
@@ -432,7 +440,7 @@ it("automatically positions late tall targets and offers controlled region navig
   await settle(() => expect(window.scrollTo).toHaveBeenCalledWith({ top: 804, behavior: "instant" }));
   await settle(() => expect(document.querySelector('[aria-label="下一个操作区域"]')).not.toBeNull());
   vi.mocked(window.scrollTo).mockClear();
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="下一个操作区域"]')!.click());
-  expect(window.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number), behavior: "instant" }));
+  await act(async () => document.querySelector(".onboarding-mask")!.dispatchEvent(new WheelEvent("wheel", { deltaY: 190, bubbles: true, cancelable: true })));
+  expect(window.scrollTo).toHaveBeenCalledWith({ top: 190, behavior: "instant" });
   expect(document.body.style.overflow).toBe("hidden");
 });

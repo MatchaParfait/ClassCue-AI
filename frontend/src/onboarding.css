@@ -24,6 +24,8 @@
 .onboarding-tip h2 { margin: 6px 0 10px; font-size: 17px; line-height: 1.5; }
 .onboarding-tip p { overflow-wrap: anywhere; text-wrap: pretty; }
 .onboarding-tip #onboarding-description { color: var(--ui-muted); font-size: 13px; line-height: 1.75; margin: 0; }
+.onboarding-agent-note { margin: 8px 0 0; color: var(--ui-muted); font-size: 12px; line-height: 1.6; }
+.onboarding-agent-note a { color: var(--ui-accent-strong); text-decoration: none; }
 .onboarding-tip .field-error { margin-top: 12px; font-size: 12px; }
 .onboarding-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .onboarding-actions:empty { display: none; }

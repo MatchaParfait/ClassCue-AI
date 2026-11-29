@@ -56,9 +56,11 @@ AI 筛选可能遗漏重点或产生误判，请结合原视频、课程大纲�
 
 ## 下载与安装
 
-1. 在 [最新版本](https://github.com/MatchaParfait/ClassCue-AI/releases/latest) 中下载 Windows 软件压缩包，不要选择 `Source code`。
-2. 完整解压到独立文件夹。
-3. 双击 `启动课堂重点复习.cmd`，等待首次准备完成。
+1. 在 [最新版本](https://github.com/MatchaParfait/ClassCue-AI/releases/latest) 中下载 `ClassCue-AI-版本-Windows-x64-Setup.exe`。
+2. 运行安装器，选择一个空目录。安装器会创建桌面和开始菜单快捷方式。
+3. 从安装完成页或快捷方式启动，等待首次准备完成。
+
+也可以下载 `ClassroomVideoStudy-版本-windows-x64.zip` 便携包，完整解压到独立目录，再双击 `启动课堂重点复习.cmd`。
 
 首次启动和下载语音模型需要联网，请预留足够的磁盘空间。
 
@@ -80,8 +82,10 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 
 ## 第一次使用
 
-1. **准备语音模型**：追求精度时，FireRed 性价比最高；追求速度时，Dolphin 性价比最高。在设置中按硬件要求选择模型，点击“下载 / 准备所选模型”。
-2. **配置 AI 服务**：在设置中填写服务商提供的模型名称、API Key 和服务地址，支持 DeepSeek、GPT 及兼容服务。
+已在 Agent 中连接课程 MCP 并安装 [ClassCue 初始化 Skill](integrations/agent/skills/classcue-setup/SKILL.md) 后，可以直接说「帮我初始化 ClassCue 的本地转写，模型你来决定」。Agent 会按本机硬件准备模型。[课程 MCP 连接说明](docs/features/clip-discussion-mcp.md#首次连接)
+
+1. **准备语音模型**：打开「设置 → ASR 模型」，先点「准备模型」。换用其他模型或设备时，准备好后再保存选择。
+2. **配置 AI 服务**：在「设置 → AI 服务」中填写服务商提供的模型名称、API Key 和服务地址，再保存连接。列表为空时先点「新增」。
 3. **导入课程视频**：选择单个视频或课程文件夹，确认后开始处理，支持 `mp4`、`mov`、`mkv`、`avi`。
 4. **进入重点复习**：处理完成后点击考点回看讲解，把重要内容标出来。
 

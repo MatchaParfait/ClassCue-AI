@@ -11,11 +11,12 @@ import type { AsrModel } from "../types";
 export const ONBOARDING_RESET_EVENT = "classroom-onboarding-reset";
 const statePrefix = "classroom-onboarding:v1:";
 const steps = [
-  { key: "storage", label: "确认存储" },
-  { key: "model", label: "准备字幕模型" },
-  { key: "ai", label: "连接 AI 服务" },
-  { key: "shortcuts", label: "认识常用快捷键" },
+  { key: "storage", label: "确认存储", category: "存储与导入" },
+  { key: "model", label: "准备字幕模型", category: "ASR 模型" },
+  { key: "ai", label: "连接 AI 服务", category: "AI 服务" },
+  { key: "shortcuts", label: "认识常用快捷键", category: "快捷键" },
 ] as const;
+const agentSetupUrl = "https://github.com/MatchaParfait/ClassCue-AI#第一次使用";
 type StepKey = typeof steps[number]["key"];
 type GuideState = {
   started?: boolean; dismissed?: boolean; step?: StepKey;
@@ -113,7 +114,7 @@ export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
         const selected = await client.fetchQuery({ queryKey: ["settings", "asr", "selection"], queryFn: getAsrSelection, staleTime: 0 });
         const checked = await client.fetchQuery({ ...asrStatusOptions(selected), staleTime: 0,
           queryFn: () => getAsrModelStatus(selected.id, { full: false, refresh: true }) });
-        if (!isModelReady({ ...selected, ...checked, device: selected.device })) throw new Error("请先保存模型选择并完成下载与运行环境准备。");
+        if (!isModelReady({ ...selected, ...checked, device: selected.device })) throw new Error("请先准备模型。如果换了模型或设备，再保存选择。");
         updateState({ modelConfirmed: true, step: "ai" });
       } else if (step.key === "ai") {
         const saved = await client.fetchQuery({ queryKey: ["settings", "ai"], queryFn: getAiSettings, staleTime: 0 });
@@ -124,18 +125,25 @@ export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
     finally { setSaving(false); }
   });
   let selector = '[data-onboarding="settings"]';
-  let description = "点击高亮的“设置”，先确认视频和模型的保存位置。";
+  let description = step.key === "storage" ? "点「设置」，先确认保存位置。"
+    : `点「设置 → ${step.category}」，接着上次的步骤。`;
   if (inSettings && !inForm) {
     selector = `[data-onboarding-section="${section}"]`;
-    description = `点击设置中的“${step.key === "model" ? "ASR 模型" : step.key === "ai" ? "AI 服务" : step.key === "shortcuts" ? "快捷键" : "存储与导入"}”。`;
+    description = `点「${step.category}」。`;
   } else if (inForm) {
     selector = step.key === "storage" ? ".storage-directories-section" : step.key === "shortcuts" ? ".shortcut-settings" : `[data-onboarding="${section}"]`;
     description = step.key === "storage" ? storageLocked
-      ? "当前有运行或暂停的任务，暂不能修改存储。点击“继续”使用现有设置。"
-      : "这里可以查看视频和模型的保存位置。点击“继续”使用现有设置。"
-      : step.key === "model" ? "选择并保存字幕模型，再完成下载和运行环境准备。已就绪的模型无需重新下载。"
-      : step.key === "ai" ? "填写服务地址、Key 和模型，测试连接并保存。字幕会发送给所选服务，可能产生费用。"
-      : "常用快捷键就在设置的“快捷键”中，包括搜索、播放、字幕和考点跳转；桌面版还可设置唤起快捷键。修改后请保存。";
+      ? "有任务在运行或暂停。点「继续」沿用现有目录。"
+      : "确认视频和模型的保存位置。沿用现有目录可直接点「继续」。"
+      : step.key === "model" ? modelReady
+        ? "当前字幕模型已就绪。点「继续」，或准备并保存其他模型。"
+        : "先点「准备模型」。如果换了模型或设备，准备完成后再保存选择。"
+      : step.key === "ai" ? aiReady
+        ? "已保存连接。可先测试连接，再点「继续」。"
+        : ai.data?.connections?.length === 0
+          ? "点「新增」，填写名称、地址、API Key 和模型，再保存连接。"
+          : "填写地址、API Key 和模型，再保存连接。"
+      : "可在这里查看或修改快捷键。改好后保存，再完成引导。";
   }
   if (!visible) return null;
   const ready = step.key === "storage" ? Boolean(storage.data?.library_id)
@@ -144,10 +152,16 @@ export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
   const mascot = saving || inForm && step.key === "model" && Boolean(status.data?.active_job_kind) ? "reading"
     : step.key === "shortcuts" && inForm || step.key === "ai" && inForm ? "complete"
       : step.key === "storage" ? "welcome" : "point";
-  return <OnboardingSpotlight selector={selector} phase={`${step.key}:${location.pathname}:${currentSection}`} mascot={mascot}>
+  return <OnboardingSpotlight selector={selector} phase={`${step.key}:${location.pathname}:${currentSection}`} mascot={mascot}
+    initialControl={inForm && step.key === "model" ? '[data-onboarding-primary="prepare-model"]:enabled' : undefined}
+    scrollTarget={inForm}>
     <p className="eyebrow">首次使用 · {index + 1} / {steps.length}</p>
     <h2 id="onboarding-title">{step.label}</h2>
     <p id="onboarding-description">{description}</p>
+    {!inSettings && step.key === "storage" && <p className="onboarding-agent-note">
+      想省一步？可以让你的 Agent <a href={agentSetupUrl} target="_blank" rel="noopener noreferrer">帮你准备字幕模型</a>。
+    </p>}
+    {inForm && step.key === "ai" && !aiReady && <p className="onboarding-agent-note">AI 分析会发送字幕片段，服务商可能收费。</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     {loadingError && <button type="button" className="text-button" onClick={() => {
       void videos.refetch(); void storage.refetch(); void selection.refetch(); void ai.refetch();

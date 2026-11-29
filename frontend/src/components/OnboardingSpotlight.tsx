@@ -56,8 +56,9 @@ export function spotlightLayout(target: Box | null, width: number, height: numbe
   return { hole: visibleBottom > top ? { left, top, width: right - left, height: visibleBottom - top } : null, tip, docked };
 }
 
-export function OnboardingSpotlight({ selector, phase, mascot, children }: {
+export function OnboardingSpotlight({ selector, phase, mascot, initialControl, scrollTarget = false, children }: {
   selector: string; phase: string; mascot?: OnboardingMascotPose; children: ReactNode;
+  initialControl?: string; scrollTarget?: boolean;
 }) {
   const overlay = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLElement>(null);
@@ -72,6 +73,8 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
   const findDialog = () => visibleTourElements('[role="dialog"][aria-modal="true"]').at(-1);
   const selectorRef = useRef(selector);
   selectorRef.current = selector;
+  const scrollTargetRef = useRef(scrollTarget);
+  scrollTargetRef.current = scrollTarget;
   const preferredWidth = (width: number, height: number) => mascot && width >= 760 && height >= 560 ? 464 : 344;
   const viewport = () => {
     const rect = overlay.current?.getBoundingClientRect();
@@ -99,6 +102,7 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
   useLayoutEffect(() => {
     let frame = 0;
     let positionNeeded = true;
+    let revealInitial = Boolean(initialControl);
     const observed = new Set<Element>();
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
       const focused = document.activeElement;
@@ -118,6 +122,21 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
       let target = targetBox(selector, bounds);
       const dialog = findDialog();
       const headerTarget = Boolean(targets[0]?.closest(".workbench-topbar"));
+      const firstControl = revealInitial && !dialog && initialControl
+        ? visibleTourElements(initialControl).find(control => targets.some(element => element.contains(control))
+          && control.getClientRects().length > 0) : undefined;
+      if (target && firstControl) {
+        revealInitial = false;
+        positionNeeded = false;
+        const rect = firstControl.getBoundingClientRect();
+        const top = viewportTop();
+        // Keep the primary action above the docked tip, even after paging controls add height.
+        const bottom = bounds.top + bounds.height - Math.max(280, (tip.current?.offsetHeight ?? 0) + 72);
+        if (rect.top < top || rect.bottom > bottom) {
+          window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - top - 16), behavior: "instant" });
+          target = targetBox(selector, bounds);
+        }
+      }
       if (target && positionNeeded && !dialog) {
         positionNeeded = false;
         const focused = document.activeElement;
@@ -125,7 +144,7 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
           const placement = spotlightLayout(target, bounds.width, bounds.height, tip.current?.getBoundingClientRect().height || 240,
             preferredWidth(bounds.width, bounds.height));
           revealRef.current(focused, bounds.top + (placement.docked ? placement.tip.top - 16 : bounds.height - 16));
-        } else if (!headerTarget) {
+        } else if (!headerTarget && (!initialControl || revealInitial)) {
           const top = viewportTop() - bounds.top;
           if (target.top < top || target.top + target.height > bounds.height - 180) {
             window.scrollTo({ top: Math.max(0, window.scrollY + target.top - top), behavior: "instant" });
@@ -158,7 +177,7 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
     refresh.current = () => schedule();
     const observer = new MutationObserver(() => schedule());
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "aria-modal", "aria-busy"] });
-    const onResize = () => schedule(true);
+    const onResize = () => { revealInitial = Boolean(initialControl); schedule(true); };
     const onScroll = () => schedule();
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
@@ -174,7 +193,7 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
       visualViewport?.removeEventListener("resize", onResize);
       visualViewport?.removeEventListener("scroll", onResize);
     };
-  }, [selector, phase, Boolean(mascot)]);
+  }, [selector, phase, Boolean(mascot), initialControl]);
   useLayoutEffect(() => { refresh.current?.(); }, [layout.tip.width, paging.previous, paging.next]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -208,6 +227,10 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
       const node = event.target;
       if (node instanceof Node && (findDialog()?.contains(node) || tip.current?.contains(node))) return;
       event.preventDefault(); event.stopImmediatePropagation();
+      // The spotlight still guards clicks. Let the user scroll the current form without paging the tip.
+      if (!(event instanceof WheelEvent) || event.ctrlKey || !scrollTargetRef.current || findDialog()) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1);
+      scrollRegion(delta);
     };
     const key = (event: KeyboardEvent) => {
       if (event.isComposing) return;
@@ -250,16 +273,21 @@ export function OnboardingSpotlight({ selector, phase, mascot, children }: {
       document.removeEventListener("wheel", blockScroll, true); document.removeEventListener("touchmove", blockScroll, true);
     };
   }, [shortcuts]);
-  const moveRegion = (direction: -1 | 1) => {
+  function scrollRegion(amount: number) {
     const bounds = viewport();
     const target = targetBox(selectorRef.current, bounds);
     if (!target) return;
     const top = viewportTop() - bounds.top, current = layoutRef.current;
     const bottom = current.docked ? current.tip.top - 16 : bounds.height - 16;
-    const amount = Math.max(64, (bottom - top) * 0.85);
-    const delta = direction > 0 ? Math.min(amount, target.top + target.height - bottom)
-      : Math.max(-amount, target.top - top);
-    window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: "instant" });
+    const delta = amount > 0 ? Math.max(0, Math.min(amount, target.top + target.height - bottom))
+      : Math.min(0, Math.max(amount, target.top - top));
+    if (delta !== 0) window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: "instant" });
+  }
+  const moveRegion = (direction: -1 | 1) => {
+    const bounds = viewport();
+    const current = layoutRef.current;
+    const bottom = current.docked ? current.tip.top - 16 : bounds.height - 16;
+    scrollRegion(direction * Math.max(64, (bottom - (viewportTop() - bounds.top)) * 0.85));
   };
   const hole = layout.hole;
   const direction = hole && hole.left + hole.width <= layout.tip.left ? "left"

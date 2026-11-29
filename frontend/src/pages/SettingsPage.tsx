@@ -533,11 +533,13 @@ function AsrSection({
             onClick={() => void refreshModels([model])}><RefreshCw size={14} /></button>
         </div>}
         <div className="asr-model-actions">
-          {(!dualDevice || modelReady && !prepareDevices.length) && (modelReady || model.download_state?.resumable !== true || Boolean(activeOperation)) && <button className="secondary-button compact" type="button" disabled={operationBusy || modelReady} title={modelReady ? "模型已准备，无需重复操作" : undefined} onClick={() => void prepare(model)}>
+          {(!dualDevice || modelReady && !prepareDevices.length) && (modelReady || model.download_state?.resumable !== true || Boolean(activeOperation)) && <button className="secondary-button compact" type="button" disabled={operationBusy || modelReady} title={modelReady ? "模型已准备，无需重复操作" : undefined}
+            data-onboarding-primary={savedRuntime && !modelReady ? "prepare-model" : undefined} onClick={() => void prepare(model)}>
             {modelReady ? <CheckCircle2 size={14} /> : preparingId === model.id || activeOperation?.kind === "preparing" ? <LoaderCircle className="spin" size={14} /> : <WandSparkles size={14} />} {modelReady ? "模型已准备" : "准备模型"}
           </button>}
           {dualDevice && model.download_state?.resumable !== true && prepareDevices.map((device) => (
             <button key={device} className="secondary-button compact" type="button"
+              data-onboarding-primary={model.selected && device === (model.device ?? "cpu") ? "prepare-model" : undefined}
               disabled={operationBusy} onClick={() => void prepare(model, device)}>
               <WandSparkles size={14} /> 准备模型（{device.toUpperCase()}）
             </button>

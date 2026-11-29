@@ -22,6 +22,9 @@ on:
       expected_sha256:
         description: Reviewed ZIP SHA-256 (finalize only)
         type: string
+      expected_setup_sha256:
+        description: Reviewed Setup.exe SHA-256 (finalize only)
+        type: string
   schedule:
     - cron: "23 4 * * 1"
 
@@ -38,12 +41,12 @@ jobs:
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
       PYTHONUTF8: "1"
       RELEASE_TAG: ${{ github.ref_name }}
       FINALIZE_TAG: ${{ inputs.release_tag }}
       EXPECTED_COMMIT: ${{ inputs.expected_commit }}
       EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+      EXPECTED_SETUP_SHA256: ${{ inputs.expected_setup_sha256 }}
     steps:
       - name: Validate finalization inputs
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'finalize'
@@ -52,6 +55,7 @@ jobs:
           if ($env:FINALIZE_TAG -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Invalid release tag" }
           if ($env:EXPECTED_COMMIT -notmatch '^[a-f0-9]{40}$') { throw "Full reviewed commit SHA required" }
           if ($env:EXPECTED_SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Reviewed ZIP SHA-256 required" }
+          if ($env:EXPECTED_SETUP_SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Reviewed Setup.exe SHA-256 required" }
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'finalize' && inputs.expected_commit || github.ref }}
@@ -60,6 +64,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check signing configuration
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: pwsh
         run: |
           if (-not $env:RELEASE_SIGNING_KEY) { throw "Set repository Actions secret RELEASE_SIGNING_KEY. See docs/releases.md." }
@@ -97,15 +103,43 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
+      - name: Sign Portable Package
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        shell: pwsh
+        run: |
           uv run --locked --group dev python scripts/release.py build --tag "$env:RELEASE_TAG" --notes release/notes.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run --locked --group dev python scripts/release.py feed --release .runtime/dist/app-release.json --output .runtime/feed-preflight.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build And Check Windows Installer
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $CompilerSetup = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $CompilerSetup
+          if ((Get-FileHash -LiteralPath $CompilerSetup -Algorithm SHA256).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') { throw "Installer compiler digest mismatch" }
+          $CompilerDir = Join-Path $env:RUNNER_TEMP "inno-setup"
+          $Process = Start-Process -FilePath $CompilerSetup -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$CompilerDir`"") -WindowStyle Hidden -Wait -PassThru
+          if ($Process.ExitCode -ne 0) { throw "Installer compiler setup failed" }
+          $Messages = Join-Path $env:RUNNER_TEMP "ChineseSimplified.isl"
+          Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $Messages
+          if ((Get-FileHash -LiteralPath $Messages -Algorithm SHA256).Hash -ne '7D544B9BB1D142CFA11F2E5D3CC8ABE2E55F8E066C5124E3772675AA236E1278') { throw "Installer translation digest mismatch" }
+          $Version = $env:RELEASE_TAG.Substring(1)
+          $Zip = ".runtime/dist/ClassroomVideoStudy-$Version-windows-x64.zip"
+          $Setup = ".runtime/dist/ClassCue-AI-$Version-Windows-x64-Setup.exe"
+          python scripts/windows_setup.py $Zip --compiler (Join-Path $CompilerDir "ISCC.exe") --messages $Messages --output .runtime/dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/run_validation.cjs --label installer -- pwsh -NoProfile -File tests/windows_installer.ps1 -Zip $Zip -Setup $Setup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash -LiteralPath $Zip,$Setup -Algorithm SHA256 | Format-List
       - name: Create Reviewed Draft
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $Artifacts = @((Get-ChildItem -LiteralPath .runtime/dist -Filter "*.zip" -File).FullName) + @((Resolve-Path .runtime/dist/app-release.json).Path)
+          $Version = $env:RELEASE_TAG.Substring(1)
+          $Artifacts = @(".runtime/dist/ClassCue-AI-$Version-Windows-x64-Setup.exe", ".runtime/dist/ClassroomVideoStudy-$Version-windows-x64.zip", ".runtime/dist/app-release.json")
           $Commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release create "$env:RELEASE_TAG" --verify-tag --target "$Commit" --draft --title "$env:RELEASE_TAG" --notes-file release/notes.md $Artifacts
@@ -113,6 +147,8 @@ jobs:
           Write-Host "Draft only. Review its assets before dispatching finalize."
       - name: Verify Reviewed Assets And Finalize
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'finalize'
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .runtime/reviewed | Out-Null
@@ -122,7 +158,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $Latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>$null
           if ($LASTEXITCODE -ne 0) { throw "Cannot establish current stable version" }
-          python scripts/release_gate.py --tag "$env:FINALIZE_TAG" --commit "$env:EXPECTED_COMMIT" --sha256 "$env:EXPECTED_SHA256" --directory .runtime/reviewed --release-info .runtime/reviewed/release.json --latest "$Latest"
+          python scripts/release_gate.py --tag "$env:FINALIZE_TAG" --commit "$env:EXPECTED_COMMIT" --sha256 "$env:EXPECTED_SHA256" --setup-sha256 "$env:EXPECTED_SETUP_SHA256" --directory .runtime/reviewed --release-info .runtime/reviewed/release.json --latest "$Latest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/release.py feed --release .runtime/reviewed/app-release.json --output .runtime/feed-preflight.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -130,6 +166,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign And Publish Feed
         if: "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .runtime/feed-source | Out-Null

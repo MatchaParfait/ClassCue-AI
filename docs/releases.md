@@ -11,6 +11,7 @@ Python 应用源码已收进 `classcue/` 包，发行清单显式列出包文件
 
 ## 用户端
 
+- Windows 首次安装推荐 `ClassCue-AI-版本-Windows-x64-Setup.exe`。安装时可选择空目录，默认创建桌面和开始菜单快捷方式。Windows 设置中的卸载会移除安装器部署的程序和快捷方式，保留课程、数据库、设置和已下载的模型。重装时请选新目录，并保留旧目录备份。
 - 支持 Windows 10/11 x64。GitHub Releases 的 `ClassroomVideoStudy-版本-windows-x64.zip` 是便携发行包，不是 EXE 安装器。
 - 解压到可写的独立目录，双击 `启动课堂重点复习.cmd`。已包含前端，不要求 Node.js；首次仍需联网下载便携 Python 和锁定依赖，需要 WebView2。
 - 设置 → 关于与更新：默认每天后台检查一次；启动后延迟 12 秒检查，不阻塞首屏。自动下载默认关闭；不会静默安装或强制重启。
@@ -41,9 +42,9 @@ Python 应用源码已收进 `classcue/` 包，发行清单显式列出包文件
 
 1. 修改 `pyproject.toml` 的稳定版本号，例如 `0.2.1`，运行 `uv lock`，更新 `release/notes.md`。
 2. 提交后创建与版本完全一致的 `v0.2.1` tag 并推送。
-3. 工作流运行 Python/前端测试，构建前端，生成 ZIP 与签名 `app-release.json`，只上传草稿；此时不更新公告源，用户不会收到此版本。
-4. 下载草稿中的实际附件，在隔离目录验证旧正式包升级和新版首次启动，记录标签、完整提交 SHA 及 ZIP 的 SHA-256。
-5. 手动运行 `Release And Announcements`，选择 `finalize`，填写 `release_tag`、`expected_commit` 和 `expected_sha256`。工作流校验标签、已验收附件、签名和源码清单后，原样发布附件，最后刷新签名公告源，不重新构建。
+3. 工作流运行 Python 和前端测试，再构建前端、签名 ZIP 与 `app-release.json`。Inno Setup 将已校验的 ZIP 原样封装为安装器。Windows 验收通过后，三个附件上传为草稿。
+4. 下载草稿中的实际附件，在隔离 Windows 环境验证从自选目录首次安装和启动。用依赖和数据格式相同的测试包验证安装器部署的应用能原地更新。记录标签、完整提交 SHA 以及 ZIP 和 EXE 的 SHA-256。
+5. 手动运行 `Release And Announcements`，选择 `finalize`，填写 `release_tag`、`expected_commit`、`expected_sha256` 和 `expected_setup_sha256`。工作流验证后发布原附件并刷新签名更新源。
 6. 再用干净的旧正式包验证公开源的检查、下载、安装和重启。用户下次联网检查后看到新版本；这不是实时推送，也不需要自建服务器。
 
 手动工作流默认选择 `refresh-feed`，只刷新当前正式版及公告，不会发布草稿。
