@@ -133,6 +133,7 @@ it("moves keyboard focus without switching until activated, and Delete closes on
   await act(async () => links()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true })));
   expect(links().map(link => link.textContent)).toEqual(["Lesson 2"]);
   expect(router.state.location.pathname).toBe("/review/2");
+  expect(document.activeElement).toBe(links()[0]);
 });
 
 it("cycles in visible order through videos, wrapping both ways", async () => {

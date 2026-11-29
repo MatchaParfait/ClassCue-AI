@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Library, Play, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { Video } from "../types";
@@ -55,6 +55,7 @@ export function ReviewTabs() {
   const leave = useUnsavedLeave();
   const list = useRef<HTMLDivElement>(null);
   const focusAfterSwitch = useRef<string | null>(null);
+  const focusAfterClose = useRef<{ tabKey?: string } | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const tabs = context?.tabs ?? [];
   const match = /^\/review\/(\d+)$/.exec(location.pathname);
@@ -111,22 +112,24 @@ export function ReviewTabs() {
     return () => { observer?.disconnect(); element.removeEventListener("scroll", update); };
   }, [activeKey, tabs]);
 
+  useLayoutEffect(() => {
+    const pending = focusAfterClose.current;
+    if (!pending) return;
+    focusAfterClose.current = null;
+    const target = [...(list.current?.querySelectorAll<HTMLAnchorElement>(".review-tab-link") ?? [])]
+      .find(link => link.dataset.tabKey === pending.tabKey)
+      ?? document.querySelector<HTMLAnchorElement>(".review-tabs-library, .workbench-brand");
+    target?.focus({ preventScroll: true });
+  }, [tabs]);
+
   if (!context || !tabs.length) return null;
   const close = (key: string, focus: boolean) => {
     const index = tabs.findIndex(tab => tab.key === key);
     const next = tabs[index + 1] ?? tabs[index - 1];
     const finish = () => {
+      if (focus) focusAfterClose.current = { tabKey: key === activeKey ? next?.key : activeKey ?? next?.key };
       context.remove(key);
       if (key === activeKey) navigate(next?.href ?? "/", { replace: true });
-      if (focus) {
-        const targetKey = key === activeKey ? next?.key : activeKey ?? next?.key;
-        window.requestAnimationFrame(() => {
-          const target = [...(list.current?.querySelectorAll<HTMLAnchorElement>(".review-tab-link") ?? [])]
-            .find(link => link.dataset.tabKey === targetKey)
-            ?? document.querySelector<HTMLAnchorElement>('.review-tabs-library, .workbench-brand');
-          target?.focus({ preventScroll: true });
-        });
-      }
     };
     if (key === activeKey) leave(finish);
     else finish();
