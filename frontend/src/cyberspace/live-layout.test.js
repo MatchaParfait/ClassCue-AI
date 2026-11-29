@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LIVE, ROW_HANDOFF, LiveLayout, liveCharacters, liveOpacity, liveSlots } from '../../../experiments/subtitle-cyberspace/src/live-layout.js';
-import { asrPosition } from '../../../experiments/subtitle-cyberspace/src/asr-layout.js';
-import { mapMarkers } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { LIVE, ROW_HANDOFF, LiveLayout, liveCharacters, liveOpacity, liveSlots } from './scenes/live-layout.js';
+import { asrPosition } from './scenes/asr-layout.js';
+import { mapMarkers } from './scenes/core.js';
 
 const data = (texts, offset = 0) => ({ subtitles: texts.map((text, i) => ({ id: i + offset, text, start_ms: (i + offset) * 1000, end_ms: (i + offset + 1) * 1000 })), markers: [] });
 const ops = () => ({ add: vi.fn(), remove: vi.fn(), budget: Infinity, maxAdds: Infinity, now: () => 0 });

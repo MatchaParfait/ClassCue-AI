@@ -47,8 +47,8 @@ Pop-Location
 - 暂存新增或修改文件后运行 `python scripts/check_repository_hygiene.py`。
   该检查读取 Git 索引，因此每次暂存变化后都要重新运行。
 - 仓库清理、CI 改动和无关的产品改动应拆分到不同提交中。
-- 内部 Agent 指引和独立实验流程保持私有。`experiments/subtitle-cyberspace/src/`
-  下被应用使用的共享场景模块仍属于应用源码。
+- 内部 Agent 指引和独立实验流程保持私有。应用中的字幕空间场景属于
+  [前端字幕空间模块](frontend/src/cyberspace/README.md)。
 - 新增运行时文件时更新 `release_manifest.toml`。公开测试、文档和构建辅助工具
   不会自动包含在便携应用中。
 

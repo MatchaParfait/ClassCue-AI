@@ -29,14 +29,8 @@ models/
 [Aa][Gg][Ee][Nn][Tt][Ss].md
 前端开发.md
 
-# Only the application's shared scene source belongs in this directory.
-/experiments/*
-!/experiments/README.md
-!/experiments/subtitle-cyberspace/
-/experiments/subtitle-cyberspace/*
-!/experiments/subtitle-cyberspace/src/
-/experiments/subtitle-cyberspace/src/main.js
-/experiments/subtitle-cyberspace/src/style.css
+# Keep local experiments and historical outputs out of the public tree.
+/experiments/
 
 # Local generated images are backed up separately from the open-source tree.
 /output/

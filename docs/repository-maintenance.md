@@ -11,11 +11,8 @@ personal paths, raw design drafts, and work-in-progress archives outside public
 commits. Required product images belong in the existing asset directories, not
 in `outputs/` or `recovered-images/`.
 
-Some production frontend modules import `experiments/subtitle-cyberspace/src/`.
-Do not delete or ignore the entire `experiments/` directory. This source
-repository includes only the required subtitle scene modules there, not
-historical ASR reports, independent prototypes, or private run artifacts.
-See [the experiment inventory](../experiments/README.md).
+独立实验和历史运行材料保留在本机，根目录的 `experiments/` 由 Git 排除。
+产品使用的字幕空间场景统一维护在[前端字幕空间模块](../frontend/src/cyberspace/README.md)。
 
 ## Backups
 

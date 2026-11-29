@@ -6,6 +6,6 @@ export const DAFEIYU_CORE_SIZE = 3.68;
 export class DafeiyuCore extends CharacterCore {
   constructor(options = {}) {
     super({ name: '大肥鱼1', size: DAFEIYU_CORE_SIZE, brightness: .8,
-      src: new URL('../../../frontend/src/assets/llm/dafeiyu.png', import.meta.url).href, ...options });
+      src: new URL('../../assets/llm/dafeiyu.png', import.meta.url).href, ...options });
   }
 }

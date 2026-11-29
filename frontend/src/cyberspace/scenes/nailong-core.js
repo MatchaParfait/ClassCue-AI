@@ -5,6 +5,6 @@ export const NAILONG_CORE_SIZE = 3.8;
 export class NailongCore extends CharacterCore {
   constructor(options = {}) {
     super({ name: '奶龙', size: NAILONG_CORE_SIZE,
-      src: new URL('../../../frontend/src/assets/llm/nailong.png', import.meta.url).href, ...options });
+      src: new URL('../../assets/llm/nailong.png', import.meta.url).href, ...options });
   }
 }

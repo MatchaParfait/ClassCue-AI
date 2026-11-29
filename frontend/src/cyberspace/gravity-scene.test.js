@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { GravityAtlas, chooseGravityPhrases, subtitlePhrases } from '../../../experiments/subtitle-cyberspace/src/gravity-atlas.js';
-import { GravitySubtitleScene } from '../../../experiments/subtitle-cyberspace/src/gravity-scene.js';
-import { mapMarkers } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { GravityAtlas, chooseGravityPhrases, subtitlePhrases } from './scenes/gravity-atlas.js';
+import { GravitySubtitleScene } from './scenes/gravity-scene.js';
+import { mapMarkers } from './scenes/core.js';
 import { Color, NoToneMapping, Vector3 } from 'three';
-import { movingRibbonEvidence, EVIDENCE_CAMERA_LIMITS } from '../../../experiments/subtitle-cyberspace/src/gravity-focus.js';
-import { fixture } from '../../../experiments/subtitle-cyberspace/src/fixture.js';
-import { referenceRibbon } from '../../../experiments/subtitle-cyberspace/src/gravity-reference.js';
-import { anchorRibbonTail } from '../../../experiments/subtitle-cyberspace/src/gravity-ribbon-tail.js';
-import { GravityJourney } from '../../../experiments/subtitle-cyberspace/src/gravity-journey.js';
+import { movingRibbonEvidence, EVIDENCE_CAMERA_LIMITS } from './scenes/gravity-focus.js';
+import { fixture } from './scenes/fixture.js';
+import { referenceRibbon } from './scenes/gravity-reference.js';
+import { anchorRibbonTail } from './scenes/gravity-ribbon-tail.js';
+import { GravityJourney } from './scenes/gravity-journey.js';
 
 vi.mock('three/addons/postprocessing/EffectComposer.js', () => ({ EffectComposer: class {
   constructor(renderer) { this.renderer = renderer; this.passes = []; }

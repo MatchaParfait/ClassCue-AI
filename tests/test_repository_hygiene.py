@@ -24,6 +24,7 @@ from scripts import check_repository_hygiene as hygiene
     "experiments/subtitle-cyberspace/package-lock.json",
     "experiments/subtitle-cyberspace/src/main.js",
     "experiments/subtitle-cyberspace/src/style.css",
+    "experiments/subtitle-cyberspace/src/scene.js", "experiments/README.md",
 ])
 def test_rejects_local_and_generated_paths(path):
     assert hygiene.path_violations(path)
@@ -33,8 +34,8 @@ def test_rejects_local_and_generated_paths(path):
     ".env.example", ".env.sample", ".env.template", "docs/.env.example",
     "frontend/package-lock.json", "uv.lock", "assets/gtcrn/gtcrn_simple.onnx",
     "docs/images/library.png", "tests/fixtures/synthetic.json",
-    "experiments/subtitle-cyberspace/src/scene.js",
-    "experiments/subtitle-cyberspace/src/fixture.d.ts", "experiments/README.md",
+    "frontend/src/cyberspace/scenes/scene.js",
+    "frontend/src/cyberspace/scenes/fixture.d.ts",
 ])
 def test_keeps_public_code_fixtures_dependencies_and_shared_scene(path):
     assert not hygiene.path_violations(path)
@@ -123,7 +124,7 @@ def test_removed_candidate_and_public_scene_pass(repository, capsys):
         ["git", "-C", str(repository), "rm", "--cached", "--",
          "experiments/new-run/worker.log"], check=True, capture_output=True,
     )
-    stage(repository, "experiments/subtitle-cyberspace/src/scene.js", "export const scene = {};")
+    stage(repository, "frontend/src/cyberspace/scenes/scene.js", "export const scene = {};")
     assert hygiene.main(["--root", str(repository)]) == 0
     assert (repository / "experiments/new-run/worker.log").exists()
     assert "passed" in capsys.readouterr().out
@@ -173,6 +174,7 @@ def test_gitignore_covers_local_artifacts_without_hiding_scene_code(repository):
         "experiments/new-run/summarize.py", "experiments/new-run/report.md",
         "experiments/subtitle-cyberspace/src/main.js",
         "experiments/subtitle-cyberspace/src/style.css",
+        "experiments/subtitle-cyberspace/src/scene.js", "experiments/README.md",
     ]
     result = subprocess.run(
         ["git", "-c", "core.quotepath=false", "-C", str(repository), "check-ignore", "--stdin"],
@@ -180,8 +182,8 @@ def test_gitignore_covers_local_artifacts_without_hiding_scene_code(repository):
     )
     assert set(result.stdout.decode().splitlines()) == set(ignored)
     allowed = [
-        ".env.example", "experiments/subtitle-cyberspace/src/scene.js",
-        "experiments/subtitle-cyberspace/src/fixture.d.ts", "experiments/README.md",
+        ".env.example", "frontend/src/cyberspace/scenes/scene.js",
+        "frontend/src/cyberspace/scenes/fixture.d.ts",
     ]
     result = subprocess.run(
         ["git", "-c", "core.quotepath=false", "-C", str(repository), "check-ignore", "--stdin"],

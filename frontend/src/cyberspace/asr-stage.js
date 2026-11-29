@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { asrPosition } from '../../../experiments/subtitle-cyberspace/src/asr-layout.js';
-import { liveSlots } from '../../../experiments/subtitle-cyberspace/src/live-layout.js';
+import { asrPosition } from './scenes/asr-layout.js';
+import { liveSlots } from './scenes/live-layout.js';
 
 // A monotonic source watermark survives polling, rolling previews and remounts.
 export class TranscriptArrivals {

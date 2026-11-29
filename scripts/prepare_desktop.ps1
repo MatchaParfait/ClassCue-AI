@@ -45,7 +45,6 @@ if (Test-Path -LiteralPath (Join-Path $ProjectRoot ".release-install.json")) {
 $Source = @(
     Get-ChildItem -LiteralPath (Join-Path $Frontend "src"), (Join-Path $Frontend "public") -File -Recurse
     Get-Item -LiteralPath (Join-Path $Frontend "package-lock.json"), (Join-Path $Frontend "vite.config.ts"), (Join-Path $Frontend "index.html")
-    Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "experiments\subtitle-cyberspace\src") -File
 )
 $Latest = ($Source | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
 if (-not (Test-Path -LiteralPath $Index) -or (Get-Item -LiteralPath $Index).LastWriteTimeUtc -lt $Latest) {

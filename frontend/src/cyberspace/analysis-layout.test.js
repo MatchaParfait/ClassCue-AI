@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { ANALYSIS, AnalysisLayout, analysisSurface } from '../../../experiments/subtitle-cyberspace/src/analysis-layout.js';
-import { SubtitleScene } from '../../../experiments/subtitle-cyberspace/src/scene.js';
-import { TIMES, WALL_TIME } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { ANALYSIS, AnalysisLayout, analysisSurface } from './scenes/analysis-layout.js';
+import { SubtitleScene } from './scenes/scene.js';
+import { TIMES, WALL_TIME } from './scenes/core.js';
 
 const sentence = (subtitleId, count) => Array.from({ length: count }, (_, index) => ({ key: `${subtitleId}:${index}`, subtitleId, index }));
 

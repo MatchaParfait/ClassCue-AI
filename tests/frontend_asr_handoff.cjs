@@ -3,7 +3,7 @@ const { chromium } = require("./playwright.cjs");
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
 const output = require("./artifacts.cjs").artifactDir("browser", "asr-handoff");
-const modules = '/@fs/' + path.resolve(__dirname, '../experiments/subtitle-cyberspace/src').replaceAll('\\', '/');
+const modules = '/src/cyberspace/scenes';
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });
@@ -21,7 +21,7 @@ const modules = '/@fs/' + path.resolve(__dirname, '../experiments/subtitle-cyber
     await page.goto(`${origin}/qa-asr-rows`);
     await page.evaluate(async modules => {
       const { createTaskSpace } = await import('/src/cyberspace/runtime.js');
-      const sceneUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname.endsWith('/subtitle-cyberspace/src/scene.js')).name;
+      const sceneUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname.endsWith('/src/cyberspace/scenes/scene.js')).name;
       const { SubtitleScene } = await import(sceneUrl);
       const { fixture } = await import(modules + '/fixture.js');
       const { liveOpacity } = await import(modules + '/live-layout.js');

@@ -1,5 +1,5 @@
-import { SubtitleScene } from '../../../experiments/subtitle-cyberspace/src/scene.js';
-import { Timeline, mapMarkers, smooth, TIMES, WALL_TIME } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { SubtitleScene } from './scenes/scene.js';
+import { Timeline, mapMarkers, smooth, TIMES, WALL_TIME } from './scenes/core.js';
 import { TaskAurora } from './aurora.js';
 import { CharacterHighlights } from './highlights.js';
 import { TaskViewControls } from './view-controls.js';

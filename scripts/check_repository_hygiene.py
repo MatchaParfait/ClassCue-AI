@@ -65,13 +65,8 @@ def path_violations(path: str) -> list[str]:
         reasons.append("local environment credentials")
     if suffix in {".pyc", ".db", ".sqlite", ".sqlite3", ".dpapi", ".p12", ".pfx", ".key"}:
         reasons.append("local database, bytecode, or private credential file")
-    if parts[0] == "experiments" and parts != ("experiments", "readme.md"):
-        scene_source = (
-            parts[:3] == ("experiments", "subtitle-cyberspace", "src")
-            and suffix in {".js", ".ts"} and name != "main.js"
-        )
-        if not scene_source:
-            reasons.append("private experiment material outside the shared scene source")
+    if parts[0] == "experiments":
+        reasons.append("private experiment material")
     return reasons
 
 

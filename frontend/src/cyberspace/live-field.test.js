@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { LiveSubtitleField } from '../../../experiments/subtitle-cyberspace/src/live-field.js';
-import { TIMES } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { LiveSubtitleField } from './scenes/live-field.js';
+import { TIMES } from './scenes/core.js';
 
 let field, owner, draw, fontDescriptor;
 beforeEach(async () => {

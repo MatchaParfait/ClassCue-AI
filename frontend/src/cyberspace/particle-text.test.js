@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { ParticleText, PARTICLE_BUDGET, sampleGlyphPixels } from '../../../experiments/subtitle-cyberspace/src/particle-text.js';
-import { SubtitleScene } from '../../../experiments/subtitle-cyberspace/src/scene.js';
-import { TIMES, WALL_TIME } from '../../../experiments/subtitle-cyberspace/src/core.js';
-import { GLYPH_DEPTH } from '../../../experiments/subtitle-cyberspace/src/particle-shaders.js';
+import { ParticleText, PARTICLE_BUDGET, sampleGlyphPixels } from './scenes/particle-text.js';
+import { SubtitleScene } from './scenes/scene.js';
+import { TIMES, WALL_TIME } from './scenes/core.js';
+import { GLYPH_DEPTH } from './scenes/particle-shaders.js';
 
 const pixels = new Uint8ClampedArray(48 * 48 * 4);
 for (let y = 8; y < 40; y++) for (let x = 10; x < 38; x++) pixels[(y * 48 + x) * 4 + 3] = 255;
