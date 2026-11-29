@@ -11,7 +11,7 @@
 
 桌面准备会使用 Windows 自带的 .NET Framework 编译器，在
 `.runtime/desktop-host/` 生成带应用图标和版本信息的 `ClassCue-AI.exe`。
-主窗口在该进程内运行，任务管理器可按 ClassCue AI 识别；API 与按需启动的
+主窗口在该进程内运行，任务管理器可按 ClassCue-AI 识别；API 与按需启动的
 ASR 子进程仍使用各自 Python 环境，WebView2 也保留其必要的浏览器子进程。
 不需要安装额外编译工具或将模型依赖打入可执行文件。源码、图标、版本变化或
 生成文件损坏时，下一次桌面准备会重新生成；已有启动命令和快捷方式继续有效。

@@ -6,10 +6,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("ClassCue AI")]
-[assembly: AssemblyDescription("ClassCue AI Desktop")]
-[assembly: AssemblyProduct("ClassCue AI")]
-[assembly: AssemblyCompany("ClassCue AI")]
+[assembly: AssemblyTitle("ClassCue-AI")]
+[assembly: AssemblyDescription("ClassCue-AI")]
+[assembly: AssemblyProduct("ClassCue-AI")]
+[assembly: AssemblyCompany("ClassCue-AI")]
 
 internal static class DesktopHost
 {
@@ -154,8 +154,8 @@ internal static class DesktopHost
                 File.WriteAllText(Path.Combine(directory, "host-error.log"), error.ToString(), Encoding.UTF8);
             }
             catch (IOException) { }
-            MessageBox.Show("ClassCue AI could not start. Please run the desktop preparation again.\n\n"
-                + error.Message, "ClassCue AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("ClassCue-AI could not start. Please run the desktop preparation again.\n\n"
+                + error.Message, "ClassCue-AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

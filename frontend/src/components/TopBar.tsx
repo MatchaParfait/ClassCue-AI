@@ -25,7 +25,7 @@ export function TopBar({ video, demo, backgroundRef }: TopBarProps) {
         <div className="brand-mark">
           <BookOpen size={19} aria-hidden="true" />
           <CharacterEye />
-          <span>课堂重点复习</span>
+          <span>ClassCue-AI</span>
         </div>
         <div className="topbar-search-tools"><div className="topbar-video">
           <span title={video?.display_name}>课程复习</span>

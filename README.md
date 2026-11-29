@@ -1,4 +1,4 @@
-# ClassCue AI
+# ClassCue-AI
 
 课堂视频重点复习工具。
 
@@ -91,7 +91,7 @@ git clone https://github.com/MatchaParfait/ClassCue-AI.git ClassCue-AI-test
 
 ### 导出旧版学习资料
 
-原学习资料页已退役。若曾导入讲义或保存框题，可在 ClassCue 安装目录打开 PowerShell，导出原件、附件和题目索引。
+原学习资料页已退役。若曾导入讲义或保存框题，可在 ClassCue-AI 安装目录打开 PowerShell，导出原件、附件和题目索引。
 
 ```powershell
 .\.runtime\venv\Scripts\python.exe -m scripts.export_study_materials .\学习资料备份.zip

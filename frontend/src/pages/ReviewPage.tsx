@@ -513,7 +513,7 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
       <div className="app-shell"><TopBar demo={mockMode} /><main className="error-page">
         <div className="error-panel" role="alert">
           <AlertCircle size={22} />
-          <div><strong>回放链接与当前视频库不匹配</strong><p>请返回对应的 ClassCue 视频库，重新检索并打开回放链接。</p></div>
+          <div><strong>回放链接与当前视频库不匹配</strong><p>请返回对应的 ClassCue-AI 视频库，重新检索并打开回放链接。</p></div>
         </div>
         <div className="error-actions"><Link className="secondary-button" to="/">返回视频库</Link></div>
       </main></div>

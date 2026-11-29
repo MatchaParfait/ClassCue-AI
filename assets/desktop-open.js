@@ -16,7 +16,7 @@ async function openDesktop() {
   web.removeAttribute("href");
   heading.textContent = "正在打开桌面版";
   message.setAttribute("role", "status");
-  message.textContent = "正在连接 ClassCue…首次启动可能需要一些时间。";
+  message.textContent = "正在连接 ClassCue-AI…首次启动可能需要一些时间。";
   try {
     const response = await fetch("/api/desktop-links/open", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -25,7 +25,7 @@ async function openDesktop() {
     const result = await response.json();
     if (response.ok && result.navigation === "requested") {
       heading.textContent = "已发送到桌面版";
-      message.textContent = "请在 ClassCue 桌面窗口中查看回放。";
+      message.textContent = "请在 ClassCue-AI 桌面窗口中查看回放。";
       return;
     }
     heading.textContent = "暂时无法打开桌面版";
@@ -43,7 +43,7 @@ async function openDesktop() {
   } catch {
     heading.textContent = "尚未确认是否打开";
     message.setAttribute("role", "alert");
-    message.textContent = "与 ClassCue 的连接中断了，请先检查桌面窗口，再重试打开。";
+    message.textContent = "与 ClassCue-AI 的连接中断了，请先检查桌面窗口，再重试打开。";
     retry.hidden = false;
   } finally {
     pending = false;

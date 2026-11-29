@@ -87,7 +87,7 @@ def test_invalid_manifest_has_a_usable_brand_and_retry_fallback(project, kind):
     assert load_startup_scenes(project) == []
     html = startup_html(project)
     assert 'class="startup-art"' not in html
-    assert "ClassCue AI" in html and "重试启动" in html and "打开日志目录" in html
+    assert "ClassCue-AI" in html and "重试启动" in html and "打开日志目录" in html
     assert startup_background(html) == "#eef6f8"
 
 

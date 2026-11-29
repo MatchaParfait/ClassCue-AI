@@ -262,7 +262,7 @@ function WorkbenchContents({ visible, scope, activeJobId, libraryId, workspaceSe
     <div ref={background}>
       <header className="workbench-topbar">
         <div className="workbench-topbar-inner">
-          <Link className="workbench-brand" to="/"><Database size={21} /><CharacterEye /><strong>课堂重点复习</strong></Link>
+          <Link className="workbench-brand" to="/"><Database size={21} /><CharacterEye /><strong>ClassCue-AI</strong></Link>
           <div className="workbench-topbar-tools">
             <GlobalSearchButton />
             <Announcements active={visible} />

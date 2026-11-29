@@ -37,7 +37,7 @@ try { $OwnsSetup = $SetupMutex.WaitOne(0) } catch [Threading.AbandonedMutexExcep
 if (-not $OwnsSetup) {
     $SetupMutex.Dispose()
     if ($CleanupOnly) { return }
-    throw "Another ClassCue dependency setup is running. Wait for it to finish and try again."
+    throw "Another ClassCue-AI dependency setup is running. Wait for it to finish and try again."
 }
 
 function Complete-DependencyCleanup {
@@ -135,7 +135,7 @@ try {
 }
 
 if ($PrepareOnly) { exit 0 }
-Write-Host "Starting Classroom Video Study..." -ForegroundColor Cyan
+Write-Host "Starting ClassCue-AI..." -ForegroundColor Cyan
 & $RuntimePython (Join-Path $PSScriptRoot "start_frontend.py") start
 if ($LASTEXITCODE -ne 0) {
     throw "The app failed to start. Review the launcher message and service logs."

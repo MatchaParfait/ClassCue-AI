@@ -10,7 +10,7 @@ function LocationProbe() { const location = useLocation(); return <span data-loc
 
 let root: Root | undefined, host: HTMLDivElement | undefined;
 const bridge = () => ({
-  describe: vi.fn(async () => ({ name: "课堂重点复习", tray: true, dialog: null, hotkey: "" })),
+  describe: vi.fn(async () => ({ name: "ClassCue-AI", tray: true, dialog: null, hotkey: "" })),
   set_close_behavior: vi.fn(async (value: CloseBehavior) => ({ close_behavior: value })),
   respond: vi.fn(async () => ({})), retry: vi.fn(async () => ({})),
   set_hotkey: vi.fn(async (value: string) => ({ hotkey: value })),
@@ -168,7 +168,7 @@ it("routes the tray settings command to the settings page", async () => {
 });
 it("allows resetting the remembered choice in desktop settings", async () => {
   const api = bridge();
-  api.describe.mockResolvedValue({ name: "课堂重点复习", tray: true, dialog: null, hotkey: "", close_behavior: "exit" } as Awaited<ReturnType<typeof api.describe>>);
+  api.describe.mockResolvedValue({ name: "ClassCue-AI", tray: true, dialog: null, hotkey: "", close_behavior: "exit" } as Awaited<ReturnType<typeof api.describe>>);
   await mount(api, true);
   const group = document.querySelector('[aria-label="关闭窗口行为"]')!;
   expect(group.querySelectorAll('input[type="radio"]')).toHaveLength(3);
@@ -212,7 +212,7 @@ it("preserves the selected close behavior and reports a failed save", async () =
 
 it("disables only the tray choice when the system tray is unavailable", async () => {
   const api = bridge();
-  api.describe.mockResolvedValue({ name: "课堂重点复习", tray: false, dialog: null, hotkey: "" });
+  api.describe.mockResolvedValue({ name: "ClassCue-AI", tray: false, dialog: null, hotkey: "" });
   await mount(api, true);
   const group = document.querySelector('[aria-label="关闭窗口行为"]')!;
   const background = group.querySelector<HTMLInputElement>('input[value="background"]')!;

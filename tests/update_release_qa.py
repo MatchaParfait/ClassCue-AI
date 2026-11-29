@@ -61,7 +61,9 @@ def seed(root, external=False, empty=False):
     if external:
         storage["application_data_root"] = str(base)
     write_json(root / "data/asr_storage.json", storage)
-    write_json(settings / "desktop_settings.json", {"shortcuts_installed": True, "hotkey": ""})
+    write_json(settings / "desktop_settings.json", {
+        "shortcuts_installed": True, "shortcut_app_name": "ClassCue-AI", "hotkey": "",
+    })
     write_json(settings / "release-qa-preference.json", {"fixture": True, "preserve": "settings"})
     (models / "fixture-model.bin").write_bytes(b"synthetic model sentinel, not executable")
     store = VideoStore(library / "project.db")

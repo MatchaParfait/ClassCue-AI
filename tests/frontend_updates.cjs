@@ -25,7 +25,7 @@ const assert = require("node:assert/strict");
     localStorage.setItem("classroom-onboarding:v1:updates-qa", JSON.stringify({ dismissed: true }));
     window.__installs = 0;
     window.pywebview = { api: {
-      describe: async () => ({ name: "课堂重点复习", tray: true, dialog: null, hotkey: "" }),
+      describe: async () => ({ name: "ClassCue-AI", tray: true, dialog: null, hotkey: "" }),
       respond: async () => ({}), retry: async () => ({}), set_hotkey: async () => ({}),
       set_close_behavior: async () => ({}), set_unsaved_changes: async () => ({}),
       hide_to_tray: async () => ({}), exit_application: async () => ({}), open_logs: async () => ({}),

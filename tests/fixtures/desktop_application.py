@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +37,12 @@ def main():
     assert "SpecialFolders" not in shortcut_script
     (project / "scripts" / "install_desktop_shortcuts.ps1").write_text(shortcut_script, encoding="utf-8-sig")
     shutil.copy2(ROOT / "scripts" / "desktop_launcher.vbs", project / "scripts" / "desktop_launcher.vbs")
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+         str(project / "scripts" / "install_desktop_shortcuts.ps1"),
+         "-ProjectRoot", str(project), "-AppName", "课堂重点复习"],
+        check=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
     shutil.copytree(frontend_dist(), project / "frontend" / "dist")
     (project / ".runtime").mkdir()
     (project / "data").mkdir()

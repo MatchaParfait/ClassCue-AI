@@ -6,6 +6,13 @@
 
 ## 存储与维护
 
+### 桌面入口统一显示 ClassCue-AI
+
+2026-11-29。窗口和快捷方式原来显示「课堂重点复习」，启动页和回放页又使用
+「ClassCue AI」或「ClassCue」。现在这些界面统一显示 `ClassCue-AI`。已有安装下次启动
+会替换指向本安装的旧桌面和开始菜单快捷方式，并沿用已保存的启动快捷键。
+[桌面快捷方式](../classcue/desktop/windows.py) · [快捷方式安装脚本](../scripts/install_desktop_shortcuts.ps1)
+
 ### 更新检查启动失败后可重试
 
 2026-11-24 · 关联源码 [桌面更新](../classcue/updates/center.py)

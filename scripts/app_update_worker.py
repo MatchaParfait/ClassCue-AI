@@ -48,5 +48,5 @@ if __name__ == "__main__":
         if sys.platform == "win32":
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, f"升级未完成：{error}\n程序备份保留在 .runtime/updates/backups。请重新启动或查看维护文档。",
-                                            "课堂重点复习", 0x10)
+                                            "ClassCue-AI", 0x10)
         raise

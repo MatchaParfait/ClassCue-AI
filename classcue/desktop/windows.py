@@ -38,6 +38,7 @@ def install_shortcuts(project, hotkey=None):
         "powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", str(project / "scripts" / "install_desktop_shortcuts.ps1"),
         "-ProjectRoot", str(project), "-AppName", APP_NAME, "-Hotkey", hotkey,
+        "-LegacyAppName", "课堂重点复习",
     ]
     result = subprocess.run(
         command, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -47,6 +48,7 @@ def install_shortcuts(project, hotkey=None):
         raise RuntimeError("无法更新桌面/开始菜单快捷方式，请检查目录权限。")
     atomic_json(application_config_directory(project) / "desktop_settings.json", {
         **preferences(project), "hotkey": hotkey, "shortcuts_installed": True,
+        "shortcut_app_name": APP_NAME,
     })
     return {"hotkey": hotkey, "shortcuts_installed": True}
 

@@ -47,7 +47,7 @@ const path = require("node:path"), fs = require("node:fs"), assert = require("no
     assert.equal(writes, 2);
     await page.getByRole("button", { name: "AI 服务", exact: true }).click();
     await model.fill("discard-model");
-    await page.getByRole("link", { name: "课堂重点复习", exact: true }).click();
+    await page.getByRole("link", { name: "ClassCue-AI", exact: true }).click();
     await dialog.getByRole("button", { name: "放弃修改", exact: true }).click();
     await page.waitForURL(/\/$/);
     await page.goBack();

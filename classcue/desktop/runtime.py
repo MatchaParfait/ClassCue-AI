@@ -22,7 +22,7 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from filelock import FileLock, Timeout
 
 
-APP_NAME = "课堂重点复习"
+APP_NAME = "ClassCue-AI"
 EXIT_FOREGROUND_SECONDS = 0.5
 
 

@@ -50,7 +50,7 @@ def router(project, provider, jobs):
         if video is None or video["is_secondary"]:
             raise _error(404, "video_missing", "这段视频已不存在，请重新检索回放。")
         if not Path(video["video_path"]).is_file():
-            raise _error(404, "video_unavailable", "视频文件不可用，请在 ClassCue 中检查。")
+            raise _error(404, "video_unavailable", "视频文件不可用，请在 ClassCue-AI 中检查。")
         if start_ms >= video["duration_ms"]:
             raise _error(422, "invalid_position", "回放位置超出视频时长，请重新选择片段。")
         return video["display_name"] or video["filename"]
@@ -64,7 +64,7 @@ def router(project, provider, jobs):
         nonce = secrets.token_urlsafe(24)
         seconds = start_ms // 1000
         position = f"{seconds // 60:02d}:{seconds % 60:02d}"
-        message = error.detail["message"] if error else "正在连接 ClassCue…"
+        message = error.detail["message"] if error else "正在连接 ClassCue-AI…"
         page = (ASSETS / "desktop-open.html").read_text(encoding="utf-8")
         replacements = {
             "__NONCE__": nonce,

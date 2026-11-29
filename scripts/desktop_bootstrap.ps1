@@ -44,7 +44,7 @@ try {
 } catch {}
 
 $Form = New-Object Windows.Forms.Form
-$Form.Text = "课堂重点复习"
+$Form.Text = "ClassCue-AI"
 $Form.Size = New-Object Drawing.Size(1280, 850)
 $Form.MinimumSize = New-Object Drawing.Size(800, 600)
 $Form.StartPosition = "CenterScreen"
@@ -59,14 +59,14 @@ $Brand.AutoSize = $true
 $Brand.BackColor = [Drawing.Color]::Transparent
 $Brand.ForeColor = [Drawing.ColorTranslator]::FromHtml("#192b24")
 $Brand.Font = New-Object Drawing.Font("Segoe UI", 20, [Drawing.FontStyle]::Bold)
-$Brand.Text = "ClassCue AI"
+$Brand.Text = "ClassCue-AI"
 $Form.Controls.Add($Brand)
 $Subtitle = New-Object Windows.Forms.Label
 $Subtitle.AutoSize = $true
 $Subtitle.BackColor = [Drawing.Color]::Transparent
 $Subtitle.ForeColor = [Drawing.ColorTranslator]::FromHtml("#33483b")
 $Subtitle.Font = New-Object Drawing.Font("Microsoft YaHei UI", 10.5)
-$Subtitle.Text = "课堂重点复习"
+$Subtitle.Text = "课堂视频重点复习"
 $Form.Controls.Add($Subtitle)
 $Caption = New-Object Windows.Forms.Label
 $Caption.BackColor = [Drawing.Color]::Transparent

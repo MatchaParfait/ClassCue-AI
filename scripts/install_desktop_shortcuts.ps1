@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$ProjectRoot,
     [Parameter(Mandatory=$true)][string]$AppName,
-    [string]$Hotkey = ""
+    [string]$Hotkey = "",
+    [string]$LegacyAppName = ""
 )
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
@@ -15,18 +16,25 @@ if ($Hotkey -and $Hotkey -notmatch '^CTRL\+(ALT|SHIFT)\+[A-Z0-9]$') {
 }
 $Shell = New-Object -ComObject WScript.Shell
 $Target = Join-Path $env:WINDIR "System32\wscript.exe"
-$Menu = Join-Path $Shell.SpecialFolders.Item("Programs") $AppName
-New-Item -ItemType Directory -Force -Path $Menu | Out-Null
+$Programs = $Shell.SpecialFolders.Item("Programs")
+$Desktop = $Shell.SpecialFolders.Item("Desktop")
+$Menu = Join-Path $Programs $AppName
 $Destinations = @(
-    (Join-Path $Shell.SpecialFolders.Item("Desktop") "$AppName.lnk"),
+    (Join-Path $Desktop "$AppName.lnk"),
     (Join-Path $Menu "$AppName.lnk")
 )
+function Test-OwnedShortcut($Shortcut) {
+    return $Shortcut.TargetPath -eq $Target -and $Shortcut.Arguments -eq "`"$Script`""
+}
 foreach ($Destination in $Destinations) {
-    $Shortcut = $Shell.CreateShortcut($Destination)
     if ((Test-Path -LiteralPath $Destination) -and
-        ($Shortcut.TargetPath -ne $Target -or $Shortcut.Arguments -ne "`"$Script`"")) {
+        -not (Test-OwnedShortcut ($Shell.CreateShortcut($Destination)))) {
         throw "An unrelated shortcut already uses this name."
     }
+}
+New-Item -ItemType Directory -Force -Path $Menu | Out-Null
+foreach ($Destination in $Destinations) {
+    $Shortcut = $Shell.CreateShortcut($Destination)
     $Shortcut.TargetPath = $Target
     $Shortcut.Arguments = "`"$Script`""
     $Shortcut.WorkingDirectory = $ProjectRoot
@@ -35,4 +43,18 @@ foreach ($Destination in $Destinations) {
     # One registration avoids duplicate hotkey handlers for the same command.
     $Shortcut.Hotkey = if ($Destination -eq $Destinations[0]) { $Hotkey } else { "" }
     $Shortcut.Save()
+}
+if ($LegacyAppName -and $LegacyAppName -ne $AppName) {
+    $LegacyMenu = Join-Path $Programs $LegacyAppName
+    $LegacyMenuShortcut = Join-Path $LegacyMenu "$LegacyAppName.lnk"
+    foreach ($Legacy in @((Join-Path $Desktop "$LegacyAppName.lnk"), $LegacyMenuShortcut)) {
+        if ((Test-Path -LiteralPath $Legacy -PathType Leaf) -and
+            (Test-OwnedShortcut ($Shell.CreateShortcut($Legacy)))) {
+            Remove-Item -LiteralPath $Legacy
+            if ($Legacy -eq $LegacyMenuShortcut -and
+                -not (Get-ChildItem -LiteralPath $LegacyMenu -Force | Select-Object -First 1)) {
+                [IO.Directory]::Delete($LegacyMenu)
+            }
+        }
+    }
 }

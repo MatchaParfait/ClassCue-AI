@@ -172,7 +172,7 @@ export function ProcessingExperience({ job, video, preference, connectionError, 
         <div className="task-space-entry task-space-title-entry" onFocusCapture={() => setEntrance("done")}>
         <div className="task-space-float task-space-status-surface" {...titleTilt}><div className="task-space-float-face">
         <div className="task-space-title"><span><AudioLines size={14} aria-hidden="true" /> SUBTITLE SPACE <b>/ {String(video.id).padStart(3, "0")}</b></span><h2 aria-label={title}><PhaseLabel text={title} /></h2>
-          <p>{connectionError ? "正在尝试恢复连接" : phase === "preparing" ? "先静一会儿，正在准备课堂声音。" : phase === "transcribing" ? text.some(s => s.text.trim()) ? "将课堂声音整理为可检索的文字" : "音频已就绪，正在识别第一段字幕" : phase === "analyzing" ? "从字幕中定位课堂考点" : phase === "completed" ? "字幕与考点已就绪" : phase === "stopped" ? "已停止，正在返回处理选项" : "课堂重点复习"}</p></div>
+          <p>{connectionError ? "正在尝试恢复连接" : phase === "preparing" ? "先静一会儿，正在准备课堂声音。" : phase === "transcribing" ? text.some(s => s.text.trim()) ? "将课堂声音整理为可检索的文字" : "音频已就绪，正在识别第一段字幕" : phase === "analyzing" ? "从字幕中定位课堂考点" : phase === "completed" ? "字幕与考点已就绪" : phase === "stopped" ? "已停止，正在返回处理选项" : "ClassCue-AI"}</p></div>
         <ol className="task-space-pipeline" aria-label="处理阶段">{["音频准备", "语音转写", "考点分析"].map((label, i) => <li key={label} data-state={i < step ? "done" : i === step ? "current" : "pending"} aria-current={i === step ? "step" : undefined}><span>{i < step ? <Check size={12} aria-hidden="true" /> : `0${i + 1}`}</span><strong>{label}</strong>{i === step && <motion.i className="task-space-step-indicator" aria-hidden="true" layoutId={`${pipelineId}-step`} transition={{ duration: reduced ? 0 : .18 }} />}</li>)}</ol>
         </div></div>
         </div>

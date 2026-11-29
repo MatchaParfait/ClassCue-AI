@@ -59,7 +59,7 @@ def visit(hwnd,_):
     if found.value==pid and u.IsWindowVisible(hwnd):
         title=ctypes.create_unicode_buffer(256)
         u.GetWindowTextW(hwnd,title,256)
-        if title.value != "\\u8bfe\\u5802\\u91cd\\u70b9\\u590d\\u4e60":
+        if title.value != "ClassCue-AI":
             return True
         matched.append(int(hwnd))
         u.PostMessageW(hwnd,0x10,0,0)
@@ -82,6 +82,7 @@ async function main() {
   const page = browser.contexts()[0].pages()[0];
   const screenshot = options => process.env.CLASSROOM_DESKTOP_QA_SKIP_SCREENSHOTS ? Promise.resolve() : page.screenshot(options);
   await page.waitForFunction(() => typeof window.pywebview?.api?.set_close_behavior === "function");
+  assert.equal(await page.title(), "ClassCue-AI");
   await screenshot({ path: path.join(fixture.project, "desktop-library.png") });
   const failureMode = process.env.CLASSROOM_DESKTOP_QA_FAILURE;
   if (failureMode) {
@@ -139,10 +140,13 @@ async function main() {
   await page.getByText("快捷键已保存并生效。", { exact: true }).waitFor();
   assert.equal((await page.evaluate(() => window.pywebview.api.describe())).hotkey, "CTRL+ALT+U");
   const lnk = spawnSync("powershell.exe", ["-NoProfile", "-Command",
-    '$shell = New-Object -ComObject WScript.Shell; $file = Get-ChildItem -LiteralPath (Join-Path $env:SHORTCUT_TEST_ROOT "qa-shortcuts\\Desktop") -Filter *.lnk | Select-Object -First 1; $shell.CreateShortcut($file.FullName).Hotkey'],
+    '$shell = New-Object -ComObject WScript.Shell; $file = Join-Path $env:SHORTCUT_TEST_ROOT "qa-shortcuts\\Desktop\\ClassCue-AI.lnk"; if (-not (Test-Path -LiteralPath $file)) { exit 1 }; $shell.CreateShortcut($file).Hotkey'],
     { encoding: "utf8", windowsHide: true, env: { ...env, SHORTCUT_TEST_ROOT: fixture.project } });
   assert.equal(lnk.status, 0, lnk.stderr);
   assert.ok(/CTRL/i.test(lnk.stdout) && /ALT/i.test(lnk.stdout) && /U/i.test(lnk.stdout), lnk.stdout);
+  assert.deepEqual(fs.readdirSync(path.join(fixture.project, "qa-shortcuts", "Desktop")), ["ClassCue-AI.lnk"]);
+  assert.deepEqual(fs.readdirSync(path.join(fixture.project, "qa-shortcuts", "Programs")), ["ClassCue-AI"]);
+  assert.deepEqual(fs.readdirSync(path.join(fixture.project, "qa-shortcuts", "Programs", "ClassCue-AI")), ["ClassCue-AI.lnk"]);
   await page.keyboard.press("Control+k");
   assert.equal(await page.getByRole("dialog").count(), 0);
   await page.keyboard.press("Control+Shift+Y");
