@@ -1,10 +1,10 @@
-# ClassCue-AI 0.3.0
+# ClassCue-AI 0.3.1
 
-**推荐下载 [Windows x64 安装器（Setup.exe）](https://github.com/MatchaParfait/ClassCue-AI/releases/download/v0.3.0/ClassCue-AI-0.3.0-Windows-x64-Setup.exe)。**
+**推荐下载 [Windows x64 安装器（Setup.exe）](https://github.com/MatchaParfait/ClassCue-AI/releases/download/v0.3.1/ClassCue-AI-0.3.1-Windows-x64-Setup.exe)。**
 
 运行安装器，选择一个空文件夹。安装后会创建桌面和开始菜单快捷方式，完成页可直接打开 ClassCue-AI。支持 Windows 10/11 x64，需要 WebView2。首次启动联网准备 Python 和运行依赖。字幕模型按需下载，准备 GPU 模型或多个模型时，所需空间可能超过 15 GB。
 
-附件 `ClassroomVideoStudy-0.3.0-windows-x64.zip` 是便携版，也供应用内更新使用。选择便携版时，完整解压到独立目录，再双击 `启动课堂重点复习.cmd`。
+附件 `ClassroomVideoStudy-0.3.1-windows-x64.zip` 是便携版，也供应用内更新使用。选择便携版时，完整解压到独立目录，再双击 `启动课堂重点复习.cmd`。
 
 本次建议全新安装。请保留历史版本目录作为备份。
 

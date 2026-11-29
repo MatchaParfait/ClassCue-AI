@@ -36,8 +36,12 @@ try {
         if (!(Test-Path -LiteralPath $Link)) { throw 'A default shortcut was not created.' }
         $Shortcut = $Shell.CreateShortcut($Link)
         $Expected = Join-Path $Target 'scripts\desktop_launcher.vbs'
-        if ($Shortcut.Arguments -ne "`"$Expected`"" -or $Shortcut.WorkingDirectory -ne $Target) {
-            throw 'Shortcut does not point to the chosen installation.'
+        $Script = [IO.Path]::GetFullPath($Shortcut.Arguments.Trim('"'))
+        $WorkingDirectory = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Shortcut.WorkingDirectory))
+        if ($Script -ne [IO.Path]::GetFullPath($Expected) -or
+            $WorkingDirectory -ne [IO.Path]::GetFullPath($Target) -or
+            [IO.Path]::GetFileName($Shortcut.TargetPath) -ne 'wscript.exe') {
+            throw "Shortcut does not point to the chosen installation. Target: $($Shortcut.TargetPath). Arguments: $($Shortcut.Arguments). Working directory: $($Shortcut.WorkingDirectory). Expected script: $Expected"
         }
     }
     $Retained = @('data\library.sqlite3', 'data\settings.json', 'models\asr\fixture.bin', '.runtime\fixture\state.json')
