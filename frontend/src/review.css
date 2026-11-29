@@ -8,7 +8,7 @@
 .back-link { min-height: 34px; padding: 6px 12px; border: 1px solid var(--ui-border-strong); border-radius: 6px; color: var(--ui-muted); background: var(--ui-surface); font-size: 13px; font-weight: 500; transition: background-color var(--ui-fast), border-color var(--ui-fast), color var(--ui-fast), translate var(--ui-fast); }
 .back-link:hover { color: var(--ui-accent-strong); border-color: var(--ui-accent-strong); background: var(--ui-accent-soft); }
 .back-link:active { translate: 0 1px; }
-.brand-mark { display: flex; font-size: 14px; color: var(--ui-text); font-weight: 500; transition: translate var(--ui-fast) var(--ui-ease), box-shadow var(--ui-fast); }
+.brand-mark { display: flex; justify-self: start; font-size: 14px; color: var(--ui-text); font-weight: 500; transition: translate var(--ui-fast) var(--ui-ease), box-shadow var(--ui-fast); }
 .brand-mark:hover { translate: 0 -1px; box-shadow: 0 3px 10px color-mix(in srgb, var(--ui-shadow-ink) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .back-link:active, .brand-mark:hover { translate: none; } }
 .brand-mark svg { color: var(--ui-accent-strong); }
