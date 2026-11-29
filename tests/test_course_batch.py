@@ -1,6 +1,7 @@
 """MCP batch operations execute the existing batch engine with synthetic ASR/AI."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -408,8 +409,12 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     node = shutil.which("node")
     project = Path(__file__).resolve().parents[1]
     client_script = project / "integrations/agent/test/batch-protocol-client.mjs"
-    if not node or not (client_script.parent.parent / "node_modules").is_dir():
-        pytest.skip("Node and installed MCP SDK are required")
+    sdk_manifest = client_script.parent.parent / "node_modules/@modelcontextprotocol/sdk/package.json"
+    if not node or not sdk_manifest.is_file():
+        message = "MCP batch integration requires Node.js and `npm --prefix integrations/agent ci`"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
     ids = register_library_videos(batch, count=1)
     from classcue.playback.bookmarks import StudyBookmarkStore
     StudyBookmarkStore(batch.store).create(ids[0], 200, "自注意力：Q/K/V 计算示例")
