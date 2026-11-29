@@ -21,6 +21,35 @@ function Invoke-SetupProcess($File, $SetupArguments) {
     if ($Process.ExitCode -ne 0) { throw "Installer process returned $($Process.ExitCode)." }
 }
 
+function Get-UnicodeShortcutFields($File) {
+    # MS-SHLLINK StringData retains Unicode on runners with a non-Chinese system code page.
+    $Reader = [IO.BinaryReader]::new([IO.File]::OpenRead($File))
+    try {
+        $HeaderSize = $Reader.ReadUInt32()
+        if ($HeaderSize -ne 0x4C) { throw "Invalid Shell Link header: $File" }
+        $Reader.BaseStream.Position = 0x14
+        $Flags = $Reader.ReadUInt32()
+        if (($Flags -band 0x80) -eq 0) { throw "Shortcut does not store Unicode strings: $File" }
+        $Reader.BaseStream.Position = $HeaderSize
+        if ($Flags -band 0x01) { $null = $Reader.ReadBytes($Reader.ReadUInt16()) }
+        if ($Flags -band 0x02) {
+            $LinkInfoStart = $Reader.BaseStream.Position
+            $LinkInfoSize = $Reader.ReadUInt32()
+            $Reader.BaseStream.Position = $LinkInfoStart + $LinkInfoSize
+        }
+        $Fields = @{}
+        foreach ($Entry in ([ordered]@{ Name = 0x04; RelativePath = 0x08; WorkingDirectory = 0x10; Arguments = 0x20 }).GetEnumerator()) {
+            if ($Flags -band $Entry.Value) {
+                $Length = $Reader.ReadUInt16()
+                $Fields[$Entry.Key] = [Text.Encoding]::Unicode.GetString($Reader.ReadBytes(2 * $Length))
+            }
+        }
+        return $Fields
+    } finally {
+        $Reader.Dispose()
+    }
+}
+
 try {
     Invoke-SetupProcess $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$Target`"")
     Expand-Archive -LiteralPath $Zip -DestinationPath (Join-Path $env:CLASSCUE_TEST_RUN_DIR 'portable')
@@ -35,13 +64,12 @@ try {
     foreach ($Link in $Links) {
         if (!(Test-Path -LiteralPath $Link)) { throw 'A default shortcut was not created.' }
         $Shortcut = $Shell.CreateShortcut($Link)
-        $Expected = Join-Path $Target 'scripts\desktop_launcher.vbs'
-        $Script = [IO.Path]::GetFullPath($Shortcut.Arguments.Trim('"'))
-        $WorkingDirectory = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Shortcut.WorkingDirectory))
-        if ($Script -ne [IO.Path]::GetFullPath($Expected) -or
-            $WorkingDirectory -ne [IO.Path]::GetFullPath($Target) -or
+        $Fields = Get-UnicodeShortcutFields $Link
+        $Expected = '"{0}"' -f (Join-Path $Target 'scripts\desktop_launcher.vbs')
+        if ($Fields.Arguments -ne $Expected -or
+            $Fields.WorkingDirectory.TrimEnd('\') -ne $Target -or
             [IO.Path]::GetFileName($Shortcut.TargetPath) -ne 'wscript.exe') {
-            throw "Shortcut does not point to the chosen installation. Target: $($Shortcut.TargetPath). Arguments: $($Shortcut.Arguments). Working directory: $($Shortcut.WorkingDirectory). Expected script: $Expected"
+            throw "Shortcut does not point to the chosen installation. Target: $($Shortcut.TargetPath). Arguments: $($Fields.Arguments). Working directory: $($Fields.WorkingDirectory). Expected arguments: $Expected"
         }
     }
     $Retained = @('data\library.sqlite3', 'data\settings.json', 'models\asr\fixture.bin', '.runtime\fixture\state.json')
