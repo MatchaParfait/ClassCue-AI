@@ -144,16 +144,11 @@ def test_only_generated_preview_images_are_cleaned(library):
     assert all(path.exists() for path in (recent, unknown, slide, recovery, library.video))
 
 
-def test_preview_budget_evicts_oldest_even_before_expiry(library):
-    old = write(library.audio / "thumbnails" / f"{'c' * 64}.jpg", age=2)
-    new = write(library.audio / "thumbnails" / f"{'d' * 64}.jpg", age=1)
-    # Sparse synthetic files exercise capacity without large memory allocations.
-    with old.open("r+b") as stream:
-        stream.truncate(40 * 1024 ** 2)
-    with new.open("r+b") as stream:
-        stream.truncate(40 * 1024 ** 2)
-    stamp = time.time()
-    os.utime(old, (stamp - 2 * 86400, stamp - 2 * 86400))
+def test_preview_budget_evicts_oldest_even_before_expiry(library, monkeypatch):
+    # Keep the published settings range and exercise eviction with small real files.
+    monkeypatch.setattr("classcue.storage.cache_cleanup.MIB", 1)
+    old = write(library.audio / "thumbnails" / f"{'c' * 64}.jpg", b"o" * 40, age=2)
+    new = write(library.audio / "thumbnails" / f"{'d' * 64}.jpg", b"n" * 40, age=1)
     library.manager.save({**DEFAULTS, "preview_limit_mb": 64})
     library.manager.clean(["previews"])
     assert not old.exists() and new.exists()

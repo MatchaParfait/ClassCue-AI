@@ -41,10 +41,12 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
             start_frontend.PROJECT_ROOT / directory, root / directory,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-    shutil.copytree(
-        start_frontend.FRONTEND_ROOT, root / "frontend",
-        ignore=shutil.ignore_patterns("node_modules", "dist", "*.tsbuildinfo"),
-    )
+    frontend = root / "frontend"
+    (frontend / "src").mkdir(parents=True)
+    # The launcher probes the real Vite configuration and proxy, without rendering the app.
+    for name in ("package.json", "index.html", "vite.config.ts", "identity-plugin.mjs", "test-artifacts.mjs"):
+        shutil.copy2(start_frontend.FRONTEND_ROOT / name, frontend / name)
+    (frontend / "src/main.tsx").write_text("export {};\n", encoding="utf-8")
     if desktop:
         dist = root / "frontend" / "dist"
         dist.mkdir()
@@ -148,6 +150,15 @@ def test_real_frontend_api_start_reuse_restart_stop(tmp_path, occupied_mode, des
         control("start")
         assert state()["owned_pids"] == first["owned_pids"]
         assert state()["instance_id"] == first["instance_id"]
+
+        # Occupied-port variants verify fallback and reuse. Both hosts still
+        # run the full restart and relocation sequence below.
+        if occupied_mode != "free" and not desktop:
+            control("stop")
+            assert state()["status"] == "stopped"
+            assert state()["owned_pids"] == {}
+            assert unrelated.poll() is None
+            return
 
         # The single library persists across a restart without env overrides.
         if desktop:

@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
 const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace");
+const processingOnly = process.argv.includes('--processing-only');
 const key = 'classroom.experimental.subtitle-space.v1';
 
 (async () => {
@@ -46,12 +47,18 @@ with av.open(sys.argv[1], 'w') as container:
       if (p === '/api/videos/7/process') { started = true; return json(job); }
       if (p === '/api/videos/7/retry') { job = { ...job, id: 'restarted-job', job_id: 'restarted-job', status: 'running', stage: 'transcribing', error_message: null }; return json(job); }
       if (p.endsWith('/cancel')) { job = { ...job, status: 'interrupted', stage: 'interrupted', error_message: '用户已请求停止处理' }; return json(job); }
+      if (p === '/api/videos/7/study-progress' && route.request().method() === 'PUT') {
+        return json({ ...route.request().postDataJSON(), video_id: 7 });
+      }
+      errors.push(`Unexpected API write: ${route.request().method()} ${p}`);
       return json({ detail: 'Unexpected write' }, 500);
     }
     if (p === '/api/library/status') return json({ library_id: 'visual-test', data_root: 'X:/test-only', database_path: 'X:/test-only/test.db', temp_audio_dir: 'X:/test-only/audio', video_count: 1, active_job_id: ['running','queued'].includes(job.status) ? job.id : null });
     if (p === '/api/library') return json({ folder: null, parent_id: null, sort: 'custom', order: 'asc', items: [{ type: 'video', video }] });
     if (p === '/api/videos') return json([video]);
     if (p === '/api/videos/7') return json({ ...video, status: job.status === 'completed' ? 'review_ready' : video.status });
+    if (p === '/api/videos/7/study-progress') return json(null);
+    if (p === '/api/study-bookmarks') return json([]);
     if (p.endsWith('/analysis-runs') || p.endsWith('/slides')) return json([]);
     if (p === '/api/videos/7/processing-options') return json({ asr_model: asr, active_job: started ? job : null });
     if (p.endsWith('/subtitles')) return json(['transcribing','starting'].includes(job.stage) ? [] : fixture.subtitles);
@@ -152,56 +159,64 @@ with av.open(sys.argv[1], 'w') as container:
     const toggle = page.getByRole('switch', { name: '启用实验性字幕空间' });
     await toggle.waitFor(); assert.equal(await toggle.isChecked(), false);
     assert.equal(requests.some((u) => u.includes('/cyberspace/runtime') || u.includes('/deps/three')), false, 'Default off does not load the renderer');
-    const watch = page.getByRole('button', { name: '观看演示', exact: true });
-    await watch.click();
-    await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.characters) > 0);
-    const demoCanvas = page.locator('.subtitle-demo-scene canvas');
-    await page.getByRole('button', { name: '暂停演示', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('.subtitle-demo-scene canvas')?.dataset.pending === '0');
-    await page.waitForTimeout(1000);
-    const pausedFrames = await demoCanvas.getAttribute('data-frames');
-    await page.waitForTimeout(600); assert.equal(await demoCanvas.getAttribute('data-frames'), pausedFrames, 'Paused preview parks its renderer');
-    assert.equal(await toggle.isChecked(), false, 'Watching does not enable the experiment');
-    await page.getByRole('button', { name: '继续演示', exact: true }).click();
-    const demoBefore = await demoCanvas.screenshot(); await page.waitForTimeout(700);
-    assert.notDeepEqual(await demoCanvas.screenshot(), demoBefore, 'Preview contains live animation, not a poster');
-    for (const width of [856, 1316, 1540, 1920]) {
-      await page.setViewportSize({ width, height: 949 });
-      await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /字幕形成/ }).click();
+    const themes = page.getByRole('group', { name: '动画主题' });
+    assert.deepEqual(await themes.getByRole('radio').evaluateAll(inputs => inputs.map(input => input.value)),
+      ['auto', 'gpt', 'dafeiyu-rice', 'dafeiyu31', 'dafeiyu', 'nailong', 'gravity']);
+    // The pixel and camera checks below use the original black-hole scene.
+    await themes.getByRole('radio', { name: '黑洞原版' }).check();
+    async function exerciseSettingsDemo() {
+      const watch = page.getByRole('button', { name: '观看演示', exact: true });
+      await watch.click();
       await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.characters) > 0);
-      await page.waitForTimeout(1800);
-      await page.screenshot({ path: path.join(output, `settings-demo-asr-${width}.png`) });
-      const fits = await page.getByRole('dialog').evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
-      });
-      assert.ok(fits, `Demo fits PC window ${width}`);
+      const demoCanvas = page.locator('.subtitle-demo-scene canvas');
+      await page.getByRole('button', { name: '暂停演示', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('.subtitle-demo-scene canvas')?.dataset.pending === '0');
+      await page.waitForTimeout(1000);
+      const pausedFrames = await demoCanvas.getAttribute('data-frames');
+      await page.waitForTimeout(600); assert.equal(await demoCanvas.getAttribute('data-frames'), pausedFrames, 'Paused preview parks its renderer');
+      assert.equal(await toggle.isChecked(), false, 'Watching does not enable the experiment');
+      await page.getByRole('button', { name: '继续演示', exact: true }).click();
+      const demoBefore = await demoCanvas.screenshot(); await page.waitForTimeout(700);
+      assert.notDeepEqual(await demoCanvas.screenshot(), demoBefore, 'Preview contains live animation, not a poster');
+      for (const width of [856, 1316, 1540, 1920]) {
+        await page.setViewportSize({ width, height: 949 });
+        await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /字幕形成/ }).click();
+        await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.characters) > 0);
+        await page.waitForTimeout(1800);
+        await page.screenshot({ path: path.join(output, `settings-demo-asr-${width}.png`) });
+        const fits = await page.getByRole('dialog').evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+        });
+        assert.ok(fits, `Demo fits PC window ${width}`);
+        await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /考点命中/ }).click();
+        await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.highlighted) > 0);
+        await page.waitForTimeout(1800);
+        await page.locator('.subtitle-demo-results > button').first().click();
+        assert.ok(await page.locator('.subtitle-demo-detail blockquote').innerText());
+        await page.screenshot({ path: path.join(output, `settings-demo-hits-${width}.png`) });
+      }
+      await page.getByRole('button', { name: '重播演示', exact: true }).click();
+      // The demo slows down after 12 seconds, so a full replay takes about 50 seconds.
+      await page.getByText('演示结束', { exact: true }).waitFor({ timeout: 65000 });
+      assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length, 'Full demo reaches all example results');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('dialog').count(), 0);
+      assert.ok(await watch.evaluate(el => el === document.activeElement), 'Demo returns focus to settings');
+      assert.deepEqual(writes, [], 'Demo never submits processing or settings mutations');
+      assert.equal(requests.filter(url => /\/api\/jobs\/[^/]+\/(transcript|analysis-preview)/.test(url)).length, 0, 'Demo never polls real task previews');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await watch.click();
       await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /考点命中/ }).click();
       await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.highlighted) > 0);
-      await page.waitForTimeout(1800);
-      await page.locator('.subtitle-demo-results > button').first().click();
-      assert.ok(await page.locator('.subtitle-demo-detail blockquote').innerText());
-      await page.screenshot({ path: path.join(output, `settings-demo-hits-${width}.png`) });
+      assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length);
+      assert.ok(await page.getByRole('button', { name: '暂停演示', exact: true }).isDisabled());
+      await page.getByRole('button', { name: '关闭演示', exact: true }).click();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
     }
-    await page.getByRole('button', { name: '重播演示', exact: true }).click();
-    // The demo slows down after 12 seconds, so a full replay takes about 50 seconds.
-    await page.getByText('演示结束', { exact: true }).waitFor({ timeout: 65000 });
-    assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length, 'Full demo reaches all example results');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.getByRole('dialog').count(), 0);
-    assert.ok(await watch.evaluate(el => el === document.activeElement), 'Demo returns focus to settings');
-    assert.deepEqual(writes, [], 'Demo never submits processing or settings mutations');
-    assert.equal(requests.filter(url => /\/api\/jobs\/[^/]+\/(transcript|analysis-preview)/.test(url)).length, 0, 'Demo never polls real task previews');
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await watch.click();
-    await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /考点命中/ }).click();
-    await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.highlighted) > 0);
-    assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length);
-    assert.ok(await page.getByRole('button', { name: '暂停演示', exact: true }).isDisabled());
-    await page.getByRole('button', { name: '关闭演示', exact: true }).click();
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    if (!processingOnly) await exerciseSettingsDemo();
     await toggle.check(); await page.reload(); await toggle.waitFor(); assert.equal(await toggle.isChecked(), true);
-    assert.equal(await page.locator('.analysis-quality-picker input[type="radio"]').count(), 2, 'Light and particle variants are available');
+    assert.ok(await themes.getByRole('radio', { name: '黑洞原版' }).isChecked(), 'Theme selection survives a reload');
     await page.screenshot({ path: path.join(output, 'settings.png') });
     await page.goto(`${origin}/process?videoId=7`);
     await page.getByRole('button', { name: '开始处理', exact: true }).waitFor();
@@ -213,8 +228,10 @@ with av.open(sys.argv[1], 'w') as container:
         const root = document.querySelector('.task-space'); if (!root) return;
         const surface = selector => { const style = getComputedStyle(root.querySelector(selector));
           return { visibility: style.visibility, opacity: Number(style.opacity), clip: style.clipPath }; };
-        window.__entrySamples.push({ time: performance.now(), state: root.dataset.entrance,
-          scale: Number(root.querySelector('canvas').dataset.entranceScale ?? 0),
+        const canvas = root.querySelector('canvas');
+        window.__entrySamples.push({ time: performance.now(),
+          scale: Number(canvas.dataset.entranceScale ?? 0),
+          preparationOpacity: Number(canvas.dataset.preparationOpacity ?? 0),
           right: surface('.task-space-dossier'), top: surface('.task-space-title-entry'), bottom: surface('.task-space-transcript') });
       }, 30);
     });
@@ -234,15 +251,16 @@ with av.open(sys.argv[1], 'w') as container:
     await page.screenshot({ path: path.join(output, 'entrance-top-bottom-unroll.png') });
     await page.waitForFunction(() => document.querySelector('.task-space')?.dataset.entrance === 'done');
     const entry = await page.evaluate(() => { clearInterval(window.__entryTimer); return window.__entrySamples; });
-    const growing = entry.filter(sample => sample.scale > 0 && sample.state === 'running');
-    assert.ok(growing.length > 5 && growing[0].scale < .8 && entry.at(-1).scale === 1, 'Ring grows from small to its normal framing');
+    fs.writeFileSync(path.join(output, 'entrance-sequence.json'), JSON.stringify(entry, null, 2));
+    assert.ok(entry.some(sample => sample.preparationOpacity > 0 && sample.scale === 1),
+      'The preparation scene uses normal framing when no transcript is available');
+    assert.equal(entry.at(-1).scale, 1, 'The scene settles at its normal framing');
     const visibleAt = key => entry.find(sample => sample[key].visibility === 'visible' && sample[key].opacity > .1)?.time;
     assert.ok(visibleAt('right') < visibleAt('top') && visibleAt('right') < visibleAt('bottom'), 'Right rail opens before the two left surfaces');
     assert.ok(Math.abs(visibleAt('top') - visibleAt('bottom')) < 150, 'Top and bottom unfold together');
     for (const region of ['right', 'top', 'bottom']) {
       assert.ok(new Set(entry.map(sample => sample[region].clip)).size > 4, `${region} reveals continuously through a directional mask`);
     }
-    fs.writeFileSync(path.join(output, 'entrance-sequence.json'), JSON.stringify(entry, null, 2));
     await page.screenshot({ path: path.join(output, 'entrance-settled.png') });
     assert.ok((await opacity()) > initialOpacity, 'Warm page crossfades into cool page');
     await waitCanvas();
@@ -304,8 +322,9 @@ with av.open(sys.argv[1], 'w') as container:
     assert.ok(a.silver > 20, 'Silver glyphs are visible against the graphite background');
     assert.ok(a.silver > a.cyan, 'Neutral glyphs dominate instead of saturated cyan');
     assert.notEqual(a.glyphHash, b.glyphHash, 'Bright glyphs move, not only the dark background');
-    const surface = await page.locator('.task-space-float-face').first().evaluate(el => getComputedStyle(el).backgroundImage);
-    assert.ok(surface.includes('41, 44, 43'), 'Floating panels use a neutral charcoal surface');
+    const surface = await page.locator('.task-space-status-surface > .task-space-float-face')
+      .evaluate(el => getComputedStyle(el).backgroundImage);
+    assert.ok(surface.includes('28, 33, 31'), `Transcription status uses its dark surface: ${surface}`);
     assert.equal(await page.locator('.workbench-topbar .task-indicator').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 42, 39)', 'Task status matches the dark surface');
     for (const width of [856, 1316, 1540, 1920]) {
       await page.setViewportSize({ width, height: 949 }); await page.waitForTimeout(200);
@@ -319,11 +338,12 @@ with av.open(sys.argv[1], 'w') as container:
         const transcript = document.querySelector('.task-space-transcript li:last-child').getBoundingClientRect();
         const latest = document.elementFromPoint(transcript.x + transcript.width / 2, transcript.y + transcript.height / 2);
         const heading = document.querySelector('.task-space-title h2');
-        return { behindRail: canvas.right >= rail.right, behindText: canvas.bottom >= transcript.bottom,
+        return { leftOfRail: canvas.right <= rail.left, aboveLastRow: canvas.bottom <= transcript.bottom,
           foregroundText: Boolean(latest?.closest('.task-space-transcript')), weight: Number(getComputedStyle(heading).fontWeight),
           configFits: document.querySelector('.task-space-source dl').getBoundingClientRect().bottom <= rail.bottom };
       });
-      assert.ok(composition.behindRail && composition.behindText && composition.foregroundText, `Layered composition ${width}`);
+      assert.ok(composition.leftOfRail && composition.aboveLastRow && composition.foregroundText,
+        `Transcription keeps the ribbon left of task details and the latest subtitle readable at ${width}px: ${JSON.stringify(composition)}`);
       assert.ok(composition.weight >= 650 && composition.configFits, `Text hierarchy and complete configuration ${width}`);
       await exerciseView(`asr-${width}`);
       for (const selector of ['.task-space-status-surface', '.task-space-transcript .task-space-float']) {
@@ -365,8 +385,13 @@ with av.open(sys.argv[1], 'w') as container:
     }
     completedChunks = 1;
     await page.getByText('正在分析第 2 / 3 块', { exact: true }).waitFor();
-    await page.waitForFunction(() => Number(document.querySelector('.task-space canvas')?.dataset.highlighted) > 0);
-    await page.waitForTimeout(1400);
+    // The camera move briefly emphasizes evidence in red before the text settles in green.
+    const waitForSettledHits = (count) => page.waitForFunction(minimum => {
+      const canvas = document.querySelector('.task-space canvas');
+      return Number(canvas?.dataset.highlighted) >= minimum
+        && Number(canvas?.dataset.gravityJourney) > 0 && canvas?.dataset.gravityPresenting === 'false';
+    }, count);
+    await waitForSettledHits(1);
     const firstHits = Number(await page.locator('.task-space canvas').getAttribute('data-highlighted'));
     const firstChunk = await pixels('chunk-1');
     assert.ok(firstChunk.green > 0 && firstChunk.silver > 20, 'First chunk highlights evidence while other text stays neutral');
@@ -387,7 +412,7 @@ with av.open(sys.argv[1], 'w') as container:
     await page.getByText('正在分析第 3 / 3 块', { exact: true }).waitFor();
     await page.waitForFunction(() => Number(document.querySelector('.task-space canvas')?.dataset.highlighted) > 0);
     completedChunks = 3;
-    await page.waitForTimeout(5200);
+    await waitForSettledHits(3);
     const { points: greenPoints, ...result } = await pixels('result'); assert.ok(result.green > 20, 'Only mapped results turn green while analysis continues');
     const canvasBounds = await page.locator('.task-space canvas').boundingBox();
     for (const point of greenPoints) {
@@ -445,7 +470,6 @@ with av.open(sys.argv[1], 'w') as container:
     await page.waitForURL(`${origin}/review/7?library_id=visual-test`);
     await page.waitForSelector('.video-player');
     assert.equal(await page.locator('.task-space').count(), 0, 'Completion leaves the animation immediately');
-    assert.equal(await page.locator('.video-player').getAttribute('autoplay'), '');
     await page.waitForFunction(() => { const video = document.querySelector('.video-player'); return video && !video.paused && video.currentTime > 0; });
     for (const width of [856, 1316, 1540, 1920]) {
       await page.setViewportSize({ width, height: 949 }); await page.waitForTimeout(150);

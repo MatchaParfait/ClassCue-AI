@@ -23,6 +23,7 @@ from classcue.library_edit.windows_recycle import write_recycle_record
 
 
 DAY = 86400
+MIB = 1024 ** 2
 AUTOMATIC = ("transcription", "previews", "logs", "updates")
 LABELS = {
     "transcription": "已完成转写缓存", "previews": "视频封面与搜索预览",
@@ -265,7 +266,7 @@ class CacheCleanup:
                     if info := add("previews", path, root, lock=path.with_suffix(".lock")):
                         previews.append((path, info))
         # Keep recently used images under a bounded budget, even before expiry.
-        excess = totals["previews"] - preferences["preview_limit_mb"] * 1024 ** 2
+        excess = totals["previews"] - preferences["preview_limit_mb"] * MIB
         chosen = {item.path for item in candidates}
         for path, info in sorted(previews, key=lambda item: item[1].st_mtime):
             if excess <= 0:

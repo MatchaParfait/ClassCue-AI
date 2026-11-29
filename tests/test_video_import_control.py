@@ -84,7 +84,10 @@ def test_cancel_before_copy_prevents_late_request_from_starting(library):
 
 @pytest.mark.parametrize("phase", ["hash", "copy", "verify", "media", "publish", "commit"])
 def test_cancel_waits_for_safe_boundary_and_preserves_only_committed_video(library, monkeypatch, phase):
-    library.source.write_bytes(b"x" * (12 * 1024 * 1024))
+    copy_block = 4 * 1024 * 1024
+    if phase == "copy":
+        # Only this phase needs an on-disk checkpoint between two writes.
+        library.source.write_bytes(b"x" * (copy_block + 1))
     operation = reserve(library)
     unrelated = library.root / "unrelated.keep"
     unrelated.write_bytes(b"do not remove")
@@ -105,7 +108,7 @@ def test_cancel_waits_for_safe_boundary_and_preserves_only_committed_video(libra
     duration = video_pipeline.video_duration_ms
 
     def check_copy():
-        if phase == "copy" and any(path.stat().st_size >= 4 * 1024 * 1024
+        if phase == "copy" and any(path.stat().st_size >= copy_block
                                    for path in library.root.rglob("*.part")):
             pause()
         checkpoint()
@@ -187,7 +190,8 @@ def test_cancel_does_not_wait_for_the_jobs_lock(library):
 
 
 def test_failed_cancel_cleanup_blocks_new_import_until_retry_removes_partial(library, monkeypatch):
-    library.source.write_bytes(b"x" * (8 * 1024 * 1024))
+    # The write must reach the temporary file before the cancellation checkpoint.
+    library.source.write_bytes(b"x" * (128 * 1024))
     operation = reserve(library)
     paused, release = Event(), Event()
     checkpoint = operation.checkpoint

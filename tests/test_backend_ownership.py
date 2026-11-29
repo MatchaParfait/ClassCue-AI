@@ -135,7 +135,7 @@ def test_app_picker_ownership_and_shutdown(tmp_path, monkeypatch):
     assert discarded == [{"kind": "file"}]
 
 
-def test_native_ten_sequential_and_concurrent_api_starts_are_rejected(tmp_path, monkeypatch):
+def test_native_sequential_and_concurrent_api_starts_are_rejected(tmp_path, monkeypatch):
     from scripts.start_frontend import start_process
     from scripts.launcher_process import terminate_owned_tree
 
@@ -148,24 +148,32 @@ def test_native_ten_sequential_and_concurrent_api_starts_are_rejected(tmp_path, 
     lease = DatabaseLease()
     lease.acquire(workspace / "project.db")
 
-    def rejected_start(index):
+    def rejected_start(index, barrier=None):
         command = [
             sys.executable, str(root / "scripts" / "api_service.py"), "--port", "0",
             "--log-dir", str(tmp_path / f"startup-log-{index}"),
         ]
+        if barrier is not None:
+            barrier.wait(timeout=10)
         process = start_process(command, root)
         try:
-            assert process.wait(timeout=30) != 0
+            status = process.wait(timeout=30)
+            assert status != 0, f"API start {index} unexpectedly succeeded"
             text = (tmp_path / f"startup-log-{index}" / "api.log").read_text(encoding="utf-8")
-            assert "DatabaseBusyError" in text
+            assert "DatabaseBusyError" in text, f"API start {index} exited with {status}: {text!r}"
         finally:
             terminate_owned_tree(process)
 
     try:
-        for index in range(10):
-            rejected_start(index)
-        with ThreadPoolExecutor(max_workers=10) as pool:
-            list(pool.map(rejected_start, range(10, 20)))
+        # The lease test above covers ten-way contention without importing the API in ten processes.
+        rejected_start(0)
+        rejected_start(1)
+        barrier = Barrier(2)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(rejected_start, 2, barrier)
+            second = pool.submit(rejected_start, 3, barrier)
+            first.result()
+            second.result()
         assert store.get_job("live-server-job")["status"] == "running"
     finally:
         lease.release()

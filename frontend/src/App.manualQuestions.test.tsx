@@ -28,7 +28,10 @@ vi.mock("./components/VideoPanel", () => ({
 let container: HTMLDivElement, root: Root;
 let markers: Marker[];
 async function flush() {
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    else await new Promise(resolve => setTimeout(resolve, 0));
+  });
 }
 async function until(check: () => void) {
   await vi.waitFor(async () => { await flush(); check(); });
@@ -109,6 +112,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -296,37 +300,42 @@ it("redoes a creation without creating a duplicate or changing playback", async 
 });
 
 it("hides operation notices and history hints after three seconds while keeping keyboard undo and redo available", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const notice = () => container.querySelector(".toast[role=status]:not([aria-hidden=true])");
   key("w");
   await until(() => expect(row(4)).not.toBeNull());
   expect(container.querySelector(".undo-banner")).not.toBeNull();
-  expect(container.querySelector(".toast[role=status]")).not.toBeNull();
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 3300)); });
+  expect(notice()).not.toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(3300));
   expect(container.querySelector(".undo-banner")).toBeNull();
-  await until(() => expect(container.querySelector(".toast[role=status]")).toBeNull());
+  expect(notice()).toBeNull();
   key("z", { ctrlKey: true });
   await until(() => expect(row(4)).toBeNull());
   expect(container.querySelector(".redo-banner")).not.toBeNull();
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 3300)); });
+  await act(() => vi.advanceTimersByTimeAsync(3300));
   expect(container.querySelector(".redo-banner")).toBeNull();
-  await until(() => expect(container.querySelector(".toast[role=status]")).toBeNull());
+  expect(notice()).toBeNull();
   key("y", { ctrlKey: true });
   await until(() => expect(row(4)).not.toBeNull());
   expect(container.querySelector(".undo-banner")).not.toBeNull();
-}, 15_000);
+});
 
 it("restarts the three-second notice timer for consecutive operations with identical text", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const notice = () => container.querySelector(".toast[role=status]:not([aria-hidden=true])");
   key("w");
   await until(() => expect(row(4)).not.toBeNull());
-  const firstText = container.querySelector(".toast[role=status]")?.textContent;
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1800)); });
+  const firstText = notice()?.textContent;
+  expect(firstText).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1800));
   key("w");
   await until(() => expect(row(5)).not.toBeNull());
-  expect(container.querySelector(".toast[role=status]")?.textContent).toBe(firstText);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
-  expect(container.querySelector(".toast[role=status]")?.textContent).toBe(firstText);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1800)); });
-  await until(() => expect(container.querySelector(".toast[role=status]")).toBeNull());
-}, 10_000);
+  expect(notice()?.textContent).toBe(firstText);
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(notice()?.textContent).toBe(firstText);
+  await act(() => vi.advanceTimersByTimeAsync(1800));
+  expect(notice()).toBeNull();
+});
 
 it("keeps failed redo available and clears it after a new successful edit", async () => {
   key("w");

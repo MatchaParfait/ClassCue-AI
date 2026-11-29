@@ -77,15 +77,39 @@ def test_unsupported_manifest_schema_is_rejected(source_repository):
         source_files(source_repository)
 
 
-def test_manifest_source_symlink_is_rejected(source_repository):
+def test_manifest_source_link_is_rejected(source_repository):
     root = source_repository
-    write_manifest(root, ["app.py", "linked.py"])
+    source = root / "scripts"
+    source.mkdir()
+    linked = source / "linked.py"
+    linked.write_text("# staged source\n", encoding="utf-8")
+    write_manifest(root, ["app.py", "scripts/linked.py"])
+    subprocess.run(["git", "add", "--", "scripts/linked.py"], cwd=root, check=True)
+    assert source_files(root) == {"app.py", "scripts/linked.py"}
+
+    linked.unlink()
     try:
-        (root / "linked.py").symlink_to(root / "app.py")
-    except OSError:
-        pytest.skip("Creating symlinks requires platform privileges")
-    with pytest.raises(ValueError):
-        source_files(root, include_untracked=True)
+        linked.symlink_to(root / "app.py")
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        # A junction exercises the same path guard without Windows symlink privileges.
+        target = root / "junction-target"
+        target.mkdir()
+        source.rmdir()
+        (target / linked.name).write_text("# junction target\n", encoding="utf-8")
+        subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(source), str(target)],
+                       check=True, capture_output=True)
+        try:
+            assert source.is_junction()
+            assert linked.is_file()
+            with pytest.raises(ValueError, match="目录联接"):
+                source_files(root)
+        finally:
+            source.rmdir()
+    else:
+        with pytest.raises(ValueError, match="符号链接"):
+            source_files(root)
 
 
 def test_application_manifest_covers_runtime_sources_and_excludes_development_material():
