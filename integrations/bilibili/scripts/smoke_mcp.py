@@ -34,28 +34,37 @@ async def main():
         args=[arg.replace("${PLUGIN_ROOT}", str(ROOT)) for arg in config["args"]],
         env={**config["env"], "BILIBILI_MCP_HOME": test_home},
     )
-    with anyio.fail_after(30):
-        async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
-                initialized = await session.initialize()
-                tools = await session.list_tools()
-                assert {tool.name for tool in tools.tools} == EXPECTED
-                schemas = {tool.name: tool.inputSchema for tool in tools.tools}
-                for name in ("browse_region", "browse_popular", "search_videos"):
-                    assert {"min_duration_seconds", "max_duration_seconds", "min_views", "max_views",
-                            "max_pages"} <= schemas[name]["properties"].keys()
-                result = await session.call_tool("account_status", {})
-                assert not result.isError
-                state = json.loads(result.content[0].text)
-                assert not state["configured"] and state["pause"] is None
-                for name, inputs in [
-                    ("get_video", {"video": "https://evil.example/"}),
-                    ("get_video_parts_batch", {"videos": ["https://evil.example/"]}),
-                    ("search_subtitles_batch", {"targets": ["https://evil.example/"],
-                                               "term_groups": {"闭包": ["闭包", "B包"]}}),
-                ]:
-                    assert (await session.call_tool(name, inputs)).isError
-                print(f"Marketplace PowerShell launcher ready ({initialized.protocolVersion}, {len(EXPECTED)} tools)")
+    # A cold Windows CI run has taken around 25 seconds even when it passes.
+    phase = "starting the PowerShell launcher and initializing MCP"
+    try:
+        with anyio.fail_after(75):
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    initialized = await session.initialize()
+                    phase = "listing the registered tools"
+                    tools = await session.list_tools()
+                    assert {tool.name for tool in tools.tools} == EXPECTED
+                    schemas = {tool.name: tool.inputSchema for tool in tools.tools}
+                    for name in ("browse_region", "browse_popular", "search_videos"):
+                        assert {"min_duration_seconds", "max_duration_seconds", "min_views", "max_views",
+                                "max_pages"} <= schemas[name]["properties"].keys()
+                    phase = "checking the test account status"
+                    result = await session.call_tool("account_status", {})
+                    assert not result.isError
+                    state = json.loads(result.content[0].text)
+                    assert not state["configured"] and state["pause"] is None
+                    for name, inputs in [
+                        ("get_video", {"video": "https://evil.example/"}),
+                        ("get_video_parts_batch", {"videos": ["https://evil.example/"]}),
+                        ("search_subtitles_batch", {"targets": ["https://evil.example/"],
+                                                   "term_groups": {"闭包": ["闭包", "B包"]}}),
+                    ]:
+                        phase = f"checking input validation for {name}"
+                        assert (await session.call_tool(name, inputs)).isError
+                    phase = "closing the MCP session and PowerShell process"
+    except TimeoutError as error:
+        raise TimeoutError(f"Bilibili launcher smoke test timed out while {phase}") from error
+    print(f"Marketplace PowerShell launcher ready ({initialized.protocolVersion}, {len(EXPECTED)} tools)", flush=True)
 
 
 if __name__ == "__main__":
