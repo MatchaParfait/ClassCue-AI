@@ -2203,14 +2203,15 @@ class VideoStore:
             connection.execute("UPDATE video_markers SET review_status='excluded' WHERE id=? AND sync_id!=''", (marker_id,))
             connection.execute("DELETE FROM video_markers WHERE id=? AND sync_id=''", (marker_id,))
 
-    def create_job(self, job_id: str, job_type: str, video_id: int | None = None) -> None:
+    def create_job(self, job_id: str, job_type: str, video_id: int | None = None, *,
+                   request_json: str | None = None) -> None:
         with self.connect() as connection:
             connection.execute(
                 """
-                INSERT INTO processing_jobs(id, video_id, job_type, status, stage, progress, message)
-                VALUES (?, ?, ?, 'queued', 'queued', 0, '')
+                INSERT INTO processing_jobs(id, video_id, job_type, status, stage, progress, message, request_json)
+                VALUES (?, ?, ?, 'queued', 'queued', 0, '', ?)
                 """,
-                (job_id, video_id, job_type),
+                (job_id, video_id, job_type, request_json or ""),
             )
 
     def get_job(self, job_id: str) -> sqlite3.Row | None:

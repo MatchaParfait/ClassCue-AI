@@ -48,7 +48,7 @@ def test_selection_and_status_do_not_download_or_create_model_cache(cache, monke
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download",
                         lambda **_kwargs: pytest.fail("Selection must not download"))
-    assert asr_models.selected_model_id() == "whisper-turbo"
+    assert asr_models.selected_model_id() == "dolphin-small-cn"
     asr_models.select_model("qwen3-asr-1.7b")
     assert asr_models.selected_model_id() == "qwen3-asr-1.7b"
     assert not asr_models.model_is_downloaded("qwen3-asr-1.7b")

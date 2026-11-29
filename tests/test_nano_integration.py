@@ -38,7 +38,7 @@ def test_legacy_nano_selection_uses_default_without_rewriting_settings_or_weight
     weights = recognizer / "model.pt"
     weights.write_bytes(b"retained experiment checkpoint")
     assert "fun-asr-nano-2512" not in asr_models.MODELS
-    assert asr_models.selected_model_id() == asr_models.DEFAULT_MODEL_ID
+    assert asr_models.selected_model_id() == asr_models.LEGACY_FALLBACK_MODEL_ID
     assert asr_models.selected_nano_device() == device
     assert asr_models.SETTINGS_PATH.read_text(encoding="utf-8") == original
     assert weights.read_bytes() == b"retained experiment checkpoint"

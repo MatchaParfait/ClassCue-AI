@@ -17,13 +17,17 @@ from threading import RLock
 from time import monotonic
 
 from classcue.video_transcription.gpu_status import has_nvidia
+from classcue.video_transcription.errors import ASRCudaUnavailable
 from classcue.video_transcription.models import ROOT
 from classcue.storage.directories import log_directory, active_storage_root as storage_root
 
 
 RUNTIME_ROOT = storage_root(ROOT) / ".runtime"
 SOURCE_COMMIT = "78ea615194777f91a3970ff010b5d678d0bbf5f0"
-SOURCE = RUNTIME_ROOT / "sources" / "dolphin-78ea615"
+SOURCE_ARCHIVE = (
+    f"https://codeload.github.com/DataoceanAI/Dolphin/zip/{SOURCE_COMMIT}"
+    "#sha256=8821eb3f8a772fbdf77be13322628558eb5f2ff1e0536acdd217fee5979ccb6a"
+)
 RUNTIME_VERSION = f"dolphin-{SOURCE_COMMIT}-torch-2.7.1-v1"
 _LOCK = RLock()
 _CUDA_CACHE = None
@@ -104,21 +108,6 @@ def install_runtime(progress=None, *, device="cpu"):
         if runtime_is_ready(device):
             finish_installation(root, f"dolphin-{device}")
             return
-        with FileLock(str(root / "dolphin-source-setup.lock"), timeout=0):
-            SOURCE.parent.mkdir(parents=True, exist_ok=True)
-            if not SOURCE.exists():
-                result = run_logged(["git", "clone", "--progress", "https://github.com/DataoceanAI/Dolphin.git", str(SOURCE)],
-                                    progress=progress, timeout=300)
-                if result.returncode:
-                    raise RuntimeError("Dolphin official source download failed")
-            result = run_logged(["git", "-C", str(SOURCE), "checkout", "--detach", SOURCE_COMMIT],
-                                progress=progress, timeout=60)
-            if result.returncode:
-                raise RuntimeError("Dolphin official source checkout failed")
-            sha = subprocess.check_output(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True).strip()
-            dirty = subprocess.check_output(["git", "-C", str(SOURCE), "status", "--porcelain", "--untracked-files=no"], text=True)
-            if sha != SOURCE_COMMIT or dirty:
-                raise RuntimeError("Dolphin official source must match the pinned unmodified commit")
         from classcue.video_transcription.nano.runtime import runtime_python as existing_python
 
         bootstrap = existing_python("cpu") if existing_python("cpu").is_file() else Path(sys.executable)
@@ -132,12 +121,14 @@ def install_runtime(progress=None, *, device="cpu"):
             pip + ["torch==2.7.1", "torchaudio==2.7.1", "--index-url",
                    f"https://download.pytorch.org/whl/{'cu128' if device == 'gpu' else 'cpu'}"],
             pip + ["-r", str(ROOT / "scripts" / "dolphin_requirements.txt")],
-            pip + ["--no-deps", "--no-build-isolation", str(SOURCE)],
+            pip + ["--no-deps", "--no-build-isolation", f"dataoceanai-dolphin @ {SOURCE_ARCHIVE}"],
             [str(python), "-c", "import dolphin, torch, torchaudio; "
              "from dolphin.model import ASRModel; assert hasattr(ASRModel, 'get_token_timestamp_torchaudio'); "
-             + ("assert torch.cuda.is_available(); torch.ones(1, device='cuda:0'); torch.cuda.synchronize()"
-                if device == "gpu" else "assert torch.version.cuda is None; assert not torch.cuda.is_available()")],
+             + ("" if device == "gpu" else "assert torch.version.cuda is None; assert not torch.cuda.is_available()")],
         ]
+        if device == "gpu":
+            commands.append([str(python), "-c",
+                             "import torch; torch.ones(1, device='cuda:0').sum().item(); torch.cuda.synchronize()"])
         env = {**os.environ, "PYTHONUTF8": "1", "PIP_DEFAULT_TIMEOUT": "300",
                **install_environment(root, f"dolphin-{device}")}
         if device == "cpu":
@@ -153,6 +144,8 @@ def install_runtime(progress=None, *, device="cpu"):
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                 log.flush()
                 if result.returncode:
+                    if device == "gpu" and index == len(commands) - 1:
+                        raise ASRCudaUnavailable("Dolphin 运行环境无法使用 CUDA")
                     raise RuntimeError(f"Dolphin runtime preparation failed; see {log_path}")
         (directory / "ready.json").write_text(json.dumps({"version": RUNTIME_VERSION, "device": device}), encoding="utf-8")
         finish_installation(root, f"dolphin-{device}")

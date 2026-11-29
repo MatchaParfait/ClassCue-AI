@@ -384,7 +384,16 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
     import numpy as np
     from classcue.library_search import embedding_runtime as embeddings
     from classcue.slides import extraction
+    from classcue.video_transcription import models, setup
     from tests.test_course_retrieval import seed_slides
+
+    monkeypatch.setattr(models, "MODEL_ROOT", batch.root / "setup-models")
+    monkeypatch.setattr(models, "SETTINGS_PATH", batch.root / "asr-settings.json")
+    monkeypatch.setattr(setup, "_hardware", lambda: {"nvidia": None, "ram_mib": 16 * 1024})
+    monkeypatch.setattr(setup, "_location", lambda _path: (1, "synthetic", 32 * setup.GIB))
+    monkeypatch.setattr(setup, "_runtime_ready", lambda _target: False)
+    monkeypatch.setattr(setup, "prepare_asr_model", lambda _model, _progress: None)
+    monkeypatch.setattr(setup, "_verify", lambda _target, _stop: None)
 
     def synthetic_slides(store, video_id, root, **kwargs):
         seed_slides(store, root, video_id, length_ms=400)
@@ -472,6 +481,7 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
             "jobDiscovery": True, "processingStatus": True, "bookmarks": True,
             "semanticSetup": True, "semanticReused": True, "semanticRetrieval": True,
             "bulkTranscript": True, "bulkAnalysis": True,
+            "localSetup": True,
         }
         assert len(batch.asr) == len(batch.ai) == 1
     finally:

@@ -5,6 +5,7 @@
 | 文件 | 负责什么 |
 | --- | --- |
 | [preparation_progress.py](preparation_progress.py) | 模型准备及共享资源下载的进度、日志与停止检查。 |
+| [setup.py](setup.py) | 检查硬件与空间，给出初始化或更换模型的计划。复用现有安装入口，验证模型后按计划应用默认设置。 |
 | [execution.py](execution.py) | `ensure_video_transcript()` 复用或保存正式字幕。`retranscribe_video()` 在新结果就绪后替换字幕和旧分析结果。 |
 | [media.py](media.py) | 根据视频库配置定位音频缓存。优先读取原视频音轨，解码失败时使用临时 WAV。Qwen 和 FireRed 使用各自的工作缓存。 |
 | [models.py](models.py)、[transcriber.py](transcriber.py)、[errors.py](errors.py) | 管理模型选择、权重与准备错误。`asr_session()` 管理会话内资源，`transcribe_audio()` 按模型调用对应适配器。 |
@@ -34,6 +35,8 @@
 调用结果包含字幕和本次是否写入了新字幕。后台用它区分新保存和复用。若新字幕已保存，耗时统计写入失败只记入日志。仅转写任务成功处理所有视频后，即使随后收到停止请求，仍显示已完成。完整处理收到停止请求时，可以保留字幕并停止后续分析。
 
 ### 业务用例
+
+**首次准备本地转写。** 连接课程 MCP 后，用户让 Agent 负责选型。可运行时推荐 FireRed GPU 或 Dolphin GPU，没有可用 NVIDIA 时推荐 Dolphin CPU。模型通过加载及设备检查后才保存默认设置。任务中心可以查看和停止，暂停下载后继续时沿用原计划。 [初始化回归](../../tests/test_course_setup.py)
 
 **为课程补字幕。** 用户通过 MCP 请求为一组课程视频补字幕。系统跳过已保存字幕的视频，为缺字幕的视频生成并保存字幕。若某个视频未识别到语音，系统提示检查音轨并继续处理其余视频。[MCP 转写测试](../../tests/test_course_tools.py)
 

@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+from hashlib import sha256
 from pathlib import Path
 import shutil
 from threading import RLock
@@ -24,7 +25,8 @@ from classcue.storage.directories import active_storage_root as storage_root, ap
 ROOT = PROJECT_ROOT
 MODEL_ROOT = storage_root(ROOT) / "models" / "asr"
 SETTINGS_PATH = application_config_directory(ROOT) / "asr_settings.json"
-DEFAULT_MODEL_ID = "whisper-turbo"
+DEFAULT_MODEL_ID = "dolphin-small-cn"
+LEGACY_FALLBACK_MODEL_ID = "whisper-turbo"
 OPERATION_LOCK = RLock()
 _FROZEN_SELECTION = ContextVar("asr_frozen_selection", default=None)
 _ALLOW_ASR_PREPARATION = ContextVar("allow_asr_preparation", default=True)
@@ -160,9 +162,11 @@ def selected_model_id() -> str:
         try:
             value = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))["model_id"]
             model = get_model(value)
-            return model.id if model.id in MODELS else DEFAULT_MODEL_ID
-        except (OSError, ValueError, KeyError, TypeError):
+            return model.id if model.id in MODELS else LEGACY_FALLBACK_MODEL_ID
+        except FileNotFoundError:
             return DEFAULT_MODEL_ID
+        except (OSError, ValueError, KeyError, TypeError):
+            return LEGACY_FALLBACK_MODEL_ID
 
 
 def selected_firered_device() -> str:
@@ -214,9 +218,29 @@ def selected_dolphin_device() -> str:
             return "cpu"
 
 
+class ASRSelectionChanged(RuntimeError):
+    pass
+
+
+def saved_selection_state():
+    """Return the snapshot, its on-disk revision, and whether it was explicitly saved."""
+    with SETTINGS_LOCK:
+        try:
+            content = SETTINGS_PATH.read_bytes()
+        except FileNotFoundError:
+            return selection_snapshot(), "missing", False
+        try:
+            require_selectable_model(json.loads(content.decode("utf-8"))["model_id"])
+            configured = True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            configured = False
+        return selection_snapshot(), sha256(content).hexdigest(), configured
+
+
 def select_model(model_id: str, *, firered_device: str | None = None,
                  paraformer_device: str | None = None, nano_device: str | None = None,
-                 dolphin_device: str | None = None) -> None:
+                 dolphin_device: str | None = None, expected_revision: str | None = None,
+                 verified_dolphin_cuda: bool = False) -> None:
     from filelock import FileLock
 
     model = require_selectable_model(model_id)
@@ -233,7 +257,7 @@ def select_model(model_id: str, *, firered_device: str | None = None,
     if dolphin_device is not None and dolphin_device not in ("gpu", "cpu"):
         raise ValueError("Dolphin device must be cpu or gpu")
     if model.engine == "dolphin":
-        if (dolphin_device or selected_dolphin_device()) == "gpu":
+        if (dolphin_device or selected_dolphin_device()) == "gpu" and not verified_dolphin_cuda:
             from classcue.video_transcription.dolphin.runtime import require_cuda
 
             require_cuda()
@@ -255,6 +279,8 @@ def select_model(model_id: str, *, firered_device: str | None = None,
         raise ValueError("paraformer_device is only valid for Paraformer")
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with SETTINGS_LOCK, FileLock(str(SETTINGS_PATH.with_suffix(".lock")), timeout=10):
+        if expected_revision is not None and saved_selection_state()[1] != expected_revision:
+            raise ASRSelectionChanged("安装期间转写选择已更改")
         _write_selection(model.id, firered_device=firered_device,
                          paraformer_device=paraformer_device, nano_device=nano_device,
                          dolphin_device=dolphin_device)

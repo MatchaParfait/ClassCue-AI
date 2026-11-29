@@ -215,6 +215,29 @@ class BatchTarget(Arguments):
 RequestId = Annotated[str, Field(min_length=8, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")]
 
 
+class SetupTarget(Arguments):
+    model_id: Literal["fireredasr2-aed", "dolphin-small-cn"]
+    device: Literal["cpu", "gpu"]
+
+    @model_validator(mode="after")
+    def validate_device(self):
+        if self.model_id == "fireredasr2-aed" and self.device == "cpu":
+            raise ValueError("FireRed 只支持 GPU")
+        return self
+
+
+class SetupPlan(Arguments):
+    goal: Literal["initialize", "improve_accuracy", "improve_speed"]
+    preference: Literal["auto", "best", "fast"] = "auto"
+    target: SetupTarget | None = None
+    activation: Literal["set_default", "prepare_only"] | None = None
+
+
+class SetupStart(Arguments):
+    plan_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    request_id: RequestId
+
+
 class SemanticPrepare(Arguments):
     request_id: RequestId
     device: Literal["cpu", "cuda"] | None = None
@@ -267,7 +290,8 @@ SCHEMAS = {"list_courses": Page, "list_videos": ScopedPage, "search_library": Co
            "list_slides": SlidePage, "read_slide": SlideImage, "read_video_frame": Open,
            "read_analysis": AnalysisPage, "list_jobs": JobsPage, "get_processing_status": Arguments,
            "get_semantic_status": SemanticScope, "start_semantic_index": SemanticTarget,
-           "start_semantic_prepare": SemanticPrepare, "start_semantic_setup": SemanticSetup}
+           "start_semantic_prepare": SemanticPrepare, "start_semantic_setup": SemanticSetup,
+           "plan_setup": SetupPlan, "start_setup": SetupStart}
 
 
 PLAYBACK_TOOLS = frozenset({
@@ -277,10 +301,11 @@ PLAYBACK_TOOLS = frozenset({
 
 
 class CourseTools:
-    def __init__(self, provider, jobs, *, ensure_changes, origin, batch=None):
+    def __init__(self, provider, jobs, *, ensure_changes, origin, batch=None, setup=None):
         self.provider, self.jobs = provider, jobs
         self.ensure_changes, self.origin = ensure_changes, origin.rstrip("/")
         self.batch = batch
+        self.setup = setup
         self.play_url_scope = "preferred" if self.origin == PREFERRED_PLAYBACK_ORIGIN else "temporary"
 
     @property
@@ -296,6 +321,9 @@ class CourseTools:
                                       expected_library_id=expected_library_id)
         elif name == "search_library":
             result = self.search_library(args, expected_library_id=expected_library_id)
+        elif name == "plan_setup":
+            library_id = expected_library_id or self.provider.library_id()
+            result = {"library_id": library_id, **self.plan_setup(args, library_id)}
         else:
             result = {"library_id": self.provider.library_id(), **getattr(self, name)(args)}
         if name in PLAYBACK_TOOLS:
@@ -741,7 +769,9 @@ class CourseTools:
             rows = db.execute(
                 "SELECT * FROM processing_jobs WHERE job_type IN "
                 "('course_transcribe','course_sequence','batch_video_process','semantic_index','semantic_prepare',"
-                "'semantic_setup','semantic_cleanup') "
+                "'semantic_setup','semantic_cleanup') OR (job_type='asr_prepare' AND "
+                "json_extract(CASE WHEN json_valid(request_json) THEN request_json ELSE '{}' END, "
+                "'$.kind')='asr_setup') "
                 "ORDER BY CASE WHEN status IN ('queued','running','resource_paused','awaiting_api') THEN 0 ELSE 1 END,"
                 "COALESCE(finished_at,started_at,created_at) DESC,rowid DESC").fetchall()
         items = []
@@ -762,6 +792,21 @@ class CourseTools:
     def get_processing_status(self, args):
         return {"asr_selection": selection_snapshot(), "recall_selection": self.store.get_recall_selection(),
                 **self._capability("processing_status")()}
+
+    def plan_setup(self, args, library_id):
+        if self.setup is None:
+            raise RuntimeError("本地转写初始化不可用")
+        return self.setup.plan(args, library_id)
+
+    def start_setup(self, args):
+        if self.setup is None:
+            raise RuntimeError("本地转写初始化不可用")
+
+        def submit(marker):
+            self.ensure_changes()
+            return self.setup.submit(args.plan_id, self.provider.library_id(), self.store, marker)
+
+        return self._batch_request("start_setup", args, submit)
 
     def read_transcript(self, args):
         video = self._video(args.video_id)
@@ -982,6 +1027,15 @@ class CourseTools:
         return operation
 
     def _job(self, row, *, offset=0, limit=50):
+        if row is not None and row["job_type"] == "asr_prepare":
+            state = json.loads(row["request_json"] or "{}")
+            if state.get("kind") == "asr_setup":
+                return {"job_id": row["id"], "job_type": row["job_type"], "status": row["status"],
+                        "stage": row["stage"], "progress": row["progress"], "message": row["message"],
+                        "error_message": row["error_message"], "model_id": state["model_id"],
+                        "device": state["device"], "activation": state["activation"],
+                        "setup_result": state.get("setup_result"), "setup_error": state.get("setup_error"), "summary": {},
+                        "preparation": json.loads(row["preparation_json"]) if row["preparation_json"] else None}
         if row is None or row["job_type"] not in {
             JOB_TYPE, SEQUENCE_TYPE, "batch_video_process", "semantic_index", "semantic_prepare",
             "semantic_setup", "semantic_cleanup"
@@ -1131,8 +1185,10 @@ class CourseTools:
         with self.jobs._lock:
             with self.store.connect() as db:
                 candidates = db.execute(
-                    "SELECT * FROM processing_jobs WHERE job_type IN "
+                    "SELECT * FROM processing_jobs WHERE (job_type IN "
                     "('batch_video_process','course_sequence','semantic_prepare','semantic_setup') "
+                    "OR (job_type='asr_prepare' AND json_extract(CASE WHEN json_valid(request_json) "
+                    "THEN request_json ELSE '{}' END, '$.kind')='asr_setup')) "
                     "AND json_extract(CASE WHEN json_valid(request_json) THEN request_json ELSE '{}' END, "
                     "'$.mcp_request.request_id') = ?",
                     (args.request_id,),

@@ -167,6 +167,7 @@ def managed_name(name):
     if parts[:2] == ("integrations", "agent") and "/".join(parts[2:]) in {
         "connect.ps1", "server.bundle.mjs", "LICENSE.txt", "THIRD_PARTY_NOTICES.txt",
         "skills/classcue-clip/SKILL.md", "skills/classcue-courses/SKILL.md",
+        "skills/classcue-setup/SKILL.md",
     }:
         return name
     if parts[:2] == ("integrations", "codex-desktop") and "/".join(parts[2:]) in {

@@ -21,6 +21,7 @@ test("standalone connections expose only the selected tools", async () => {
         assert.equal((await client.callTool({ name: "list_videos", arguments: {} })).isError, true);
       } else {
         assert.ok(names.includes("read_transcript") && names.includes("start_transcription"));
+        assert.ok(names.includes("plan_setup") && names.includes("start_setup"));
         assert.ok(!names.includes("read_clip") && !names.includes("read_discussion_context"));
         assert.equal((await client.callTool({ name: "read_clip", arguments: {} })).isError, true);
       }

@@ -187,6 +187,14 @@ const batchPreviewSchema = { ...resultSchema, properties: {
 }, required: ["library_id", "valid", "total", "options", "effects"] };
 const requestId = { type: "string", minLength: 8, maxLength: 100, pattern: "^[a-zA-Z0-9_-]+$",
   description: "本次动作的唯一请求标识。超时重试使用相同标识和参数；新操作使用新标识。" };
+const setupPlanId = { type: "string", pattern: "^[a-f0-9]{32}$" };
+const setupActivation = { enum: ["set_default", "prepare_only"] };
+const setupPlanSchema = { ...resultSchema, properties: {
+  ...resultSchema.properties, state: { enum: ["ready", "actionable", "blocked"] },
+  current: { type: "object" }, candidates: { type: "array", items: { type: "object" } },
+  plan_id: setupPlanId, target: { type: "object" }, activation: setupActivation,
+  reasons: { type: "array", items: { type: "object" } },
+}, required: ["library_id", "state", "current"] };
 const asrPreparationConfirmation = { type: "string", minLength: 1, maxLength: 120,
   description: "首次省略。若后端提示 ASR 尚未准备，先向用户说明需要下载权重或安装所选设备的依赖。用户确认后，再重试并原样传入后端给出的值。" };
 const batchOptions = { type: "object", additionalProperties: false, properties: {
@@ -215,9 +223,9 @@ const batchTargetRule = { oneOf: ["course_id", "video_ids", "folders"].map(name 
 function tool(name, description, properties, required = [], readOnly = true, annotations = {}, rules = {}) {
   // Image tools use content only; outputSchema would require structuredContent.
   const outputSchema = ["read_slide", "read_video_frame"].includes(name) ? undefined
-    : retrievalSchemas[name] ?? (name === "preview_batch" ? batchPreviewSchema
+    : retrievalSchemas[name] ?? (name === "plan_setup" ? setupPlanSchema : name === "preview_batch" ? batchPreviewSchema
     : ["start_batch_processing", "retry_batch", "resume_batch", "start_processing_sequence",
-      "start_semantic_prepare", "start_semantic_setup", "get_job", "cancel_job"].includes(name)
+      "start_semantic_prepare", "start_semantic_setup", "start_setup", "get_job", "cancel_job"].includes(name)
       ? batchJobSchema : resultSchema);
   const schema = playbackTools.has(name)
     ? { ...outputSchema, properties: { ...outputSchema.properties, ...playbackOutput } }
@@ -294,7 +302,16 @@ const allCourseTools = [
     ["video_id"]),
   tool("open_video", "用户希望立即观看时，直接唤起 ClassCue 桌面版并定位到指定秒数；未保存修改会阻止导航。返回导航请求，不保证播放器已完成定位。play_url 直接打开网页回放；长期笔记只原样引用 play_url_scope=preferred 的链接。",
     { video_id: id, start_seconds: { ...seconds, default: 0 } }, ["video_id"], false),
-  tool("start_transcription", "使用提交时选定的本地 ASR 为课程或指定视频生成字幕。跳过已有字幕。缺少模型权重或依赖时，先取得用户确认再准备。",
+  tool("plan_setup", "检查本机硬件、模型和空间，规划首次本地转写或针对精度、速度的替代方案。最佳优先 FireRed GPU，赶时间优先 Dolphin。只生成计划，不下载或写设置。普通课程查找不调用。只有用户要求安装时才用 start_setup。",
+    { goal: { enum: ["initialize", "improve_accuracy", "improve_speed"] },
+      preference: { enum: ["auto", "best", "fast"], default: "auto" },
+      target: { type: "object", additionalProperties: false, required: ["model_id", "device"],
+        properties: { model_id: { enum: ["fireredasr2-aed", "dolphin-small-cn"] }, device: { enum: ["cpu", "gpu"] } } },
+      activation: setupActivation }, ["goal"]),
+  tool("start_setup", "提交用户要求执行的本地转写初始化计划。可能联网下载权重及独立环境，验证后按计划决定是否设为默认。返回任务 ID，用 get_job 查询、cancel_job 停止。同一请求标识可找回原任务。",
+    { plan_id: setupPlanId, request_id: requestId }, ["plan_id", "request_id"], false,
+    { idempotentHint: true, openWorldHint: true }),
+  tool("start_transcription", "使用提交时选定的本地 ASR 为课程或指定视频生成字幕。跳过已有字幕。需要先选型时使用 plan_setup；直接准备已有选择仍需用户确认。",
     { course_id: course.course_id, video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 },
       asr_preparation_confirmation: asrPreparationConfirmation },
     [], false, {}, { oneOf: [{ required: ["course_id"] }, { required: ["video_ids"] }] }),

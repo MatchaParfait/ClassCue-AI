@@ -10,3 +10,7 @@ class ASRSetupError(RuntimeError):
 
 class ASRPreparationRequired(ASRSetupError):
     """The selected model or its runtime still needs local preparation."""
+
+
+class ASRCudaUnavailable(ASRSetupError):
+    """The isolated runtime failed a real CUDA operation."""

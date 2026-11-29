@@ -15,7 +15,7 @@ class Call(BaseModel):
     arguments: dict = Field(default_factory=dict)
 
 
-def router(provider, jobs, ensure_changes, *, batch=None):
+def router(provider, jobs, ensure_changes, *, batch=None, setup=None):
     routes = APIRouter(prefix="/api/course-tools")
     token = connection_token()
 
@@ -27,10 +27,17 @@ def router(provider, jobs, ensure_changes, *, batch=None):
             raise HTTPException(409, "视频库身份已变化，请重新连接")
         try:
             service = CourseTools(provider, jobs, ensure_changes=ensure_changes,
-                                  origin=str(request.base_url), batch=batch)
+                                  origin=str(request.base_url), batch=batch, setup=setup)
             if tool in {"read_slide", "read_video_frame", "search_library"}:
                 return service.call(tool, payload.arguments, expected_library_id=payload.library_id)
+            if tool == "plan_setup":
+                result = service.call(tool, payload.arguments, expected_library_id=payload.library_id)
+                if payload.library_id != provider.library_id():
+                    raise HTTPException(409, "视频库身份已变化，请重新连接")
+                return result
             with jobs._lock:
+                if payload.library_id != provider.library_id():
+                    raise HTTPException(409, "视频库身份已变化，请重新连接")
                 return service.call(tool, payload.arguments)
         except InvalidSlideRange as error:
             raise HTTPException(400, str(error)) from None

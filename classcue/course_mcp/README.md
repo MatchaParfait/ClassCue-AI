@@ -5,6 +5,7 @@
 | 文件 | 负责什么 |
 | --- | --- |
 | [tools.py](tools.py) | 校验课程工具参数，查询课程范围、字幕、PPT、视频帧及分析结果，组织后台任务的预览、提交、查询和重试。 |
+| [本地转写准备](../video_transcription/setup.py) | `plan_setup` 给出本机建议，`start_setup` 沿用现有模型准备队列和任务中心。 |
 | [connection.py](connection.py) | 认证请求并校验本机服务、视频库和实例身份。服务未运行时按需启动。需要打开桌面回放时通过 IPC 请求导航。 |
 
 用户运行 `connect.ps1 -Scope Courses` 生成客户端配置。Agent 通过 stdio 调用工具，Python 入口将请求转给本机 HTTP 路由。路由再调用 `CourseTools` 执行课程操作。片段模式走自己的读取路由。 [连接配置](../../integrations/agent/connect.ps1) · [stdio 入口](../../integrations/agent/server.mjs) · [Python 入口](../../scripts/classcue_mcp_tools.py) · [课程路由](../../api/course_tools.py) · [片段讲解](../discussion/README.md)

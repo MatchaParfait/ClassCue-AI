@@ -499,7 +499,7 @@ def test_nano_api_retirement_blocks_selection_preparation_and_transcription(api_
     asr_models.SETTINGS_PATH.write_text(legacy, encoding="utf-8")
     listed = client.get("/api/asr/models").json()
     assert "fun-asr-nano-2512" not in {model["id"] for model in listed}
-    assert client.get("/api/asr/selection").json()["id"] == asr_models.DEFAULT_MODEL_ID
+    assert client.get("/api/asr/selection").json()["id"] == asr_models.LEGACY_FALLBACK_MODEL_ID
     for device in ("cpu", "gpu"):
         response = client.put("/api/asr/selection", json={"model_id": "fun-asr-nano-2512", "nano_device": device})
         assert response.status_code == 400

@@ -18,16 +18,22 @@ def test_initialization_failure_cleans_state_and_allows_next_job(tmp_path, monke
 
     def write(job_id, **fields):
         nonlocal failed
-        selected = (
-            phase == "initial_state" and fields.get("status") == "running"
-            or phase == "request_state" and "request_json" in fields
-        )
+        selected = phase == "initial_state" and fields.get("status") == "running"
         if selected and not failed:
             failed = True
             raise OSError("injected initialization failure")
         return original(job_id, **fields)
 
     monkeypatch.setattr(store, "update_job", write)
+    if phase == "request_state":
+        create = store.create_job
+
+        def create_with_failure(*args, **kwargs):
+            if kwargs.get("request_json"):
+                raise OSError("injected request persistence failure")
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(store, "create_job", create_with_failure)
     if phase == "executor":
         original_submit = manager.executor.submit
         monkeypatch.setattr(

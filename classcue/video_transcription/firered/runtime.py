@@ -34,6 +34,15 @@ def runtime_is_ready() -> bool:
         return False
 
 
+def gpu_runtime_is_ready() -> bool:
+    if not runtime_is_ready():
+        return False
+    try:
+        return json.loads((ENVIRONMENT / "ready.json").read_text(encoding="utf-8")).get("gpu_wheel") is not False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def runtime_size() -> int:
     if not ENVIRONMENT.exists():
         return 0

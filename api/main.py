@@ -742,9 +742,8 @@ class JobManager:
                 raise RuntimeError("已有任务正在运行，请等待当前任务完成。")
             job_id = job_id or uuid.uuid4().hex
             try:
-                store.create_job(job_id, job_type, video_id)
-                if request:
-                    store.update_job(job_id, request_json=json.dumps(request, ensure_ascii=False))
+                store.create_job(job_id, job_type, video_id,
+                                 request_json=json.dumps(request, ensure_ascii=False) if request else None)
                 if occupied:
                     store.update_job(job_id, message="排队中，等待前面的任务完成后自动开始")
                 self._cancel_events[job_id] = Event()
@@ -963,7 +962,7 @@ class JobManager:
             if row["status"] not in {"queued", "running"}:
                 return self._row_payload(row, self.provider.get())
             detail = json.loads(row["preparation_json"] or "{}")
-            if detail.get("phase") in {"installing", "finalizing"}:
+            if detail.get("phase") in {"installing", "finalizing"} or row["stage"] in {"verifying", "finalizing"}:
                 raise ValueError("当前正在安装环境或完成准备，请在权重下载阶段暂停")
             event = self._pause_events.get(job_id)
             if event is None:
@@ -1760,6 +1759,9 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def invalidate_asr_status(model_id: str, *, sizes: bool = True) -> None:
         status_cache.invalidate(f"{MODEL_ROOT}|{get_model(model_id).id}|", sizes=sizes)
 
+    from classcue.video_transcription.setup import ASRSetup
+    asr_setup = ASRSetup(jobs, invalidate=invalidate_asr_status)
+
     def asr_model_payload(
         model_id: str, *, inspect_status: bool = True, full_check: bool = True,
         refresh_gpu: bool = False,
@@ -2025,6 +2027,13 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if not state["resumable"]:
             raise HTTPException(status_code=409, detail="模型已就绪，可清理遗留下载文件，无需继续下载")
         device = state.get("device")
+        try:
+            with jobs._lock:
+                resumed = asr_setup.resume_download(provider.get(), model.id, device)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if resumed is not None:
+            return resumed
         return prepare_asr(model.id, device=device if device in {"cpu", "gpu"} else None)
 
     @api.delete("/api/asr/models/{model_id}/download/incomplete", status_code=202)
@@ -4398,7 +4407,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             job_id, ResumePayload(**extra) if extra else None, mcp_request=marker, asr_confirmation=confirmation),
     }
     api.state.course_batch_tools = batch_tools
-    api.include_router(course_tools_router(provider, jobs, ensure_file_changes_allowed, batch=batch_tools))
+    api.include_router(course_tools_router(provider, jobs, ensure_file_changes_allowed, batch=batch_tools,
+                                           setup=asr_setup))
     from api.semantic_search import router as semantic_router
     api.include_router(semantic_router(provider, jobs, ensure_file_changes_allowed))
     from api.desktop_links import router as desktop_links_router

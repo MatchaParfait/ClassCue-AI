@@ -22,6 +22,22 @@ try {
   assert.ok(tool.outputSchema.required.includes("job_id"));
   const args = { video_ids: [Number(videoId)] };
   const call = (name, arguments_) => client.callTool({ name, arguments: arguments_ });
+  const plan = await call("plan_setup", { goal: "initialize", activation: "prepare_only" });
+  assert.equal(plan.isError, undefined);
+  assert.equal(plan.structuredContent.state, "actionable");
+  assert.equal(plan.structuredContent.target.model_id, "dolphin-small-cn");
+  assert.equal(plan.structuredContent.target.device, "cpu");
+  const initializationRequest = { plan_id: plan.structuredContent.plan_id, request_id: "stdio-local-setup-001" };
+  const initialization = await call("start_setup", initializationRequest);
+  assert.equal(initialization.isError, undefined);
+  let setupState = initialization.structuredContent;
+  for (let attempt = 0; attempt < 60 && ["queued", "running"].includes(setupState.status); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    setupState = (await call("get_job", { job_id: setupState.job_id })).structuredContent;
+  }
+  const setupReplay = await call("start_setup", initializationRequest);
+  evidence.localSetup = setupState.status === "completed" && setupState.setup_result === "ready_only"
+    && setupReplay.structuredContent.reused && setupReplay.structuredContent.job_id === setupState.job_id;
   const preview = await call("preview_batch", args);
   assert.equal(preview.isError, undefined);
   assert.deepEqual(JSON.parse(preview.content[0].text), preview.structuredContent);

@@ -53,7 +53,7 @@ Git 保留被忽略的文件并不保证依赖已经同步或旧数据库已经�
 
 桌面正常运行由 API 直接提供构建后的页面，无需启动 Node/Vite。`scripts/启动本地前端.cmd` 保留浏览器与 Vite 开发入口，仅用于源码开发，不随用户发行包分发；首次需在 `frontend` 执行 `npm install`。端口默认 API `8765`、开发前端 `5173`，已有运行记录时沿用记录。旧版 Streamlit 页面已退役。
 
-首次准备需要联网，通常会下载数百 MB 的 Python 和依赖。网页和桌面在 ASR 设置中通过「准备模型」补齐所选设备需要的文件和依赖，准备成功后即可选择并保存。默认模型是 Whisper `turbo`。运行环境保存在项目内的 `.runtime`，不会修改系统 Python、PyCharm 解释器或开发用 `.venv`。
+首次准备需要联网，通常会下载数百 MB 的 Python 和依赖。网页和桌面在 ASR 设置中通过「准备模型」补齐所选设备需要的文件和依赖，准备成功后即可选择并保存。新安装的初始选择为 Dolphin CPU。连接课程 MCP 后可用独立的 [ClassCue 初始化 Skill](../integrations/agent/skills/classcue-setup/SKILL.md) 按硬件选择并准备模型。运行环境保存在应用的 `.runtime`，不会修改系统 Python、PyCharm 解释器或开发用 `.venv`。
 
 ## 更新与公告
 
