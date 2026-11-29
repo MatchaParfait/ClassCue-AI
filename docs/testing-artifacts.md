@@ -39,6 +39,11 @@ Python 环境、`node_modules`、模型和 npm／uv 等共享下载缓存不属�
 
 ## 测试入口
 
+本机需要全量验证时，在仓库根目录运行 `node tests/run_validation.cjs --full`。
+依次执行后端 pytest、单 worker 的前端 Vitest 和验证构建。每一步结束后才启动下一步，
+三步共享同一轮产物目录。某一步测试失败时仍收集其余步骤的结果，整轮返回失败。
+可用 `CLASSROOM_TEST_PYTHON` 指定已准备好的隔离解释器。
+
 在仓库根目录运行：
 
 ```powershell

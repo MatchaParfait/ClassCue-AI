@@ -21,12 +21,11 @@ python scripts/check_repository_hygiene.py
 Push-Location frontend
 npm ci
 Pop-Location
-uv run --locked --group dev python -m pytest tests -q
-Push-Location frontend
-npm test -- --maxWorkers=2 --minWorkers=1
-npm run build
-Pop-Location
+node tests/run_validation.cjs --full
 ```
+
+本机全量入口按顺序运行后端测试、单 worker 的前端测试和生产构建。
+如果使用独立测试环境，先将 `CLASSROOM_TEST_PYTHON` 设为该环境的解释器。
 
 运行时依赖在 `pyproject.toml` 中声明。依赖发生变化时，请运行 `uv lock` 并提交
 更新后的 `uv.lock`；一键启动器使用该锁定文件和隔离的 `.runtime` 环境。

@@ -116,6 +116,49 @@ def test_node_context_is_inherited_by_python(tmp_path):
     assert all(record["status"] == "passed" for record in records(directory))
 
 
+@pytest.mark.skipif(NODE is None, reason="Node not installed")
+def test_full_validation_runs_one_pipeline_and_keeps_an_earlier_failure(tmp_path):
+    checkout = tmp_path / "source"
+    backend = checkout / "tests"
+    backend.mkdir(parents=True)
+    for name in ("run_validation.cjs", "artifacts.cjs"):
+        shutil.copy2(ROOT / "tests" / name, backend / name)
+    (backend / "test_sample.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "def test_sample():\n"
+        "    (Path(os.environ['CLASSCUE_TEST_RUN_DIR']) / 'order').write_text('backend\\n')\n"
+        "    assert False, 'synthetic backend failure'\n",
+        encoding="utf-8",
+    )
+    frontend = checkout / "frontend"
+    commands = {
+        "vitest/vitest.mjs": """
+            import fs from 'node:fs';
+            if (!process.argv.includes('--maxWorkers=1')) process.exit(3);
+            fs.appendFileSync(process.env.CLASSCUE_TEST_RUN_DIR + '/order', 'frontend\\n');
+        """,
+        "typescript/bin/tsc": """
+            require('node:fs').appendFileSync(process.env.CLASSCUE_TEST_RUN_DIR + '/order', 'types\\n');
+        """,
+        "vite/bin/vite.js": """
+            require('node:fs').appendFileSync(process.env.CLASSCUE_TEST_RUN_DIR + '/order', 'build\\n');
+        """,
+    }
+    for name, script in commands.items():
+        entry = frontend / "node_modules" / name
+        entry.parent.mkdir(parents=True)
+        entry.write_text(script, encoding="utf-8")
+    env = {**environment(tmp_path), "CLASSROOM_TEST_PYTHON": sys.executable}
+    env.pop("PYTHONPATH")
+    result = subprocess.run([NODE, "tests/run_validation.cjs", "--full"], cwd=checkout,
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1, result.stderr
+    directory, = (tmp_path / "runs with spaces").glob("*/*")
+    assert (directory / "order").read_text().splitlines() == ["backend", "frontend", "types", "types", "build"]
+    assert records(directory)[0]["status"] == "failed"
+
+
 def test_pytest_uses_fresh_basetemp_and_keeps_a_callers_existing_directory(tmp_path):
     victim = tmp_path / "must-survive"
     victim.mkdir()

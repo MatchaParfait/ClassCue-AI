@@ -1,9 +1,9 @@
-// Generic test launcher. Arguments after -- are passed directly to the child, without a shell.
+// Test launcher. Arguments after -- are passed directly to the child, without a shell.
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { run, artifactDir, frontendDist } = require("./artifacts.cjs");
+const { run, artifactDir, frontendDist, testPython } = require("./artifacts.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 let child, server, cancelled = false;
@@ -65,6 +65,26 @@ async function build(output) {
   return code;
 }
 
+async function fullValidation(output) {
+  const frontend = path.join(ROOT, "frontend");
+  const steps = [
+    ["Backend tests", () => execute(testPython(), ["-m", "pytest", "tests", "-q"], ROOT, output, "backend")],
+    ["Frontend tests", () => execute("node", [
+      path.join(frontend, "node_modules/vitest/vitest.mjs"), "run", "--maxWorkers=1", "--minWorkers=1", "--silent",
+    ], frontend, output, "frontend")],
+    ["Production build", () => build(output)],
+  ];
+  let result = 0;
+  for (const [label, step] of steps) {
+    if (cancelled) return 130;
+    console.error(`\n${label}`);
+    const code = await step();
+    if (code === 130) return code;
+    if (result === 0) result = code;
+  }
+  return result;
+}
+
 async function serve() {
   const dist = frontendDist();
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
@@ -89,7 +109,7 @@ async function main() {
   const separator = args.indexOf("--");
   const options = separator < 0 ? args : args.slice(0, separator);
   const command = separator < 0 ? [] : args.slice(separator + 1);
-  let label = "validation", cwd = process.cwd(), shouldBuild = false, shouldServe = false;
+  let label, cwd = process.cwd(), shouldBuild = false, shouldServe = false, full = false;
   for (let index = 0; index < options.length; index++) {
     const option = options[index];
     if (["--label", "--cwd", "--run-dir"].includes(option)) {
@@ -100,10 +120,15 @@ async function main() {
       else process.env.CLASSCUE_TEST_RUN_DIR = path.resolve(value);
     } else if (option === "--build") shouldBuild = true;
     else if (option === "--serve") shouldServe = true;
+    else if (option === "--full") full = true;
     else throw new Error(`Unknown option: ${option}`);
   }
-  if (!command.length && !shouldBuild) throw new Error("Usage: node tests/run_validation.cjs [--label name] [--build] [--serve] -- command args");
+  if (full && (separator !== -1 || shouldBuild || shouldServe || options.includes("--cwd"))) {
+    throw new Error("--full runs its own steps and accepts only --label and --run-dir");
+  }
+  if (!full && !command.length && !shouldBuild) throw new Error("Usage: node tests/run_validation.cjs --full or [--label name] [--build] [--serve] -- command args");
   if (shouldServe && !command.length) throw new Error("--serve requires a test command");
+  label ??= full ? "full" : "validation";
   const context = run(label);
   const output = artifactDir("commands", label);
   console.error(`Test artifacts: ${context.root}`);
@@ -118,7 +143,7 @@ async function main() {
   process.on("SIGTERM", stop);
   let code = 1;
   try {
-    code = shouldBuild ? await build(output) : 0;
+    code = full ? await fullValidation(output) : shouldBuild ? await build(output) : 0;
     if (code === 0 && shouldServe) await serve();
     if (code === 0 && command.length) code = await execute(command[0], command.slice(1), cwd, output, "command");
   } finally {

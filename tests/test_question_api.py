@@ -26,6 +26,8 @@ def wait(client, job_id):
 @pytest.fixture
 def api(questions, monkeypatch):
     repo, marker, video = questions
+    # These tests exercise API routes independently of the desktop SPA fallback.
+    monkeypatch.setattr("classcue.desktop.frontend_host.mount_frontend", lambda *_: None)
     module = importlib.import_module("api.questions")
     settings = ProviderSettings(profile=ProviderProfile(model="fake-vision", base_url="https://model.example/v1"))
     monkeypatch.setattr(module, "load_provider_settings", lambda: settings)
