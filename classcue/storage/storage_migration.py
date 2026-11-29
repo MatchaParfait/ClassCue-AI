@@ -104,6 +104,9 @@ def plan_migration(project: Path, store, values: dict) -> dict:
         audio_cache_dir=values.get("audio_cache_dir"), video_library_dir=values.get("video_library_dir"),
     )
     new_logs = asr_storage.validate_directory(values["log_dir"])
+    asr_storage.validate_install_cache_boundary(
+        asset_roots={assets, new_assets, project}, directories=(root, audio, new_audio, new_logs),
+    )
     # Slide databases keep paths relative to slide_directory(), so binding or
     # moving the media root must carry the existing images along.
     slides = asr_storage.slide_directory(project, root)

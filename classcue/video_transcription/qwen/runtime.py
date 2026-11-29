@@ -43,8 +43,10 @@ def runtime_size() -> int:
 
 def clear_runtime() -> int:
     from classcue.storage.cleanup_progress import cleanup_directories
+    from classcue.storage.install_cache import install_cache_targets
     root = storage_root(ROOT) / ".runtime"
-    return cleanup_directories(root, [(ENVIRONMENT, "Qwen GPU 环境")],
+    targets = [(ENVIRONMENT, "Qwen GPU 环境"), *install_cache_targets(root, ["qwen"])]
+    return cleanup_directories(root, targets,
                                scope="Qwen 运行环境", locks=[root / "qwen-setup.lock"])
 
 
@@ -62,18 +64,23 @@ def _has_nvidia() -> bool:
 
 def install_runtime(progress: Progress | None = None) -> None:
     from filelock import FileLock, Timeout
+    from classcue.storage.install_cache import finish_installation
 
     ENVIRONMENT.parent.mkdir(parents=True, exist_ok=True)
     try:
         with FileLock(str(ENVIRONMENT.parent / "qwen-setup.lock"), timeout=0):
             if runtime_is_ready():
+                finish_installation(ENVIRONMENT.parent, "qwen")
                 return
             _install_runtime(progress)
+            finish_installation(ENVIRONMENT.parent, "qwen")
     except Timeout as exc:
         raise RuntimeError("Qwen 运行环境正在安装，请等待安装完成。") from exc
 
 
 def _install_runtime(progress: Progress | None) -> None:
+    from classcue.storage.install_cache import install_environment
+
     target = ENVIRONMENT.resolve()
     root = (storage_root(ROOT) / ".runtime").resolve()
     if target == root or not target.is_relative_to(root) or target != ENVIRONMENT.absolute():
@@ -83,7 +90,7 @@ def _install_runtime(progress: Progress | None) -> None:
     bundled_uv = ROOT / ".runtime" / "bin" / ("uv.exe" if os.name == "nt" else "uv")
     uv = str(bundled_uv) if bundled_uv.is_file() else shutil.which("uv")
     env = os.environ.copy()
-    env["UV_CACHE_DIR"] = str(storage_root(ROOT) / ".runtime" / "cache")
+    env.update(install_environment(ENVIRONMENT.parent, "qwen"))
     env["UV_PYTHON_INSTALL_DIR"] = str(ROOT / ".runtime" / "python")
     env["UV_HTTP_TIMEOUT"] = "300"
     env["PYTHONUTF8"] = "1"

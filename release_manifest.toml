@@ -96,6 +96,7 @@ files = [
     "api/upload_io.py",
     "classcue/recall_analysis/citation_matching.py",
     "classcue/storage/cleanup_progress.py",
+    "classcue/storage/install_cache.py",
     "classcue/core.py",
     "classcue/storage/database_lease.py",
     "classcue/ai_connection/deepseek.py",

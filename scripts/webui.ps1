@@ -25,5 +25,9 @@ if (-not $Python) {
     exit $LASTEXITCODE
 }
 
+if ($Action -ne "stop" -and (Test-Path -LiteralPath (Join-Path $ProjectRoot ".runtime\install-cache\bootstrap.verified"))) {
+    & (Join-Path $PSScriptRoot "bootstrap.ps1") -CleanupOnly
+}
+
 & $Python (Join-Path $PSScriptRoot "start_frontend.py") $Action
 exit $LASTEXITCODE

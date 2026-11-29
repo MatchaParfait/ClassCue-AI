@@ -43,8 +43,10 @@ def runtime_size() -> int:
 
 def clear_runtime() -> int:
     from classcue.storage.cleanup_progress import cleanup_directories
+    from classcue.storage.install_cache import install_cache_targets
     root = storage_root(ROOT) / ".runtime"
-    return cleanup_directories(root, [(ENVIRONMENT, "FireRed GPU 环境")],
+    targets = [(ENVIRONMENT, "FireRed GPU 环境"), *install_cache_targets(root, ["firered"])]
+    return cleanup_directories(root, targets,
                                scope="FireRed 运行环境", locks=[root / "firered-setup.lock"])
 
 
@@ -62,6 +64,7 @@ def _has_nvidia() -> bool:
 
 def install_runtime(progress: Progress | None = None) -> None:
     from filelock import FileLock, Timeout
+    from classcue.storage.install_cache import finish_installation
 
     require_firered_gpu(selected_firered_device())
     ENVIRONMENT.parent.mkdir(parents=True, exist_ok=True)
@@ -75,13 +78,17 @@ def install_runtime(progress: Progress | None = None) -> None:
                     and _has_nvidia()
                 )
                 if not needs_cuda:
+                    finish_installation(ENVIRONMENT.parent, "firered")
                     return
             _install_runtime(progress)
+            finish_installation(ENVIRONMENT.parent, "firered")
     except Timeout as exc:
         raise RuntimeError("FireRedASR2 运行环境正在安装，请等待安装完成。") from exc
 
 
 def _install_runtime(progress: Progress | None) -> None:
+    from classcue.storage.install_cache import install_environment
+
     target = ENVIRONMENT.resolve()
     root = (storage_root(ROOT) / ".runtime").resolve()
     if target == root or not target.is_relative_to(root) or target != ENVIRONMENT.absolute():
@@ -91,7 +98,7 @@ def _install_runtime(progress: Progress | None) -> None:
     bundled_uv = ROOT / ".runtime" / "bin" / ("uv.exe" if os.name == "nt" else "uv")
     uv = str(bundled_uv) if bundled_uv.is_file() else shutil.which("uv")
     env = os.environ.copy()
-    env["UV_CACHE_DIR"] = str(storage_root(ROOT) / ".runtime" / "cache")
+    env.update(install_environment(ENVIRONMENT.parent, "firered"))
     env["UV_PYTHON_INSTALL_DIR"] = str(ROOT / ".runtime" / "python")
     env["UV_HTTP_TIMEOUT"] = "300"
     env["PYTHONUTF8"] = "1"
@@ -123,6 +130,7 @@ def _install_runtime(progress: Progress | None) -> None:
          + ("print('FireRedASR2 runtime ready; CPU mode')" if cpu_selected else
             "print('FireRedASR2 runtime ready; CUDA:', torch.cuda.is_available())")],
     ]
+    (ENVIRONMENT / "ready.json").unlink(missing_ok=True)
     with log_path.open("a", encoding="utf-8") as log:
         for index, command in enumerate(commands):
             if progress:

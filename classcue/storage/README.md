@@ -11,6 +11,7 @@
 | [database_lease.py](database_lease.py) | 活动数据库租约。 |
 | [sqlite_connection.py](sqlite_connection.py) | SQLite 连接和关闭。 |
 | [cache_cleanup.py](cache_cleanup.py) | 扫描及清理可重建缓存。 |
+| [install_cache.py](install_cache.py) | 给每个安装目标分配独立临时目录，验证成功后回收本次依赖下载和解包文件。 |
 | [cleanup_progress.py](cleanup_progress.py) | 资源清理的进度和停止。 |
 
 ### 业务用例

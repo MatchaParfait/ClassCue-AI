@@ -11,6 +11,7 @@ import pytest
 
 from classcue.storage.cache_cleanup import CacheCleanup, DEFAULTS, cleanup_saved_transcript
 from classcue.core import TranscriptSegment
+from classcue.video_transcription.checkpoint_io import begin_checkpoint_run, report_completed_checkpoint
 from classcue.video_store import VideoStore
 
 
@@ -43,8 +44,8 @@ def library(tmp_path):
                            video=video, video_id=video_id, manager=manager)
 
 
-def task(library, *, status="completed", engine="qwen", saved=False, identity=HASH):
-    directory = library.audio / f"{engine}_jobs" / ("b" * 64)
+def task(library, *, status="completed", engine="qwen", saved=False, identity=HASH, job_id="b" * 64):
+    directory = library.audio / f"{engine}_jobs" / job_id
     write(directory / "manifest.json", {"identity": {"input_sha256": identity}})
     write(directory / "state.json", {"status": status})
     write(directory / "asr" / "chunk.json", {"text": "synthetic"})
@@ -67,21 +68,55 @@ def backup(directory, completed_at, *, status="complete"):
 
 def test_transcript_commit_cleans_audio_and_marks_completed_tasks(library):
     write(library.wav)
-    directory = task(library)
-    library.store.mark_transcribed(library.video_id, SEGMENTS, "qwen3-asr-1.7b")
+    directory = task(library, engine="firered")
+    checkpoint = begin_checkpoint_run(directory)
+    other_options = task(library, engine="firered", job_id="c" * 64)
+    begin_checkpoint_run(other_options)
+    other_engine = task(library, engine="qwen")
+    begin_checkpoint_run(other_engine)
+    write(directory / "inference.log")
+    library.store.mark_transcribed(library.video_id, SEGMENTS, "fireredasr2-aed", checkpoint=checkpoint)
     assert not library.wav.exists()
     assert not (directory / "timeline.wav").exists()
+    assert not (directory / "asr/chunk.json").exists()
+    assert not (directory / "inference.log").exists()
+    assert (directory / "manifest.json").is_file()
+    assert (directory / "state.json").is_file()
     assert (directory / "transcript-saved.json").is_file()
+    assert (other_options / "asr/chunk.json").is_file()
+    assert (other_engine / "asr/chunk.json").is_file()
+    assert library.manager.clean(["transcription"], mode="all")["files_deleted"] == 0
     assert library.video.is_file()
     assert library.store.get_segments(library.video_id)[0].text == "Synthetic lesson"
 
 
-def test_retranscription_uses_the_same_after_commit_cleanup(library):
+def test_retranscription_uses_the_same_after_commit_cleanup(library, monkeypatch):
+    from classcue.video_transcription import execution
+
     write(library.wav)
     directory = task(library)
-    library.store.replace_transcript_for_reanalysis(library.video_id, SEGMENTS, "qwen3-asr-1.7b")
+    checkpoint = begin_checkpoint_run(directory)
+
+    def transcribe(*_args, **_kwargs):
+        report_completed_checkpoint(checkpoint)
+        return SEGMENTS, 1000
+
+    monkeypatch.setattr(execution.media, "transcribe_video_audio", transcribe)
+    execution.retranscribe_video(library.store, library.video_id, "qwen3-asr-1.7b")
     assert not library.wav.exists()
     assert not (directory / "timeline.wav").exists()
+
+
+def test_previous_commit_cannot_clean_new_or_unpublished_worker_generation(library):
+    directory = task(library)
+    previous = begin_checkpoint_run(directory)
+    library.store.mark_transcribed(library.video_id, SEGMENTS, "qwen3-asr-1.7b", checkpoint=previous)
+    task(library)
+    begin_checkpoint_run(directory)
+    cleanup_saved_transcript(library.store, library.video_id, checkpoint=previous)
+    assert library.manager.clean(["transcription"], mode="all")["files_deleted"] == 0
+    assert (directory / "asr/chunk.json").is_file()
+    assert (directory / "timeline.wav").is_file()
 
 
 def test_commit_failure_never_deletes_resume_audio(library, monkeypatch):
@@ -96,11 +131,13 @@ def test_commit_failure_never_deletes_resume_audio(library, monkeypatch):
 
     write(library.wav)
     directory = task(library)
+    checkpoint = begin_checkpoint_run(directory)
     monkeypatch.setattr(storage, "ClosingConnection", RejectCommit)
     with pytest.raises(sqlite3.DatabaseError):
-        library.store.mark_transcribed(library.video_id, SEGMENTS, "synthetic")
+        library.store.mark_transcribed(library.video_id, SEGMENTS, "synthetic", checkpoint=checkpoint)
     assert library.wav.is_file()
     assert (directory / "timeline.wav").is_file()
+    assert (directory / "asr/chunk.json").is_file()
     assert not (directory / "transcript-saved.json").exists()
 
 

@@ -9,6 +9,7 @@ import hashlib
 import json
 import mimetypes
 from pathlib import Path
+import re
 from threading import Event, RLock, Thread
 import time
 from uuid import uuid4
@@ -327,6 +328,7 @@ class TransferManager:
                     raise ValueError("任务已结束")
                 task["pending_cancel"] = True
                 self._cancel_local(task)
+                return self.public_task(task)
             else:
                 raise ValueError("未知传输操作")
             self.journal.save(task)
@@ -336,15 +338,17 @@ class TransferManager:
         task["state"] = "cancelled"
         task["pending_cleanup"] = True
         self.journal.save(task)
+        self._finish_local_cleanup(task)
 
     def tick(self):
         with self.lock:
+            tasks = [task for task in self.journal.send_tasks() if self._owns_task(task)]
+            for task in tasks:
+                self._finish_local_cleanup(task)
             self.scan()
             self._pair_responses()
             self.sync.tick(self.devices_cache)
-            for task in self.journal.send_tasks():
-                if not self._owns_task(task):
-                    continue
+            for task in tasks:
                 device = next((row for row in self.devices_cache if row.get("peer_id") == task["peer_id"] and row.get("paired")), None)
                 if device is None:
                     continue
@@ -380,6 +384,7 @@ class TransferManager:
                     task["error"] = str(error)[:500]
                     task["state"] = "failed"
                 self.journal.save(task)
+                self._finish_local_cleanup(task)
 
     def _send(self, task):
         device = task["device_id"]
@@ -410,7 +415,7 @@ class TransferManager:
         if not decision:
             return
         if not decision["data"].get("accepted"):
-            task["state"] = "cancelled"
+            self._cancel_local(task)
             return
         task["decision"] = decision["data"]
         choices = {item["id"]: item for item in decision["data"]["items"]}
@@ -467,6 +472,40 @@ class TransferManager:
                 task["last_block"] = stem
                 return
 
+    def _finish_local_cleanup(self, task):
+        if (task["state"] not in {"completed", "cancelled"}
+                or not task.get("pending_local_cleanup", task.get("pending_cleanup"))):
+            return
+        try:
+            self._cleanup_local_packages(task)
+        except OSError:
+            # A locked local file must not prevent cancellation or cleanup on the tablet.
+            if not task.get("pending_local_cleanup"):
+                task["pending_local_cleanup"] = True
+                self.journal.save(task)
+            return
+        task["pending_local_cleanup"] = False
+        self.journal.save(task)
+
+    def _cleanup_local_packages(self, task):
+        directory = self.journal.directory / "tasks" / task["id"]
+        root = Path(self.journal.directory).absolute()
+        directory = directory.absolute()
+        if (directory.parent != root / "tasks"
+                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", task["id"])):
+            raise OSError("USB 传输缓存目录无效")
+        if directory.resolve() != directory:
+            raise OSError("USB 传输缓存目录不能经过链接")
+        for item in task["offer"]["items"]:
+            name = item["id"]
+            if not re.fullmatch(r"[a-f0-9]{64}", name):
+                raise OSError("USB 学习包编号无效")
+            (directory / f"{name}.studyshare").unlink(missing_ok=True)
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
     def _cleanup_shared(self, task):
         allowed = {
             "chunks": {f"{item['id']}.{block['index']:06d}{suffix}"
@@ -484,7 +523,5 @@ class TransferManager:
             for child in children:
                 if not child.get("folder") and child["name"] in names:
                     self.transport.delete(task["device_id"], f"{path}/{child['name']}")
-        for item in task["offer"]["items"]:
-            (self.journal.directory / "tasks" / task["id"] / f"{item['id']}.studyshare").unlink(missing_ok=True)
         task["pending_cleanup"] = False
         self.journal.save(task)

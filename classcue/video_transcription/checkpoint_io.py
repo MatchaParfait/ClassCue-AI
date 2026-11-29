@@ -3,13 +3,49 @@
 持久读取、写入和校验可恢复任务的数据。
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from classcue.video_processing.control import ProcessingCancelled
+
+
+CHECKPOINT_RUN_RECORD = "checkpoint-run.json"
+_CHECKPOINTS = ContextVar("saved_transcript_checkpoints", default=None)
+
+
+@dataclass(frozen=True)
+class TranscriptCheckpoint:
+    directory: Path
+    generation: str
+
+
+@contextmanager
+def capture_transcript_checkpoints():
+    checkpoints = []
+    token = _CHECKPOINTS.set(checkpoints)
+    try:
+        yield checkpoints
+    finally:
+        _CHECKPOINTS.reset(token)
+
+
+def begin_checkpoint_run(directory):
+    """While holding run.lock, invalidate the previous approval before writing files."""
+    checkpoint = TranscriptCheckpoint(Path(directory), uuid4().hex)
+    atomic_json(checkpoint.directory / CHECKPOINT_RUN_RECORD, {"generation": checkpoint.generation})
+    return checkpoint
+
+
+def report_completed_checkpoint(checkpoint):
+    if (checkpoints := _CHECKPOINTS.get()) is not None:
+        checkpoints.append(checkpoint)
 
 
 def digest(value):

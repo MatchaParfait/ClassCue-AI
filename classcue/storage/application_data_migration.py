@@ -84,7 +84,7 @@ def plan(project, database, destination):
         asr_storage.video_directory(project, database.parent),
         asr_storage.audio_directory(project, database.parent),
         transfer_directory,
-        assets / "models", assets / ".runtime", project / ".venv", project / ".git",
+        assets / "models", assets / ".runtime", project / ".runtime", project / ".venv", project / ".git",
         project / "frontend", project / "scripts", asr_storage.log_directory(project),
         project / "data" / "asr_storage.json",
     ]

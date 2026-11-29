@@ -12,6 +12,7 @@ from classcue.video_transcription.models import get_model, selected_model_id
 from classcue.core import TranscriptSegment
 from classcue.diagnostics import get_logger, log_exception
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
+from classcue.video_transcription.checkpoint_io import capture_transcript_checkpoints
 from classcue.video_transcription.transcriber import asr_session
 from classcue.video_store import VideoStore
 from classcue.video_transcription import media
@@ -48,25 +49,27 @@ def _transcribe_and_save(
     expected_input: dict | None = None,
 ) -> TranscriptResult:
     started = time.perf_counter()
-    segments, _duration = media.transcribe_video_audio(
-        Path(video["video_path"]), media.audio_path(store, video), progress=progress, asr_model_id=model_id,
-        should_stop=should_stop,
-        **({"qwen_options": qwen_options} if qwen_options is not None else {}),
-    )
+    with capture_transcript_checkpoints() as checkpoints:
+        segments, _duration = media.transcribe_video_audio(
+            Path(video["video_path"]), media.audio_path(store, video), progress=progress, asr_model_id=model_id,
+            should_stop=should_stop,
+            **({"qwen_options": qwen_options} if qwen_options is not None else {}),
+        )
     if not keep_completed_on_stop and should_stop and should_stop():
         raise ProcessingCancelled("用户已请求停止转写")
     if not segments:
         raise ValueError(empty_error)
+    checkpoint = {"checkpoint": checkpoints[0]} if len(checkpoints) == 1 else {}
     elapsed = time.perf_counter() - started
     if replace:
         if batch_origin is None:
-            store.replace_transcript_for_reanalysis(video["id"], segments, model_id)
+            store.replace_transcript_for_reanalysis(video["id"], segments, model_id, **checkpoint)
         else:
             store.replace_transcript_for_reanalysis(
-                video["id"], segments, model_id, batch_origin=batch_origin, expected_input=expected_input,
+                video["id"], segments, model_id, batch_origin=batch_origin, expected_input=expected_input, **checkpoint,
             )
     else:
-        store.mark_transcribed(video["id"], segments, model_id)
+        store.mark_transcribed(video["id"], segments, model_id, **checkpoint)
     try:
         store.record_transcription_metrics(video["id"], elapsed)
     except Exception as exc:

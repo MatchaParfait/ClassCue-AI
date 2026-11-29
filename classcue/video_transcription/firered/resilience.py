@@ -21,7 +21,8 @@ import wave
 from classcue.core import TranscriptSegment
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_transcription.checkpoint_io import (
-    atomic_json, digest, file_digest, model_identity, read_json,
+    atomic_json, begin_checkpoint_run, digest, file_digest, model_identity, read_json,
+    report_completed_checkpoint,
 )
 from classcue.video_transcription.hardware import capacity_at_least, classify_error, installed_ram_mib
 from classcue.video_transcription.subtitle_timing import validate_segments
@@ -418,6 +419,7 @@ def run_firered(input_path, cache_root, paths, *, progress=None, should_stop=Non
         directory, identity, job_id, _, decoder = _prepare_job(
             Path(input_path), cache_root, paths, hardware, progress, should_stop)
     with FileLock(str(directory / "run.lock"), timeout=0):
+        checkpoint = begin_checkpoint_run(directory)
         manifest = checked_document(directory / "manifest.json", job_id)
         checkpoints = FireRedCheckpoints(directory, job_id, (manifest or {}).get("total_samples", 0))
         timeline = directory / "timeline.wav"
@@ -459,6 +461,7 @@ def run_firered(input_path, cache_root, paths, *, progress=None, should_stop=Non
                 timeline.unlink(missing_ok=True)
             except OSError as error:
                 logging.getLogger(__name__).warning("FireRed WAV cleanup deferred: %s", error)
+            report_completed_checkpoint(checkpoint)
             return result
         except (MemoryError, OSError) as error:
             if classify_error(error) == "system_memory":

@@ -158,6 +158,14 @@ def test_semantic_environments_are_protected_migration_destinations(library, run
             **f.values, "audio_cache_dir": str(f.model.parents[3] / ".runtime" / runtime / nested)})
 
 
+@pytest.mark.parametrize("setting", ["audio_cache_dir", "log_dir"])
+def test_install_cache_cannot_be_used_for_library_storage(library, setting):
+    f = library
+    destination = Path(f.values["asr_storage_root"]) / ".runtime" / "install-cache" / "qwen"
+    with pytest.raises(ValueError, match="依赖安装临时目录"):
+        migration.plan_migration(f.project, f.store, {**f.values, setting: str(destination)})
+
+
 def test_conflicting_semantic_selection_preserves_both_choices_and_original_settings(library):
     f = library
     source = f.model.parents[3] / ".runtime" / "semantic-search-selection.json"

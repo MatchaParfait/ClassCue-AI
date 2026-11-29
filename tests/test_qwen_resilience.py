@@ -349,10 +349,11 @@ def test_queue_hardware_snapshot_is_per_start_not_per_file(job, monkeypatch):
 
     def prepare(_input, root, _paths, options, *_args):
         assert options.chunk_seconds == 90
-        return Path(root) / "job", manifest
+        return Path(root) / "job", manifest["identity"], manifest["job_id"]
 
     monkeypatch.setattr(qr, "native_hardware", hardware)
     monkeypatch.setattr(qr, "prepare_job", prepare)
+    monkeypatch.setattr(qr, "_prepare_audio", lambda target, *_args: (target, manifest))
     with qr.qwen_queue():
         qr.run_qwen("unused.mp4", directory / "one", {}, attempt_runner=successful)
         qr.run_qwen("unused.mp4", directory / "two", {}, attempt_runner=successful)
@@ -360,6 +361,44 @@ def test_queue_hardware_snapshot_is_per_start_not_per_file(job, monkeypatch):
     with qr.qwen_queue():
         qr.run_qwen("unused.mp4", directory / "three", {}, attempt_runner=successful)
     assert len(snapshots) == 2
+
+
+def test_run_locks_checkpoint_continuously_from_preparation_to_inference(job, monkeypatch):
+    import filelock
+    from filelock import FileLock, Timeout
+    from classcue.video_transcription.checkpoint_io import capture_transcript_checkpoints
+
+    directory, manifest, _ = job
+    monkeypatch.setattr(qr, "prepare_job", lambda *_args: (directory, manifest["identity"], manifest["job_id"]))
+    entered = []
+
+    def assert_worker_lock(stage):
+        with pytest.raises(Timeout):
+            with FileLock(str(directory / "run.lock"), timeout=0):
+                pytest.fail("another worker can enter before the checkpoint is done")
+        entered.append(stage)
+
+    class ObservePrepareLock(FileLock):
+        def __exit__(self, *args):
+            super().__exit__(*args)
+            if Path(self.lock_file).name == "prepare.lock":
+                assert_worker_lock("handoff")
+
+    def prepare(*_args):
+        assert_worker_lock("prepare")
+        return directory, manifest
+
+    def run(*_args, **_kwargs):
+        assert_worker_lock("run")
+        return [], 0
+
+    monkeypatch.setattr(qr, "_prepare_audio", prepare)
+    monkeypatch.setattr(qr, "run_prepared", run)
+    monkeypatch.setattr(filelock, "FileLock", ObservePrepareLock)
+    with capture_transcript_checkpoints() as completed:
+        qr.run_qwen("unused.mp4", directory.parent, {}, options=qr.QwenOptions(mode="low-resource"))
+    assert entered == ["prepare", "handoff", "run"]
+    assert len(completed) == 1 and completed[0].directory == directory
 
 
 def test_load_profile_and_modes_validate():

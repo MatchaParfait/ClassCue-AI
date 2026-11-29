@@ -20,6 +20,8 @@ from filelock import FileLock, Timeout
 from classcue.storage import directories as asr_storage
 from classcue.storage.cleanup_progress import CleanupProgress
 from classcue.library_edit.windows_recycle import write_recycle_record
+from classcue.paths import PROJECT_ROOT
+from classcue.video_transcription.checkpoint_io import CHECKPOINT_RUN_RECORD
 
 
 DAY = 86400
@@ -35,6 +37,7 @@ DEFAULTS = {"enabled": True, "interval_days": 7, "retention_days": 30,
 _HEX = re.compile(r"[a-f0-9]{64}")
 _LOG = re.compile(r"(?:backend-\d+|api|launcher|[\w-]+-worker|[\w-]+-install)\.log(?:\.\d+)?")
 _TASK_FILES = {".json", ".wav", ".log", ".tmp"}
+_TASK_RECORDS = {"manifest.json", "state.json", "transcript-saved.json", CHECKPOINT_RUN_RECORD}
 LOGGER = logging.getLogger(__name__)
 
 
@@ -87,11 +90,18 @@ def completed_task(directory, content_hash=None):
             and (identity.get("input_sha256") or identity.get("source_sha256")) == content_hash)
 
 
-def cleanup_saved_transcript(store, video_id):
+def _completed_task_artifacts(directory):
+    for path in files_under(directory):
+        if path.suffix.lower() in _TASK_FILES and path.name not in _TASK_RECORDS:
+            yield path
+
+
+def cleanup_saved_transcript(store, video_id, *, checkpoint=None):
     """Run only after a successful transcript commit; cleanup cannot fail that commit."""
     try:
         row = store.get_video(video_id)
-        if (row is None or not store.has_transcript(video_id)
+        if (row is None or row["status"] not in {"transcribed", "review_ready"}
+                or not store.has_transcript(video_id)
                 or not Path(row["video_path"]).is_file()):
             return
         audio = Path(row["audio_path"]).absolute()
@@ -100,29 +110,43 @@ def cleanup_saved_transcript(store, video_id):
         if (_HEX.fullmatch(content_hash) and audio.name == f"{content_hash}.wav"
                 and safe(audio, root)):
             audio.unlink(missing_ok=True)
-        for engine in ("qwen", "firered"):
-            jobs = root / f"{engine}_jobs"
-            if not safe(jobs, root) or not jobs.is_dir():
-                continue
-            with FileLock(str(jobs / "prepare.lock"), timeout=0):
-                for directory in jobs.iterdir():
-                    if (not safe(directory, jobs) or not directory.is_dir()
-                            or not completed_task(directory, content_hash)):
-                        continue
-                    with FileLock(str(directory / "run.lock"), timeout=0):
-                        if not completed_task(directory, content_hash):
-                            continue
-                        # The marker distinguishes persisted subtitles from a worker
-                        # result that has not yet committed to the library database.
-                        write_recycle_record(directory / "transcript-saved.json", {
-                            "database": str(store.path.absolute()), "video_id": video_id,
-                            "content_hash": content_hash, "saved_at": time.time(),
-                        })
-                        for path in files_under(directory):
-                            if path.suffix.lower() == ".wav":
-                                path.unlink(missing_ok=True)
+        if checkpoint is not None:
+            _finish_completed_task(checkpoint, store, video_id, content_hash, root)
     except Exception:
         LOGGER.warning("Transcript cache cleanup deferred", exc_info=True)
+
+
+def _finish_completed_task(checkpoint, store, video_id, content_hash, audio_root):
+    directory = checkpoint.directory.absolute()
+    jobs = directory.parent
+    if jobs.parent != audio_root:
+        configured = asr_storage.configured_audio_directory(PROJECT_ROOT, store.path.parent)
+        if configured is None or configured.absolute() != jobs.parent:
+            return
+        audio_root = configured.absolute()
+    if (jobs.name not in {"qwen_jobs", "firered_jobs"} or not safe(directory, audio_root)
+            or not directory.is_dir() or not _HEX.fullmatch(directory.name)):
+        return
+    with FileLock(str(directory / "run.lock"), timeout=0):
+        if (not completed_task(directory, content_hash)
+                or document(directory / CHECKPOINT_RUN_RECORD).get("generation") != checkpoint.generation):
+            return
+        row = store.get_video(video_id)
+        if (row is None or row["status"] not in {"transcribed", "review_ready"}
+                or row["content_hash"] != content_hash or not Path(row["video_path"]).is_file()
+                or not store.has_transcript(video_id)):
+            return
+        # The marker distinguishes this committed generation from a newer
+        # worker result for the same video whose subtitles were not saved.
+        write_recycle_record(directory / "transcript-saved.json", {
+            "database": str(store.path.absolute()), "video_id": video_id,
+            "content_hash": content_hash, "saved_at": time.time(), "generation": checkpoint.generation,
+        })
+        for path in _completed_task_artifacts(directory):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.warning("Transcript artifact cleanup deferred", exc_info=True)
 
 
 @dataclass(frozen=True)
@@ -181,6 +205,11 @@ class CacheCleanup:
 
     def _task_is_saved(self, directory):
         marker = document(directory / "transcript-saved.json")
+        run_record = directory / CHECKPOINT_RUN_RECORD
+        if run_record.exists() or run_record.is_symlink():
+            generation = document(run_record).get("generation")
+            if not isinstance(generation, str) or not generation or generation != marker.get("generation"):
+                return False
         if not (directory / "transcript-saved.json").exists():
             identity = document(directory / "manifest.json").get("identity", {})
             if not isinstance(identity, dict):
@@ -297,10 +326,8 @@ class CacheCleanup:
                     except OSError:
                         continue
                 expired = mode == "all" or saved_at <= cutoff
-                for path in files_under(directory):
-                    if (path.suffix.lower() in _TASK_FILES
-                            and path.name not in {"manifest.json", "state.json", "transcript-saved.json"}):
-                        add("transcription", path, root, eligible=expired, lock=directory / "run.lock")
+                for path in _completed_task_artifacts(directory):
+                    add("transcription", path, root, eligible=expired, lock=directory / "run.lock")
         for path in files_under(logs):
             if not _LOG.fullmatch(path.name) or path.name.startswith(f"backend-{os.getpid()}.log"):
                 continue

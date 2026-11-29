@@ -93,6 +93,7 @@ def require_cuda():
 def install_runtime(progress=None, *, device="cpu"):
     global _CUDA_CACHE
     from filelock import FileLock
+    from classcue.storage.install_cache import finish_installation, install_environment
 
     directory = runtime_directory(device)
     root = RUNTIME_ROOT.resolve()
@@ -101,6 +102,7 @@ def install_runtime(progress=None, *, device="cpu"):
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(str(root / f"dolphin-{device}-setup.lock"), timeout=0):
         if runtime_is_ready(device):
+            finish_installation(root, f"dolphin-{device}")
             return
         with FileLock(str(root / "dolphin-source-setup.lock"), timeout=0):
             SOURCE.parent.mkdir(parents=True, exist_ok=True)
@@ -137,9 +139,7 @@ def install_runtime(progress=None, *, device="cpu"):
                 if device == "gpu" else "assert torch.version.cuda is None; assert not torch.cuda.is_available()")],
         ]
         env = {**os.environ, "PYTHONUTF8": "1", "PIP_DEFAULT_TIMEOUT": "300",
-               "PIP_CACHE_DIR": str(root / "cache" / "pip"), "TMP": str(root / "tmp"),
-               "TEMP": str(root / "tmp")}
-        (root / "tmp").mkdir(exist_ok=True)
+               **install_environment(root, f"dolphin-{device}")}
         if device == "cpu":
             env["CUDA_VISIBLE_DEVICES"] = ""
         log_path = log_directory(ROOT) / f"dolphin-{device}-install.log"
@@ -155,6 +155,7 @@ def install_runtime(progress=None, *, device="cpu"):
                 if result.returncode:
                     raise RuntimeError(f"Dolphin runtime preparation failed; see {log_path}")
         (directory / "ready.json").write_text(json.dumps({"version": RUNTIME_VERSION, "device": device}), encoding="utf-8")
+        finish_installation(root, f"dolphin-{device}")
         _CUDA_CACHE = None
 
 
@@ -184,8 +185,10 @@ def prepare_weights(progress=None):
 def clear_runtime(device=None):
     global _CUDA_CACHE
     from classcue.storage.cleanup_progress import cleanup_directories
+    from classcue.storage.install_cache import install_cache_targets
     devices = ("cpu", "gpu") if device is None else (device,)
     targets = [(runtime_directory(item), f"Dolphin {item.upper()} 环境") for item in devices]
+    targets += install_cache_targets(RUNTIME_ROOT, [f"dolphin-{item}" for item in devices])
     try:
         return cleanup_directories(RUNTIME_ROOT, targets, scope="Dolphin 运行环境",
                                    locks=[RUNTIME_ROOT / f"dolphin-{item}-setup.lock" for item in devices])

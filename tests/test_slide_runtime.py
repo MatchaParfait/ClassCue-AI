@@ -182,14 +182,11 @@ def test_cancelled_gpu_removal_invalidates_ready_state_and_can_be_retried(resour
     assert not resources.gpu.exists() and not resources.cache.exists()
 
 
-def test_ppt_uses_private_caches_instead_of_shared_asr_downloads(resources, monkeypatch):
-    monkeypatch.setenv("UV_CACHE_DIR", str(resources.other / "shared-uv"))
-    monkeypatch.setenv("PIP_CACHE_DIR", str(resources.other / "shared-pip"))
+def test_ppt_uses_private_compute_caches(resources, monkeypatch):
     monkeypatch.setenv("CUDA_CACHE_PATH", str(resources.other / "shared-cuda"))
     env = runtime._environment()
-    for name in ("UV_CACHE_DIR", "PIP_CACHE_DIR", "CUDA_CACHE_PATH", "TORCH_HOME", "TORCH_EXTENSIONS_DIR"):
+    for name in ("CUDA_CACHE_PATH", "TORCH_HOME", "TORCH_EXTENSIONS_DIR"):
         assert Path(env[name]).is_relative_to(resources.cache)
-    assert not (resources.other / "shared-uv").exists()
 
 
 def test_resource_api_reports_cached_sizes_and_refreshes_after_cleanup(resources, tmp_path, monkeypatch):
@@ -216,6 +213,32 @@ def test_resource_api_reports_cached_sizes_and_refreshes_after_cleanup(resources
         assert client.get("/api/slides/resources").json()["download_cache_size_bytes"] == 0
         assert (resources.other / "keep.dll").is_file()
         assert client.post("/api/slides/cache/cleanup", json={"scope": "cpu"}).status_code == 422
+
+
+def test_failed_ppt_install_cache_is_visible_and_can_be_cleared(resources, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+    from classcue.storage.install_cache import install_environment
+
+    _, store, _video_id, _root = registered_video(tmp_path)
+    monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path)
+    (resources.gpu / "ready.json").unlink()
+    installer_env = install_environment(resources.root, "slides-gpu")
+    pending = Path(installer_env["UV_CACHE_DIR"]) / "partial-wheel"
+    pending.write_bytes(b"unfinished install")
+    download_bytes = runtime.resource_size(resources.cache) + pending.stat().st_size
+    assert not runtime.installer_cleanup_pending()
+    with TestClient(api_main.create_app(store)) as client:
+        first = client.get("/api/slides/resources").json()
+        assert first["download_cache_size_bytes"] == download_bytes
+        response = client.post("/api/slides/cache/cleanup", json={"scope": "downloads"})
+        assert response.status_code == 202
+        job = wait_slide_job(client, response.json()["job_id"])
+        assert job["status"] == "completed", job
+        assert job["cleanup"]["bytes_deleted"] >= download_bytes
+        assert client.get("/api/slides/resources").json()["download_cache_size_bytes"] == 0
+    assert not pending.exists()
+    assert (resources.gpu / "torch.dll").is_file()
 
 
 def test_resource_api_persists_counts_when_stopped_after_unlink(resources, tmp_path, monkeypatch):
@@ -841,7 +864,8 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
     wheel.write_bytes(b"known installer")
     other_wheel = wheel.with_name("other-package.whl")
     other_wheel.write_bytes(b"keep other installer")
-    monkeypatch.setattr(runtime, "_environment", lambda: {})
+    monkeypatch.setenv("UV_CACHE_DIR", str(resources.other / "shared-uv"))
+    scratch = resources.gpu.parent / "install-cache" / "slides-gpu"
     monkeypatch.setattr(runtime, "log_directory", lambda *_: resources.root / "logs")
     monkeypatch.setattr(runtime, "_detect_gpu", lambda: "Synthetic GPU")
     monkeypatch.setattr(runtime, "_probe_cuda", lambda: "Synthetic GPU")
@@ -849,12 +873,16 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
 
     def run(command, **kwargs):
         calls.append(command)
+        local_cache = Path(kwargs["env"]["UV_CACHE_DIR"])
+        assert local_cache == scratch / "uv"
         if "--probe" in command:
             assert cache_file.exists() and wheel.exists(), "Keep downloads until verification succeeds"
+            assert (local_cache / "pending").is_file()
             if outcome == "cancelled":
                 raise ProcessingCancelled("probe stopped")
             kwargs["stdout"].write(runtime.PREFIX + json.dumps({"event": "ready", "gpu_name": "Synthetic GPU"}))
             return SimpleNamespace(returncode=1 if outcome == "probe_failed" else 0)
+        (local_cache / "pending").write_bytes(b"synthetic install")
         return SimpleNamespace(returncode=1 if outcome == "install_failed" else 0)
 
     monkeypatch.setattr(preparation_progress, "run_logged", run)
@@ -871,6 +899,8 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
         assert runtime.acceleration_status()["ready"]
         assert ("未能清理" in message) is (outcome == "cleanup_failed")
     cleaned = outcome == "success"
+    assert scratch.exists() is not cleaned
+    assert not (resources.other / "shared-uv").exists()
     assert cache_file.exists() is not cleaned
     assert pip_cache.exists() is not cleaned
     assert wheel.exists() is not cleaned

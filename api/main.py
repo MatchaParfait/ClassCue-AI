@@ -1238,8 +1238,15 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 log_exception(LOGGER, "Path picker reaper failed", exc=exc)
 
     async def maintain_caches():
+        from filelock import Timeout
+        from classcue.updates.install import cleanup_completed_install
+
         initial = True
         while True:
+            try:
+                await asyncio.to_thread(cleanup_completed_install, update_center, VERSION)
+            except (OSError, Timeout, ValueError) as exc:
+                log_exception(LOGGER, "Completed update artifact cleanup deferred", exc=exc)
             try:
                 await asyncio.to_thread(schedule_cache_cleanup, installers_only=initial)
             except RuntimeError:

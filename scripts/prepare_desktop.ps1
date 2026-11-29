@@ -15,6 +15,8 @@ if (-not $Ready) {
     & (Join-Path $PSScriptRoot "bootstrap.ps1") -Desktop -PrepareOnly
     if ($LASTEXITCODE -ne 0) { throw "Desktop Python setup failed." }
     $Python = Join-Path $ProjectRoot ".runtime\venv\Scripts\python.exe"
+} elseif (Test-Path -LiteralPath (Join-Path $ProjectRoot ".runtime\install-cache\bootstrap.verified")) {
+    & (Join-Path $PSScriptRoot "bootstrap.ps1") -CleanupOnly
 }
 $Journal = Join-Path $ProjectRoot ".runtime\updates\transaction.json"
 $Recovery = $null

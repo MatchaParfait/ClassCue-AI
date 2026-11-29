@@ -3,6 +3,7 @@
 import json
 from contextlib import contextmanager
 import os
+from pathlib import Path
 import subprocess
 
 import httpx
@@ -84,6 +85,31 @@ def test_download_estimates_account_for_shared_weights_prepared_runtime_and_loca
     wheel.touch()
     assert embeddings.model_status()["download_estimates"]["runtimes"]["cpu"] == \
         embeddings.DEPENDENCIES_DOWNLOAD_BYTES
+
+
+def test_failed_install_downloads_are_visible_and_removed_with_their_runtime(storage):
+    from classcue.storage.install_cache import install_environment
+
+    def partial_install(device):
+        env = install_environment(storage / ".runtime", f"semantic-search-{device}")
+        path = Path(env["UV_CACHE_DIR"]) / "partial-wheel"
+        path.write_bytes(f"synthetic {device} package".encode())
+        return path
+
+    cpu, cuda = (partial_install(device) for device in ("cpu", "cuda"))
+    inventory = embeddings.cache_inventory()["runtimes"]
+    assert embeddings.model_status()["cache_present"]
+    for device, cache in (("cpu", cpu), ("cuda", cuda)):
+        assert inventory[device]["bytes"] >= cache.stat().st_size
+        assert inventory[device]["present"] and not inventory[device]["ready"]
+
+    embeddings.cleanup_model(target="cpu")
+    assert not cpu.exists()
+    assert cuda.is_file()
+    assert embeddings.cache_inventory()["runtimes"]["cpu"]["bytes"] == 0
+    embeddings.cleanup_model()
+    assert not cuda.exists()
+    assert not embeddings.model_status()["cache_present"]
 
 
 def test_legacy_gpu_is_preserved_and_cpu_uses_its_own_environment(storage):

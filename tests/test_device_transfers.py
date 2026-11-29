@@ -204,6 +204,7 @@ def test_sender_reuses_pad_video_and_sends_study_payload(tmp_path):
     decision = {"accepted": True, "items": [{"id": item["id"], "action": "receive", "need_video": False}],
                 "target_folder_id": None}
     task_path = f"tasks/{task_id}"
+    local_package = local.journal.directory / task_path / f"{item['id']}.studyshare"
     transport.write("synthetic", f"{task_path}/decision.json",
                     wire.envelope(remote_key, "decision", task_id, local.peer_id, decision))
     local.tick()
@@ -218,6 +219,41 @@ def test_sender_reuses_pad_video_and_sends_study_payload(tmp_path):
     local.tick()
     assert local.journal.send_task(task_id)["state"] == "completed"
     assert local.journal.send_task(task_id)["transferred_bytes"] == 0
+    assert not local_package.exists()
+
+
+def test_cancel_continues_on_usb_when_local_package_is_locked(tmp_path, monkeypatch):
+    local, _, video_id, transport, _ = paired_transfer(tmp_path)
+    task_id = local.create_send("synthetic", video_ids=[video_id])["id"]
+    task = local.journal.send_task(task_id)
+    item = task["offer"]["items"][0]
+    package = local.journal.directory / "tasks" / task_id / f"{item['id']}.studyshare"
+    remote_package_path = f"tasks/{task_id}/studies/{item['id']}.studyshare"
+    transport.write("synthetic", remote_package_path, b"synthetic package")
+
+    def locked(_):
+        raise PermissionError("synthetic lock on local package")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(local, "_cleanup_local_packages", locked)
+        local.control(task_id, "cancel")
+        local.tick()
+    task = local.journal.send_task(task_id)
+    assert task["pending_local_cleanup"]
+    assert not task["pending_cancel"]
+    assert not task["pending_cleanup"]
+    assert package.is_file()
+    assert not transport._path(remote_package_path).exists()
+    assert transport._path(f"tasks/{task_id}/cancel.json").is_file()
+
+    def disconnected():
+        raise OSError("synthetic WPD enumeration failure")
+
+    monkeypatch.setattr(transport, "devices", disconnected)
+    with pytest.raises(OSError, match="WPD enumeration"):
+        local.tick()
+    assert not package.exists()
+    assert not local.journal.send_task(task_id)["pending_local_cleanup"]
 
 
 def test_incoming_course_and_legacy_journal_stay_inactive(tmp_path):

@@ -193,6 +193,13 @@ def validate_video_directory(videos: Path, *temporary_directories: Path) -> None
             raise ValueError("视频库目录必须与缓存、模型、运行环境和日志目录分开")
 
 
+def validate_install_cache_boundary(*, asset_roots, directories):
+    for root in asset_roots:
+        cache = root / ".runtime" / "install-cache"
+        if any(path.is_relative_to(cache) for path in directories):
+            raise ValueError("数据和日志目录必须与依赖安装临时目录分开")
+
+
 def log_directory(project_root: Path) -> Path:
     value = read_configuration(project_root).get("log_dir")
     return validate_directory(value) if value is not None else project_root / ".runtime" / "logs"
@@ -212,6 +219,8 @@ def save_directories(project_root: Path, data_root: Path, *,
         video_library_dir=video_library_dir, audio_cache_dir=audio_cache_dir,
     )
     logs = validate_directory(log_dir)
+    validate_install_cache_boundary(asset_roots={project_root, assets, storage_root(project_root)},
+                                    directories=(data_root, audio, logs))
     validate_video_directory(videos, audio, logs, assets / "models" / "asr", assets / ".runtime",
                              project_root / ".runtime")
     for directory in (assets, audio, logs, videos):

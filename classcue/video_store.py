@@ -11,7 +11,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from classcue.core import TranscriptSegment, TriggerMatch, format_time
 from classcue.storage.sqlite_connection import ClosingConnection
@@ -19,6 +19,9 @@ from classcue.library_search.literal import initialize_subtitle_search, search_s
 from classcue.library_edit.legacy_search import initialize_legacy_search_history
 from classcue.course_identity import initialize as initialize_course_identity
 from classcue.library_edit.history import LibraryEdits
+
+if TYPE_CHECKING:
+    from classcue.video_transcription.checkpoint_io import TranscriptCheckpoint
 
 _manual_import = ContextVar("manual_library_import", default=None)
 
@@ -1266,7 +1269,8 @@ class VideoStore:
             )
 
     def mark_transcribed(
-        self, video_id: int, segments: list[TranscriptSegment], model_id: str = ""
+        self, video_id: int, segments: list[TranscriptSegment], model_id: str = "", *,
+        checkpoint: TranscriptCheckpoint | None = None,
     ) -> None:
         with self.connect() as connection:
             from classcue.device_exchange.study_sync import require_unlinked
@@ -1282,7 +1286,7 @@ class VideoStore:
                 (model_id, video_id),
             )
         from classcue.storage.cache_cleanup import cleanup_saved_transcript
-        cleanup_saved_transcript(self, video_id)
+        cleanup_saved_transcript(self, video_id, checkpoint=checkpoint)
 
     def claim_retranscription(self, video_id: int) -> bool:
         with self.connect() as connection:
@@ -1369,6 +1373,7 @@ class VideoStore:
     def replace_transcript_for_reanalysis(
         self, video_id: int, segments: list[TranscriptSegment], model_id: str, *,
         batch_origin: str | None = None, expected_input: dict | None = None,
+        checkpoint: TranscriptCheckpoint | None = None,
     ) -> None:
         with self.connect() as connection:
             from classcue.device_exchange.study_sync import require_unlinked
@@ -1402,7 +1407,7 @@ class VideoStore:
                     (batch_origin, video_id, json.dumps(published)),
                 )
         from classcue.storage.cache_cleanup import cleanup_saved_transcript
-        cleanup_saved_transcript(self, video_id)
+        cleanup_saved_transcript(self, video_id, checkpoint=checkpoint)
 
     def get_segments(self, video_id: int) -> list[TranscriptSegment]:
         with self.connect() as connection:

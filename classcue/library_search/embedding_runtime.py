@@ -24,6 +24,7 @@ from urllib.parse import quote
 import numpy as np
 
 from classcue.storage.directories import active_storage_root, log_directory
+from classcue.storage.install_cache import install_cache_target
 from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
@@ -174,7 +175,13 @@ def _runtime_targets(device):
     targets = [(root / f"semantic-search-{device}", CLEANUP_SCOPES[device])]
     if _legacy_device() == device:
         targets.append((root / "semantic-search", CLEANUP_SCOPES[device]))
+    targets.extend(_setup_cache_targets(device))
     return targets
+
+
+def _setup_cache_targets(device):
+    path = install_cache_target(_runtime_root(), f"semantic-search-{device}")
+    return [(path, "检索依赖安装临时文件")] if path is not None else []
 
 
 def _cleanup_targets(target="all"):
@@ -188,6 +195,7 @@ def _cleanup_targets(target="all"):
     return [(model_directory(), CLEANUP_SCOPES["weights"]),
             *[(root / name, "检索运行环境") for name in (
                 "semantic-search", "semantic-search-cpu", "semantic-search-cuda")],
+            *_setup_cache_targets("cpu"), *_setup_cache_targets("cuda"),
             (_selection_path(), "检索设备选择"),
             (_selection_path().with_suffix(".tmp"), "检索准备临时文件")]
 
@@ -214,8 +222,8 @@ def cache_inventory():
                 "bytes": inventory.bytes_total, "files": len(inventory.files)}
 
     def runtime_ready(device):
-        return any(_runtime_ready(path, device, legacy=path.name == "semantic-search")
-                   for path, _ in _runtime_targets(device))
+        directory = runtime_directory(device)
+        return _runtime_ready(directory, device, legacy=directory.name == "semantic-search")
 
     return {
         "weights": component(_cleanup_targets("weights"), lambda: _weights_status()[0]),
@@ -284,8 +292,6 @@ def _environment(device=None):
                HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_XET="1",
                HF_HOME=str(cache / "huggingface"), TORCH_HOME=str(cache / "torch"),
                CUDA_CACHE_PATH=str(cache / "cuda"))
-    env.setdefault("UV_CACHE_DIR", str(cache / "uv"))
-    env.setdefault("PIP_CACHE_DIR", str(cache / "pip"))
     if device == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
     return env
@@ -309,8 +315,10 @@ def _uv_prefix():
 
 
 def _prepare_environment(device, directory, progress, should_stop):
+    from classcue.storage.install_cache import install_environment
     from classcue.video_transcription.preparation_progress import run_logged
     env = _environment(device)
+    env.update(install_environment(_runtime_root(), f"semantic-search-{device}"))
     env.setdefault("UV_PYTHON_INSTALL_DIR", str(PROJECT_ROOT / ".runtime" / "python"))
     prefix = _uv_prefix()
     python = directory / "Scripts" / "python.exe"
@@ -576,6 +584,7 @@ def _validate_runtime(device, should_stop):
 
 def prepare_model(device=None, progress=None, should_stop=None):
     from filelock import FileLock
+    from classcue.storage.install_cache import finish_installation
     from classcue.video_transcription.preparation_progress import stage
     device = selected_device() if device is None else device
     if device not in {"cpu", "cuda"}:
@@ -604,6 +613,7 @@ def prepare_model(device=None, progress=None, should_stop=None):
             atomic_json(directory / "ready.json", {
                 "version": RUNTIME_VERSION, "device": device, "torch_variant": device})
         atomic_json(_selection_path(), {"device": device})
+        finish_installation(root, f"semantic-search-{device}")
         return {"model_id": MODEL_ID, "device": device, "reused": reused}
 
 

@@ -121,9 +121,11 @@ def require_cuda() -> None:
 
 def clear_runtime(device: str | None = None) -> int:
     from classcue.storage.cleanup_progress import cleanup_directories
+    from classcue.storage.install_cache import install_cache_targets
     devices = ("cpu", "gpu") if device is None else (device,)
     root = storage_root(ROOT) / ".runtime"
     targets = [(runtime_directory(item), f"Paraformer {item.upper()} 环境") for item in devices]
+    targets += install_cache_targets(root, [f"paraformer-{item}" for item in devices])
     try:
         return cleanup_directories(root, targets, scope="Paraformer 运行环境",
                                    locks=[root / f"paraformer-{item}-setup.lock" for item in devices])
@@ -133,6 +135,7 @@ def clear_runtime(device: str | None = None) -> int:
 
 def install_runtime(progress: Progress | None = None, *, device: str = "cpu") -> None:
     from filelock import FileLock, Timeout
+    from classcue.storage.install_cache import finish_installation
 
     directory = runtime_directory(device)
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -141,15 +144,19 @@ def install_runtime(progress: Progress | None = None, *, device: str = "cpu") ->
             if runtime_is_ready(device):
                 if device == "gpu":
                     require_cuda()
+                finish_installation(directory.parent, f"paraformer-{device}")
                 return
             if device == "gpu" and not _has_nvidia():
                 raise ValueError("Paraformer GPU requires a usable NVIDIA driver/device.")
             _install_runtime(progress, device=device)
+            finish_installation(directory.parent, f"paraformer-{device}")
     except Timeout as exc:
         raise RuntimeError("Paraformer CPU runtime is being prepared by another process") from exc
 
 
 def _install_runtime(progress: Progress | None, *, device: str = "cpu") -> None:
+    from classcue.storage.install_cache import install_environment
+
     directory = runtime_directory(device)
     target = directory.resolve()
     root = (storage_root(ROOT) / ".runtime").resolve()
@@ -161,7 +168,7 @@ def _install_runtime(progress: Progress | None, *, device: str = "cpu") -> None:
     uv = str(bundled_uv) if bundled_uv.is_file() else shutil.which("uv")
     env = os.environ.copy()
     env.update({
-        "UV_CACHE_DIR": str(storage_root(ROOT) / ".runtime" / "cache"),
+        **install_environment(directory.parent, f"paraformer-{device}"),
         "UV_PYTHON_INSTALL_DIR": str(ROOT / ".runtime" / "python"),
         "UV_HTTP_TIMEOUT": "300", "PIP_DEFAULT_TIMEOUT": "300", "PYTHONUTF8": "1",
     })

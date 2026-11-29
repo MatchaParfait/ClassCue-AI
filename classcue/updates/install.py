@@ -186,6 +186,7 @@ def apply(root, plan, staged, old, new):
             "database_backed_up": database_backed_up,
         })
         record = {"id": plan["id"], "status": "replacing", "version": new["version"],
+                  "archive_sha256": plan["release"]["sha256"],
                   "previous_version": old["version"], "touched": [], "message": "正在替换程序文件"}
         write_json(directory / "transaction.json", record)
         try:
@@ -207,6 +208,33 @@ def apply(root, plan, staged, old, new):
             raise
     finally:
         lease.release()
+
+
+def cleanup_completed_install(center, running_version):
+    """Reclaim this update's staging and installer files after the new API has booted."""
+    from classcue.storage.cleanup_progress import cleanup_directories
+
+    directory = updates_dir(center.root)
+    transaction_path = directory / "transaction.json"
+    record = read_json(transaction_path, {})
+    if not isinstance(record, dict):
+        return
+    identity, checksum, release = (record.get(key, "") for key in ("id", "archive_sha256", "version"))
+    if (record.get("status") != "completed" or record.get("artifacts_cleaned")
+            or not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{32}", identity)
+            or not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum)
+            or release != running_version):
+        return
+    version(release)
+    with FileLock(str(local_path(directory, "install.lock")), timeout=0):
+        if read_json(transaction_path, {}) != record:
+            return
+        targets = [local_path(directory, path) for path in (
+            Path("staging") / identity, Path("helper") / identity, f"{release}-{checksum}.zip")]
+        cleanup_directories(directory, [(target, "已安装更新的临时文件") for target in targets],
+                            scope="更新临时文件")
+        center.forget_consumed_download(checksum)
+        write_json(transaction_path, {**record, "artifacts_cleaned": True})
 
 
 def recover(root):

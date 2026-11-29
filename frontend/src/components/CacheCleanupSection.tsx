@@ -79,7 +79,7 @@ export function CacheCleanupSection({ active, onJob }: { active: boolean; onJob?
         {inventory.isFetching ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}检查占用
       </button>
     </div>
-    <p className="settings-hint">字幕保存成功后自动清理临时音频。原视频、字幕、笔记、PPT、题图和删除恢复文件保留。</p>
+    <p className="settings-hint">安装验证通过、字幕保存成功后，自动回收本次安装包和转写中间文件。原视频、字幕、笔记、PPT、题图和删除恢复文件保留。</p>
     {status.isLoading && <p role="status" className="settings-loading">正在读取清理设置…</p>}
     {status.isError && <p role="alert" className="field-error">清理设置读取失败。
       <button type="button" className="text-button" onClick={() => void status.refetch()}>重试</button></p>}

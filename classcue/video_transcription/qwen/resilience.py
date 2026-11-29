@@ -5,7 +5,7 @@ Qwen 按本模型的任务进度恢复转写。
 
 from classcue.paths import PROJECT_ROOT
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 import math
@@ -19,7 +19,8 @@ from classcue.core import TranscriptSegment
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 
 from classcue.video_transcription.checkpoint_io import (
-    atomic_json, digest, file_digest, model_identity, read_json,
+    atomic_json, begin_checkpoint_run, digest, file_digest, model_identity, read_json,
+    report_completed_checkpoint,
 )
 from classcue.video_transcription.hardware import (
     _gpu_memory_mib, capacity_at_least, classify_error, installed_ram_mib,
@@ -231,7 +232,6 @@ def valid_chunks(chunks, total):
 
 
 def prepare_job(input_path, cache_root, paths, options, progress=None, should_stop=None):
-    started = time.perf_counter()
     source_hash = file_digest(input_path, should_stop)
     identity = {"version": VERSION, "input_sha256": source_hash, "model": model_identity(paths),
                 "options": asdict(options), "dtype": "float16", "language": "Chinese",
@@ -239,10 +239,7 @@ def prepare_job(input_path, cache_root, paths, options, progress=None, should_st
     job_id = digest(identity)
     directory = Path(cache_root) / job_id
     directory.mkdir(parents=True, exist_ok=True)
-    from filelock import FileLock
-    with FileLock(str(directory / "run.lock"), timeout=0):
-        return _prepare_audio(directory, identity, job_id, input_path, options, paths,
-                              progress, should_stop, started)
+    return directory, identity, job_id
 
 
 def _prepare_audio(directory, identity, job_id, input_path, options, paths,
@@ -395,21 +392,29 @@ def run_qwen(input_path, cache_root, paths, *, options=None, progress=None,
                     f"目标分块 {options.chunk_seconds} 秒；仅真实分配失败后降级")
     started = time.perf_counter()
     Path(cache_root).mkdir(parents=True, exist_ok=True)
-    try:
-        with FileLock(str(Path(cache_root) / "prepare.lock"), timeout=0):
-            directory, manifest = prepare_job(Path(input_path), cache_root, paths, options, progress, should_stop)
-    except (MemoryError, OSError) as error:
-        if classify_error(error) != "system_memory":
-            raise
-        raise ResourcePaused(
-            "音频预处理时系统内存分配失败，任务已暂停。请释放资源后继续。",
-            cache_directory=cache_root, failure={"kind": "system_memory", "phase": "preparation"},
-        ) from error
-    # Lock before reading mutable state; two callers cannot share live checkpoints.
-    with FileLock(str(directory / "run.lock"), timeout=0):
+    with ExitStack() as run_lock:
         try:
-            return run_prepared(directory, manifest, options, progress, should_stop,
-                                attempt_runner or run_attempt, hardware=hardware)
+            with FileLock(str(Path(cache_root) / "prepare.lock"), timeout=0):
+                directory, identity, job_id = prepare_job(
+                    Path(input_path), cache_root, paths, options, progress, should_stop)
+                # Keep the same lock from audio preparation through publication of
+                # the worker result so cleanup cannot intercept the handoff.
+                run_lock.enter_context(FileLock(str(directory / "run.lock"), timeout=0))
+                checkpoint = begin_checkpoint_run(directory)
+                _, manifest = _prepare_audio(directory, identity, job_id, Path(input_path), options, paths,
+                                             progress, should_stop, started)
+        except (MemoryError, OSError) as error:
+            if classify_error(error) != "system_memory":
+                raise
+            raise ResourcePaused(
+                "音频预处理时系统内存分配失败，任务已暂停。请释放资源后继续。",
+                cache_directory=cache_root, failure={"kind": "system_memory", "phase": "preparation"},
+            ) from error
+        try:
+            result = run_prepared(directory, manifest, options, progress, should_stop,
+                                  attempt_runner or run_attempt, hardware=hardware)
+            report_completed_checkpoint(checkpoint)
+            return result
         finally:
             if report_path:
                 state = read_json(directory / "state.json", {})

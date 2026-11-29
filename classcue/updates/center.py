@@ -241,6 +241,19 @@ class UpdateCenter:
         self.download_stop.set()
         return self.status()
 
+    def forget_consumed_download(self, checksum):
+        with self.guard:
+            if self.state.get("download_sha256") != checksum:
+                return
+            old_checksum = self.state.pop("download_sha256")
+            try:
+                self._save()
+            except OSError:
+                self.state["download_sha256"] = old_checksum
+                raise
+            if not self.downloading:
+                self.downloaded_bytes = 0
+
     def _download(self, release):
         target = self.package_path(release)
         partial = target.with_suffix(".part")

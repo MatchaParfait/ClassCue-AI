@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from classcue.updates.install import apply, inventory, recover, stage
+from classcue.updates.install import apply, cleanup_completed_install, inventory, recover, stage
 from classcue.updates.center import UpdateCenter, read_json, write_json
 from classcue.updates.version import VERSION
 from classcue.updates.security import (
@@ -318,6 +318,33 @@ def test_update_transaction_preserves_data_and_removes_only_managed_files(distri
     completion = read_json(d.directory / "backups" / plan["id"] / "backup-state.json")
     assert completion["status"] == "complete" and completion["id"] == plan["id"]
     assert completion["database_backed_up"] is False
+
+    archive = d.directory / f"{plan['version']}-{plan['release']['sha256']}.zip"
+    helper = d.directory / "helper" / plan["id"]
+    helper.mkdir(parents=True)
+    (helper / "worker.py").write_text("synthetic helper")
+    unrelated = d.directory / "staging" / "another-update"
+    unrelated.mkdir()
+    cleanup_completed_install(d.center, plan["version"])
+    assert all(path.exists() for path in (archive, staged, helper))
+    transaction = d.directory / "transaction.json"
+    write_json(transaction, {**read_json(transaction), "status": "completed"})
+    cleanup_completed_install(d.center, plan["previous_version"])
+    assert all(path.exists() for path in (archive, staged, helper))
+    completed = read_json(transaction)
+    legacy = {key: value for key, value in completed.items() if key != "archive_sha256"}
+    write_json(transaction, legacy)
+    cleanup_completed_install(d.center, plan["version"])
+    assert all(path.exists() for path in (archive, staged, helper))
+    write_json(transaction, completed)
+    assert d.center.state["download_sha256"] == plan["release"]["sha256"]
+    cleanup_completed_install(d.center, plan["version"])
+    assert not any(path.exists() for path in (archive, staged, helper))
+    assert read_json(transaction)["artifacts_cleaned"]
+    assert "download_sha256" not in d.center.state
+    assert "download_sha256" not in read_json(d.directory / "state.json")
+    assert unrelated.is_dir()
+    assert (d.directory / "backups" / plan["id"] / "main.py").read_text() == "old code"
 
 
 def test_sqlite_snapshot_is_consistent_and_never_restored_over_user_data(distribution):

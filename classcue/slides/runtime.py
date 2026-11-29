@@ -19,6 +19,7 @@ from threading import RLock, Thread, Timer
 import time
 
 from classcue.storage.directories import active_storage_root, application_config_directory, log_directory
+from classcue.storage.install_cache import install_cache_target
 from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
 from classcue.video_processing.control import ProcessingCancelled
@@ -51,12 +52,19 @@ def cached_wheel():
     return runtime_directory().parent / "wheels" / "torch-2.7.1+cu128-cp312-cp312-win_amd64.whl"
 
 
+def _setup_cache_resources():
+    path = install_cache_target(runtime_directory().parent, "slides-gpu")
+    return [(path, "本次 PPT 安装临时文件")] if path is not None else []
+
+
 def download_resources():
-    return [(cache_directory(), "PPT 下载与计算缓存"), (cached_wheel(), "GPU 共享安装包")]
+    return [(cache_directory(), "PPT 下载与计算缓存"), (cached_wheel(), "GPU 共享安装包"),
+            *_setup_cache_resources()]
 
 
 def installer_download_resources(*, include_wheel=True):
-    targets = [(cache_directory() / leaf, "PPT 安装下载缓存") for leaf in ("uv", "pip")]
+    targets = _setup_cache_resources()
+    targets.extend((cache_directory() / leaf, "PPT 安装下载缓存") for leaf in ("uv", "pip"))
     if include_wheel:
         targets.append((cached_wheel(), "GPU 安装包"))
     return targets
@@ -245,8 +253,7 @@ def _environment():
     env = os.environ.copy()
     cache = cache_directory()
     for name, leaf in (("CUDA_CACHE_PATH", "cuda"), ("TORCH_HOME", "torch"),
-                       ("TORCH_EXTENSIONS_DIR", "torch-extensions"),
-                       ("UV_CACHE_DIR", "uv"), ("PIP_CACHE_DIR", "pip")):
+                       ("TORCH_EXTENSIONS_DIR", "torch-extensions")):
         env[name] = str(cache / leaf)
         Path(env[name]).mkdir(parents=True, exist_ok=True)
     env.update(PYTHONUTF8="1", PYTHONUNBUFFERED="1")
@@ -260,6 +267,7 @@ def _command(*arguments):
 
 def install_runtime(progress=None):
     from filelock import FileLock
+    from classcue.storage.install_cache import install_environment
     from classcue.video_transcription.preparation_progress import run_logged
 
     require_gpu_hardware()
@@ -272,7 +280,7 @@ def install_runtime(progress=None):
     with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0):
         close_workers()
         env = _environment()
-        env.setdefault("UV_CACHE_DIR", str(directory.parent / "cache" / "uv"))
+        env.update(install_environment(directory.parent, "slides-gpu"))
         env.setdefault("UV_PYTHON_INSTALL_DIR", str(PROJECT_ROOT / ".runtime" / "python"))
         env["UV_HTTP_TIMEOUT"] = "300"
         bundled = PROJECT_ROOT / ".runtime" / "bin" / "uv.exe"
