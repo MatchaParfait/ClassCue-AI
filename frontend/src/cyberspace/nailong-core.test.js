@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Raycaster, Texture, TextureLoader, Vector2 } from 'three';
-import { NailongCore } from '../../../experiments/subtitle-cyberspace/src/nailong-core.js';
-import { DafeiyuCore } from '../../../experiments/subtitle-cyberspace/src/dafeiyu-core.js';
-import { Dafeiyu31Core } from '../../../experiments/subtitle-cyberspace/src/dafeiyu31-core.js';
-import { DafeiyuRiceCore } from '../../../experiments/subtitle-cyberspace/src/dafeiyu-rice-core.js';
-import { GptCore } from '../../../experiments/subtitle-cyberspace/src/gpt-core.js';
-import { GravitySubtitleScene } from '../../../experiments/subtitle-cyberspace/src/gravity-scene.js';
+import { NailongCore } from './scenes/nailong-core.js';
+import { DafeiyuCore } from './scenes/dafeiyu-core.js';
+import { Dafeiyu31Core } from './scenes/dafeiyu31-core.js';
+import { DafeiyuRiceCore } from './scenes/dafeiyu-rice-core.js';
+import { GptCore } from './scenes/gpt-core.js';
+import { GravitySubtitleScene } from './scenes/gravity-scene.js';
 
 let loaded, failed, texture, alpha;
 beforeEach(() => {

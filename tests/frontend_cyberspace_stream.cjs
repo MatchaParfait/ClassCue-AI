@@ -9,7 +9,7 @@ const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace-str
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });
-  const { fixture } = await import(pathToFileURL(path.resolve(__dirname, '../experiments/subtitle-cyberspace/src/fixture.js')));
+  const { fixture } = await import(pathToFileURL(path.resolve(__dirname, '../frontend/src/cyberspace/scenes/fixture.js')));
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
   const page = await browser.newPage({ viewport: { width: 1316, height: 900 } });
   const errors = [], samples = [];
@@ -25,7 +25,7 @@ const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace-str
     await page.goto(`${origin}/stream-harness`);
     await page.evaluate(async () => {
       const { createTaskSpace } = await import('/src/cyberspace/runtime.js');
-      const modulePath = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname.endsWith('/subtitle-cyberspace/src/scene.js')).name;
+      const modulePath = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname.endsWith('/src/cyberspace/scenes/scene.js')).name;
       const { SubtitleScene } = await import(modulePath);
       const originalLoad = SubtitleScene.prototype.load, originalClear = SubtitleScene.prototype.clear, originalRender = SubtitleScene.prototype.render;
       window.qa = { errors: [], clears: 0, timings: [] };

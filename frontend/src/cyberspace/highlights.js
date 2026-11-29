@@ -1,4 +1,4 @@
-import { smooth } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { smooth } from './scenes/core.js';
 
 export const HIT_REVEAL_SECONDS = 1.2;
 

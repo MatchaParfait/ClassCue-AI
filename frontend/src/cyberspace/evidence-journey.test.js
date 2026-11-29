@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { EvidenceJourney } from './evidence-journey.js';
-import { GravityJourney } from '../../../experiments/subtitle-cyberspace/src/gravity-journey.js';
+import { GravityJourney } from './scenes/gravity-journey.js';
 
 const a = { id: -1, keys: ['1:0', '1:1'] }, b = { id: -2, keys: ['1:2', '1:3'] };
 const green = new Map([...a.keys, ...b.keys].map(key => [key, 1]));

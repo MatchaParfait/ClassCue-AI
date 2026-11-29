@@ -5,7 +5,7 @@ process.chdir(path.resolve(__dirname,'..'));
 // Run after caching the exact public source/atlas in .runtime/gravity-source-inspection.
 // Original assets are QA-only and never enter frontend/dist.
 const results=[];
-const moduleBase='/@fs/'+process.cwd().replaceAll('\\','/')+'/experiments/subtitle-cyberspace/src';
+const moduleBase='/src/cyberspace/scenes';
 const out=require("./artifacts.cjs").artifactDir("browser", "gravity-reference");fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});

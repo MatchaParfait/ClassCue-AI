@@ -6,6 +6,6 @@ export const DAFEIYU_RICE_CORE_SIZE = 3.75;
 export class DafeiyuRiceCore extends CharacterCore {
   constructor(options = {}) {
     super({ name: '大肥鱼吃白饭', size: DAFEIYU_RICE_CORE_SIZE, brightness: .8,
-      src: new URL('../../../frontend/src/assets/llm/dafeiyu-rice.png', import.meta.url).href, ...options });
+      src: new URL('../../assets/llm/dafeiyu-rice.png', import.meta.url).href, ...options });
   }
 }

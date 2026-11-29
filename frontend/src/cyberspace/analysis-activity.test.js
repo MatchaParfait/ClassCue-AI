@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { Scene } from 'three';
-import { AnalysisActivity } from '../../../experiments/subtitle-cyberspace/src/analysis-activity.js';
+import { AnalysisActivity } from './scenes/analysis-activity.js';
 
 const record = (key, layer = 0) => ({ key, departure: 1e6, wallFrame: [0, 0, layer], wall: [0, 1.5, -5] });
 

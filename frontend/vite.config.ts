@@ -11,7 +11,6 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), frontendIdentity()],
     resolve: { dedupe: ["three"] },
     server: {
-      fs: { allow: [".", "../experiments/subtitle-cyberspace/src"] },
       host: "127.0.0.1",
       port: 5173,
       proxy: {

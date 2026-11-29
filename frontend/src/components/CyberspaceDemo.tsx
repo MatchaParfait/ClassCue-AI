@@ -59,7 +59,7 @@ export function CyberspaceDemo({ onClose, analysisQuality = "high", analysisVari
     setReady(false); setError("");
     setEvidenceCue(null);
     // The preview imports neither processing APIs nor job components.
-    Promise.all([import("../cyberspace/runtime.js"), import("../../../experiments/subtitle-cyberspace/src/fixture.js")])
+    Promise.all([import("../cyberspace/runtime.js"), import("../cyberspace/scenes/fixture.js")])
       .then(([{ createTaskSpace }, { fixture }]) => {
         if (disposed || !canvas.current) return;
         setData({ subtitles: fixture.subtitles, markers: fixture.markers.map(marker => ({ ...marker,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Scene, PerspectiveCamera } from 'three';
 const shared = vi.hoisted(() => ({ instances: [], pending: null }));
-vi.mock('../../../experiments/subtitle-cyberspace/src/scene.js', () => ({
+vi.mock('./scenes/scene.js', () => ({
   SubtitleScene: class {
     constructor(_canvas, _select, _hover, options) {
       this.options = options;

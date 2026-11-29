@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PerspectiveCamera } from 'three';
 import { TaskViewControls, VIEW_LIMITS } from './view-controls.js';
-import { SubtitleScene } from '../../../experiments/subtitle-cyberspace/src/scene.js';
-import { TIMES, WALL_TIME } from '../../../experiments/subtitle-cyberspace/src/core.js';
+import { SubtitleScene } from './scenes/scene.js';
+import { TIMES, WALL_TIME } from './scenes/core.js';
 
 let canvas, controls, invalidate, enabled;
 beforeEach(() => {

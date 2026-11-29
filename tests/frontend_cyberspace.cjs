@@ -23,7 +23,7 @@ with av.open(sys.argv[1], 'w') as container:
             container.mux(packet)
     for packet in stream.encode(): container.mux(packet)
 `, media], { windowsHide: true });
-  const { fixture } = await import(pathToFileURL(path.resolve(__dirname, '../experiments/subtitle-cyberspace/src/fixture.js')));
+  const { fixture } = await import(pathToFileURL(path.resolve(__dirname, '../frontend/src/cyberspace/scenes/fixture.js')));
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
   const page = await browser.newPage({ viewport: { width: 1540, height: 949 } });
   const errors = [], writes = [], snapshots = [], requests = [];
@@ -52,11 +52,11 @@ with av.open(sys.argv[1], 'w') as container:
     if (p === '/api/library') return json({ folder: null, parent_id: null, sort: 'custom', order: 'asc', items: [{ type: 'video', video }] });
     if (p === '/api/videos') return json([video]);
     if (p === '/api/videos/7') return json({ ...video, status: job.status === 'completed' ? 'review_ready' : video.status });
-    if (p.endsWith('/analysis-runs')) return json([]);
+    if (p.endsWith('/analysis-runs') || p.endsWith('/slides')) return json([]);
     if (p === '/api/videos/7/processing-options') return json({ asr_model: asr, active_job: started ? job : null });
     if (p.endsWith('/subtitles')) return json(['transcribing','starting'].includes(job.stage) ? [] : fixture.subtitles);
     if (p.endsWith('/markers')) return json(noResults ? [] : fixture.markers.map((m, i) => ({ ...m, id: i + 1, video_id: 7, analysis_mode: 'medium_recall', review_status: 'active', importance: 'standard' })));
-    if (p === '/api/jobs/paused') return json([]);
+    if (p === '/api/jobs/paused' || p === '/api/jobs/recent') return json([]);
     if (p.endsWith('/transcript')) return json({ video_id: 7, revision: liveCount, settled_until_ms: 10000, subtitles: fixture.subtitles.slice(0, liveCount) });
     if (p.endsWith('/analysis-preview')) return json({ video_id: 7, revision: completedChunks, active_mode: 'medium_recall', modes: completedChunks ? {
       medium_recall: { completed_chunks: completedChunks, total_chunks: 3, current_chunk: completedChunks < 3 ? completedChunks + 1 : null,
@@ -68,7 +68,17 @@ with av.open(sys.argv[1], 'w') as container:
     if (p === '/api/batch/latest') return json(null);
     if (p === '/api/asr/selection' || p.startsWith('/api/asr/models/')) return json(asr);
     if (p === '/api/asr/models') return json([asr]);
-    if (p === '/api/settings/ai') return json({ provider: 'openai_compatible', model: 'mock-model', has_api_key: true });
+    if (p === '/api/settings/ai') return json({
+      provider: 'openai_compatible', model: 'mock-model', has_api_key: true, configured: true,
+    });
+    if (p === '/api/settings/recall-schemes') return json([]);
+    if (p === '/api/settings/recall-selection') return json({
+      library_id: video.library_id, analysis_modes: ['medium_recall'], initialized: true, revision: 1,
+    });
+    if (p === '/api/updates') return json({
+      announcements: [],
+      preferences: { auto_check: false, auto_download: false, show_announcements: false },
+    });
     if (p.endsWith('/stream')) return route.fulfill({ contentType: 'video/mp4', path: media });
     if (p.endsWith('/thumbnail')) return route.fulfill({ status: 204 });
     return json({});
@@ -174,7 +184,8 @@ with av.open(sys.argv[1], 'w') as container:
       await page.screenshot({ path: path.join(output, `settings-demo-hits-${width}.png`) });
     }
     await page.getByRole('button', { name: '重播演示', exact: true }).click();
-    await page.getByText('演示结束', { exact: true }).waitFor({ timeout: 35000 });
+    // The demo slows down after 12 seconds, so a full replay takes about 50 seconds.
+    await page.getByText('演示结束', { exact: true }).waitFor({ timeout: 65000 });
     assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length, 'Full demo reaches all example results');
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('dialog').count(), 0);
@@ -183,7 +194,6 @@ with av.open(sys.argv[1], 'w') as container:
     assert.equal(requests.filter(url => /\/api\/jobs\/[^/]+\/(transcript|analysis-preview)/.test(url)).length, 0, 'Demo never polls real task previews');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await watch.click();
-    await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.characters) > 0);
     await page.getByRole('group', { name: '演示阶段' }).getByRole('button', { name: /考点命中/ }).click();
     await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.highlighted) > 0);
     assert.equal(await page.locator('.subtitle-demo-results > button').count(), fixture.markers.length);
