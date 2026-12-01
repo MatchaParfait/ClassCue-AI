@@ -103,22 +103,25 @@
 .ppt-viewer-axis-segment.is-selected { box-shadow: 0 0 0 2px var(--ui-surface), 0 0 0 3px currentColor; }
 .ppt-viewer-axis-caption { display: flex; justify-content: space-between; gap: 12px; color: var(--ui-muted); font-size: 10px; }
 .ppt-viewer-body { display: grid; grid-template-columns: minmax(232px, 24%) minmax(0, 1fr); min-height: 0; }
-.ppt-viewer-timeline { min-width: 0; overflow: hidden; border-right: 1px solid var(--ui-border); background: var(--ui-surface-soft); }
-.ppt-viewer-timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--ui-border); color: var(--ui-muted); font-size: 12px; }
-.ppt-viewer-mode-switch { display: inline-flex; min-width: 0; padding: 2px; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface); }
-.ppt-viewer-mode-switch button { min-width: 0; padding: 5px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--ui-muted); font-size: 11px; cursor: pointer; }
+.ppt-viewer-timeline { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--ui-border); background: var(--ui-surface-soft); }
+.ppt-viewer-timeline-heading { display: grid; gap: 8px; padding: 12px; border-bottom: 1px solid var(--ui-border); color: var(--ui-muted); font-size: 12px; }
+.ppt-viewer-mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 2px; border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface); }
+.ppt-viewer-mode-switch button { min-width: 0; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--ui-muted); font-size: 12px; cursor: pointer; }
 .ppt-viewer-mode-switch button:hover { color: var(--ui-text); background: var(--ui-surface-soft); }
 .ppt-viewer-mode-switch button.is-active { background: var(--ui-accent-soft); color: var(--ui-accent-strong); font-weight: 700; }
-.ppt-viewer-list { height: calc(100% - 44px); overflow: auto; padding: 6px; }
-.ppt-viewer-item { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ui-text); text-align: left; cursor: pointer; }
+.ppt-viewer-list { display: grid; align-content: start; gap: 4px; overflow: auto; padding: 8px; }
+.ppt-viewer-item { display: grid; grid-template-columns: clamp(88px, 8vw, 106px) minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ui-text); text-align: left; cursor: pointer; }
 .ppt-viewer-item:hover { background: var(--ui-surface); border-color: var(--ui-border); }
 .ppt-viewer-item.is-selected { background: var(--ui-accent-soft); border-color: var(--ui-accent-strong); }
+.ppt-viewer-item:focus-visible { outline-offset: -3px; }
 .ppt-viewer-item-thumb { display: block; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--ui-border); background: #111; }
 .ppt-viewer-item-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.ppt-viewer-item-copy { display: grid; align-content: start; min-width: 0; gap: 4px; padding-top: 2px; }
+.ppt-viewer-item-copy { display: grid; align-content: start; min-width: 0; gap: 3px; }
+.ppt-viewer-item-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 .ppt-viewer-item-copy strong { font-size: 13px; }
-.ppt-viewer-item-copy span { color: var(--ui-muted); font-size: 11px; line-height: 1.4; }
-.ppt-viewer-item-copy small { width: fit-content; font-size: 10px; }
+.ppt-viewer-item-copy > span:not(.ppt-viewer-item-title) { color: var(--ui-muted); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ppt-viewer-current-tag { color: var(--ui-accent-strong); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ppt-viewer-item-copy small { font-size: 11px; }
 .ppt-viewer-preview { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--ui-surface-soft) 52%, #101413); }
 .ppt-viewer-media-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-self: center; width: 100%; aspect-ratio: 16 / 9; min-width: 0; max-height: 100%; gap: 1px; background: var(--ui-border); }
 .ppt-viewer-video-panel, .ppt-viewer-image-wrap { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; padding: 12px; background: #101413; }
@@ -133,15 +136,18 @@
 .ppt-viewer-page-title > div { gap: 9px; min-width: 0; }
 .ppt-viewer-page-title strong { font-size: 16px; }
 .ppt-viewer-confidence { flex: 0 0 auto; color: var(--ui-muted); font-size: 12px; }
-.ppt-retention-badge, .ppt-viewer-item-copy small { padding: 3px 6px; border: 1px solid currentColor; border-radius: 999px; font-weight: 600; }
+.ppt-retention-badge { padding: 3px 6px; border: 1px solid currentColor; border-radius: 999px; font-weight: 600; }
 .ppt-retention-primary { color: var(--ui-green); }
 .ppt-retention-auxiliary { color: var(--ui-accent-strong); }
 .ppt-retention-animation { color: var(--ui-muted); }
 .ppt-viewer-time-grid { display: flex; flex-wrap: wrap; gap: 10px 22px; color: var(--ui-muted); font-size: 12px; }
 .ppt-viewer-time-grid span { gap: 5px; }
 .ppt-viewer-time-grid b { color: var(--ui-text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ppt-viewer-actions { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.ppt-viewer-nav { gap: 8px; }
+.ppt-viewer-actions { justify-content: flex-end; }
+.ppt-viewer-nav { justify-content: space-between; gap: 6px; }
+.ppt-viewer-nav .secondary-button { flex-shrink: 0; padding-inline: 8px; }
+.ppt-viewer-page-count { font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.ppt-viewer-page-count strong { color: var(--ui-text); font-size: 14px; }
 .ppt-viewer-state { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 260px; padding: 32px; color: var(--ui-muted); text-align: center; }
 .ppt-viewer-state > div { display: grid; gap: 6px; }
 .ppt-viewer-state strong { color: var(--ui-text); }
@@ -159,19 +165,21 @@
 @media (max-width: 760px) {
   .ppt-viewer-backdrop { padding: 10px; }
   .ppt-viewer-dialog { height: calc(100dvh - 20px); }
-  .ppt-viewer-body { grid-template-columns: 1fr; grid-template-rows: minmax(150px, 34%) minmax(0, 1fr); }
-  .ppt-viewer-timeline { border-right: 0; border-bottom: 1px solid var(--ui-border); }
-  .ppt-viewer-list { display: flex; gap: 6px; height: auto; overflow-x: auto; padding: 6px; }
-  .ppt-viewer-item { flex: 0 0 206px; }
-  .ppt-viewer-item-copy { display: none; }
-  .ppt-viewer-item-thumb { width: 100%; }
+  .ppt-viewer-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .ppt-viewer-timeline { grid-template-rows: auto auto; border-right: 0; border-bottom: 1px solid var(--ui-border); }
+  .ppt-viewer-timeline-heading { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 12px; }
+  .ppt-viewer-list { display: flex; gap: 6px; overflow-x: auto; }
+  .ppt-viewer-item { flex: 0 0 192px; grid-template-columns: 72px minmax(0, 1fr); }
+  .ppt-viewer-preview { grid-template-rows: minmax(341px, 1fr) auto; overflow: auto; }
   .ppt-viewer-media-grid { align-self: stretch; width: auto; aspect-ratio: auto; grid-template-columns: 1fr; grid-template-rows: minmax(170px, .9fr) minmax(170px, 1.1fr); }
   .ppt-viewer-video-panel, .ppt-viewer-image-wrap { padding: 10px; }
   .ppt-viewer-heading p { max-width: 45vw; }
-  .ppt-viewer-header { flex-wrap: wrap; gap: 10px; padding: 12px; }
-  .ppt-viewer-header-meta { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
-  .ppt-viewer-header-meta > span { margin-right: auto; }
+  .ppt-viewer-header { gap: 10px; padding: 12px; }
+  .ppt-viewer-header-meta { gap: 8px; }
   .ppt-viewer-export-options { right: -44px; }
+}
+@media (max-width: 520px) {
+  .ppt-viewer-timeline-heading { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 .slide-extraction-job .job-progress { width: 100%; }
 .process-page .video-info-selected { margin-top: 20px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
