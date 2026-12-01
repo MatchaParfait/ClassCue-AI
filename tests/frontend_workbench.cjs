@@ -694,7 +694,8 @@ async function main() {
     await mixed.evaluate((transfer) => transfer.items.add(new File(["notes"], "notes.txt")));
     await page.locator(".library-inner").dispatchEvent("drop", { dataTransfer: mixed });
     await page.locator(".library-import-issues").filter({ hasText: "fixture upload unavailable" }).waitFor();
-    assert.match(await page.locator(".library-import-issues").innerText(), /notes.txt：不支持的格式/);
+    const rejectedNotes = page.locator(".library-import-issues li").filter({ hasText: "notes.txt" });
+    assert.equal(await rejectedNotes.locator("span").innerText(), "不支持的格式");
     await page.screenshot({ path: `${output}/file-drop-failure.png`, fullPage: true });
     await page.getByRole("button", { name: "重试失败项", exact: true }).click();
     await page.locator(".library-import-status").filter({ hasText: "已导入 1 个文件，剩余 0 个文件未导入" }).waitFor();
