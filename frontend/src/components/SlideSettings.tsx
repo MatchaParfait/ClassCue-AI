@@ -81,6 +81,12 @@ export function SlideSettings({ active, onJob }: {
   const busy = deviceDraft !== null || command.isPending || save.isPending || running || Boolean(resources.data?.busy);
   const unavailable = !resources.data || resources.isError;
   const error = save.error ?? command.error ?? stop.error;
+  const gpuStatus = unavailable ? null : resources.data?.ready ? "环境已准备"
+    : running && trackedKind === "slide_prepare" ? "准备中"
+    : resources.data?.gpu_prepare_available ? "待准备" : "暂不可用";
+  const gpuDetail = resources.isPending ? "正在检查 GPU…"
+    : resources.data?.ready ? resources.data.gpu_name
+    : resources.data?.gpu_unavailable_reason || "设备状态暂不可用";
   const refresh = () => {
     void client.fetchQuery({ queryKey: ["slides", "resources"], staleTime: 0,
       queryFn: () => getSlideResources(true) }).catch(() => {});
@@ -115,21 +121,34 @@ export function SlideSettings({ active, onJob }: {
       </span>
     </div>
     {value === "auto" && <p className="settings-hint">至少 2 分钟的视频优先使用已准备的 GPU；暂不可用时使用 CPU。</p>}
+    {running && <div className="ppt-resource-task">
+      <div className="ppt-resource-task-heading">
+        <h3>{cleaning ? "正在清理 PPT 资源" : "正在准备 GPU 环境"}</h3>
+        <button type="button" className="secondary-button compact" disabled={stop.isPending || !trackedId}
+          onClick={() => stop.mutate()}><Square size={14} />停止{cleaning ? "清理" : "准备"}</button>
+      </div>
+      {cleaning
+        ? <ModelCleanupProgress job={job.data} connectionError={job.isError} label="PPT 资源清理进度" />
+        : <ModelPreparationProgress job={job.data} connectionError={job.isError} label="PPT GPU 安装进度" />}
+    </div>}
+    {job.isError && <p className="field-error" role="alert">任务进度读取失败，后台任务仍可能继续。
+      <button type="button" className="text-button" onClick={() => void job.refetch()}>重新读取进度</button>
+    </p>}
     <div className="ppt-resources" role="list" aria-label="PPT 运行资源">
       <div className="ppt-resource-row" role="listitem">
-        <div className="ppt-resource-name"><CircuitBoard size={18} /><div><strong>GPU（CUDA）</strong>
-          <p className="settings-hint">{resources.isPending ? "正在检查 GPU…"
-            : resources.data?.ready ? resources.data.gpu_name || "环境已准备"
-            : resources.data?.gpu_unavailable_reason || "设备状态暂不可用"}</p>
+        <div className="ppt-resource-name"><CircuitBoard size={18} /><div>
+          <div className="ppt-resource-title">
+            <strong>GPU（CUDA）</strong>
+            {gpuStatus && <span className="ppt-resource-status" data-ready={resources.data?.ready || undefined}>{gpuStatus}</span>}
+          </div>
+          {gpuDetail && <p className="settings-hint">{gpuDetail}</p>}
           <p className="settings-hint">首次下载约 3.3 GB，安装环境约占 5.8 GB。</p>
         </div></div>
         <span className="ppt-resource-size" aria-label="PPT GPU 环境占用">{bytes(resources.data?.runtime_size_bytes)}</span>
         <div className="ppt-resource-actions">
-          <button type="button" className="secondary-button compact"
-            disabled={busy || unavailable || !resources.data?.gpu_prepare_available || resources.data.ready}
-            onClick={() => command.mutate("prepare")}><Download size={15} />
-            {resources.data?.ready ? "GPU 已准备" : "准备 GPU 环境"}
-          </button>
+          {!resources.data?.ready && <button type="button" className="secondary-button compact"
+            disabled={busy || unavailable || !resources.data?.gpu_prepare_available}
+            onClick={() => command.mutate("prepare")}><Download size={15} />准备 GPU 环境</button>}
           <button type="button" className="icon-button danger-icon" aria-label="清理 PPT GPU 环境及缓存"
             title={value === "cuda" ? "先切换到 CPU 或自动，再清理 GPU 环境" : "清理 GPU 环境及 PPT 下载缓存"}
             disabled={busy || unavailable || !selection.data || selection.isError || value === "cuda"
@@ -152,20 +171,10 @@ export function SlideSettings({ active, onJob }: {
     </div>
     <p className="settings-hint">占用按文件大小统计，共享文件可能重复计入。清理不影响视频、字幕和已提取的 PPT。</p>
     {value === "cuda" && <p className="settings-hint">先将默认设备切换到 CPU 或自动，才能移除 GPU 环境。</p>}
-    {running && <div className="ppt-resource-task">
-      {cleaning
-        ? <ModelCleanupProgress job={job.data} connectionError={job.isError} label="PPT 资源清理进度" />
-        : <ModelPreparationProgress job={job.data} connectionError={job.isError} label="PPT GPU 安装进度" />}
-      <button type="button" className="secondary-button compact" disabled={stop.isPending || !trackedId}
-        onClick={() => stop.mutate()}><Square size={14} />停止{cleaning ? "清理" : "准备"}</button>
-    </div>}
     {!running && job.data && cleaning && <ModelCleanupProgress job={job.data} label="PPT 资源清理进度" />}
     {!running && job.data && <p className={job.data.status === "failed" ? "field-error" : "settings-hint"}
       role={job.data.status === "failed" ? "alert" : "status"}>
       {job.data.error_message || (job.data.status === "interrupted" ? "PPT 资源任务已停止。" : job.data.message)}
-    </p>}
-    {job.isError && <p className="field-error" role="alert">任务进度读取失败，后台任务仍可能继续。
-      <button type="button" className="text-button" onClick={() => void job.refetch()}>重新读取进度</button>
     </p>}
     {resources.isError && <p className="field-error" role="alert">PPT 设备与占用读取失败。
       <button type="button" className="text-button" onClick={refresh}>重试</button>
