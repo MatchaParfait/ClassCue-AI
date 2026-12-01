@@ -73,7 +73,7 @@
   border: 1px solid var(--ui-border); border-radius: 6px; background: var(--ui-surface);
   transition: background-color 180ms var(--ui-ease), border-color 180ms var(--ui-ease);
 }
-.study-bookmark-open { display: grid; flex: 1; min-width: 0; gap: 12px; padding: 0; text-align: left; color: var(--ui-text); border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.study-bookmark-open { display: grid; flex: 1; min-width: 0; gap: 10px; padding: 0; text-align: left; color: var(--ui-text); border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .study-bookmark-open:focus-visible { outline: none; }
 .study-bookmark-list li:has(.study-bookmark-open:focus-visible) {
   outline: 2px solid var(--ui-accent-strong); outline-offset: 2px;
@@ -84,16 +84,15 @@
 .study-bookmark-open:focus-visible .study-bookmark-action { opacity: 1; transform: translateX(0); }
 .study-bookmark-open:focus-visible .study-bookmark-jump-arrow { opacity: 1; transform: translate(2px, -2px); }
 .study-bookmark-open:active:not(:disabled) .study-bookmark-jump-arrow { transform: translate(3px, -3px); }
-.study-bookmark-path { display: flex; align-items: flex-start; gap: 6px; min-width: 0; font-size: 11px; line-height: 1.7; color: var(--ui-muted); overflow-wrap: anywhere; }
-.study-bookmark-path > svg { margin-top: 3px; }
-.study-bookmark-reminder { display: grid; min-width: 0; gap: 4px; }
-.study-bookmark-field-label { flex-shrink: 0; color: var(--ui-muted); font-size: 11px; font-weight: 400; line-height: 1.7; }
+.study-bookmark-path, .study-bookmark-video-name { display: flex; align-items: flex-start; gap: 6px; min-width: 0; color: var(--ui-muted); line-height: 1.6; overflow-wrap: anywhere; }
+.study-bookmark-path { font-size: 11px; }
+.study-bookmark-video-name { font-size: 12px; font-weight: 500; }
+.study-bookmark-source svg { flex: 0 0 13px; margin-top: 3px; }
+.study-bookmark-reminder { display: grid; min-width: 0; }
 .study-bookmark-note { color: var(--ui-text); font-size: 15px; font-weight: 600; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
 .study-bookmark-note.is-empty { color: var(--ui-muted); font-size: 13px; font-weight: 400; }
-.study-bookmark-meta { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 12px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--ui-border); }
-.study-bookmark-source { display: flex; flex: 1 1 180px; align-items: flex-start; min-width: 0; gap: 6px; color: var(--ui-muted); }
-.study-bookmark-source > svg { margin-top: 4px; }
-.study-bookmark-video-name { min-width: 0; color: var(--ui-muted); font-size: 12px; font-weight: 400; line-height: 1.7; overflow-wrap: anywhere; }
+.study-bookmark-meta { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--ui-border); }
+.study-bookmark-source { display: grid; flex: 1 1 0; min-width: 0; gap: 3px; }
 .study-bookmark-time { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; padding: 3px 7px; margin: -2px -7px -2px 0; border-radius: 4px; color: var(--ui-accent-strong); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color 180ms var(--ui-ease); }
 .study-bookmark-action { opacity: 0; transform: translateX(-4px); font-size: 11px; font-weight: 400; transition: opacity 180ms var(--ui-ease), transform 180ms var(--ui-ease); }
 .study-bookmark-jump-arrow { opacity: .45; transition: opacity 180ms var(--ui-ease), transform 180ms var(--ui-ease); }
@@ -126,10 +125,12 @@
   .study-bookmarks-heading-copy { flex-basis: calc(100% - 114px); }
   .study-bookmarks-total { order: 1; margin-left: 50px; }
   .study-bookmarks-content { padding-inline: 16px; }
-  .study-bookmark-list li { gap: 10px; padding: 12px; }
-  .study-bookmark-tools { flex-direction: column; }
+  .study-bookmark-list li { display: block; position: relative; padding: 12px; }
+  .study-bookmark-open { width: 100%; }
+  .study-bookmark-meta { display: grid; }
+  .study-bookmark-time { justify-self: start; min-height: 44px; margin: 0; padding-left: 0; }
+  .study-bookmark-tools { position: absolute; inset-inline-end: 12px; inset-block-end: 12px; }
   .study-bookmark-tools .icon-button { min-width: 44px; min-height: 44px; margin-top: 0; }
-  .study-bookmark-tools .icon-button + .icon-button { margin-top: 4px; }
   .study-bookmarks-dialog > header > .icon-button { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
   .study-bookmark-editor-actions > button, .study-bookmarks-footer > button { min-height: 44px; }
   .study-bookmarks-footer { padding: 12px 16px; }
