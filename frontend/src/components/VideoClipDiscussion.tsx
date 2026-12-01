@@ -112,27 +112,34 @@ export function VideoClipDialog({ videoId, title, durationMs, range, autoPreview
       </header>
       <div className="codex-clip-content">
         <div className="codex-clip-range">
-          <span>原视频时间 · 总长 {formatTime(durationMs)}</span>
-          <output aria-label="已选讲解片段">{formatClipTime(startMs)} – {formatClipTime(endMs)}</output>
-          {onEditRange && <button type="button" className="text-button compact" disabled={busy}
-            onClick={onEditRange}><Pencil size={14} />调整片段</button>}
+          <div className="codex-clip-range-time">
+            <output aria-label="已选讲解片段">{formatClipTime(startMs)} – {formatClipTime(endMs)}</output>
+            <span>原视频总长 {formatTime(durationMs)}</span>
+          </div>
+          <div className="codex-clip-preview-action">
+            {onEditRange && <button type="button" className="text-button compact" disabled={busy}
+              onClick={onEditRange}><Pencil size={14} />调整片段</button>}
+            <button ref={initial} className="secondary-button compact" type="button" disabled={busy || !validRange} onClick={readPreview}>
+              {operation === "preview" ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}
+              {operation === "preview" ? "正在读取片段…" : "预览片段"}</button>
+          </div>
         </div>
         {!validRange && <p className="field-error" role="alert">片段范围不可用，请返回进度条重新选择。</p>}
-        <div className="codex-clip-preview-action">
-          <button ref={initial} className="secondary-button compact" type="button" disabled={busy || !validRange} onClick={readPreview}>
-            {operation === "preview" ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}
-            {operation === "preview" ? "正在读取片段…" : "预览片段"}</button>
-          {preview && <span>{preview.subtitles.length} 条字幕 · {selected.length} 张精选 PPT</span>}
-        </div>
         {busy && <p className="codex-clip-progress" role="status"><LoaderCircle className="spin" size={15} />{operationLabel}</p>}
         {preview && <>
-          <section className="codex-clip-subtitles" aria-label="选区两端的教师原话">
-            <div><strong>起始 · {formatClipTime(startMs)}</strong>
-              {head.map(item => <p key={item.id}>{item.text}</p>)}</div>
-            {head.length + tail.length < preview.subtitles.length &&
-              <span className="codex-clip-gap" aria-label="已省略中间字幕">…</span>}
-            <div><strong>结束 · {formatClipTime(endMs)}</strong>
-              {tail.map(item => <p key={item.id}>{item.text}</p>)}</div>
+          <section className="codex-clip-subtitles" aria-labelledby={`${id}-subtitles`}>
+            <div className="codex-clip-section-heading">
+              <h3 id={`${id}-subtitles`}>字幕预览</h3>
+              <span>{preview.subtitles.length} 条字幕</span>
+            </div>
+            {head.length ? <div className="codex-clip-boundaries" data-split={tail.length > 0 || undefined}>
+              <div><strong>起始 · {formatClipTime(startMs)}</strong>
+                {head.map(item => <p key={item.id}>{item.text}</p>)}</div>
+              {head.length + tail.length < preview.subtitles.length &&
+                <span className="codex-clip-gap" aria-label="已省略中间字幕">…</span>}
+              {tail.length > 0 && <div><strong>结束 · {formatClipTime(endMs)}</strong>
+                {tail.map(item => <p key={item.id}>{item.text}</p>)}</div>}
+            </div> : <p className="codex-clip-no-subtitles">此范围没有字幕。</p>}
           </section>
           <section className="codex-clip-slides" aria-label="片段精选 PPT">
             <h3>精选 PPT</h3>
@@ -151,15 +158,20 @@ export function VideoClipDialog({ videoId, title, durationMs, range, autoPreview
           {selectedImageFailed && <p className="field-error" role="alert">所选图片读取失败，请取消选择后继续，或重新预览重试。</p>}
         </>}
         {error && <p className="field-error" role="alert">{error}</p>}
-        {copyStatus === "copied" && <p className="codex-clip-result" role="status">
-          已复制，粘贴到 Codex 或 DeepSeek Harness 后发送。
-        </p>}
         {copyStatus === "manual" && <label className="codex-clip-result">
           未能访问剪贴板，请手动复制下方指令。
           <textarea readOnly value={instruction} onFocus={event => event.currentTarget.select()} />
         </label>}
       </div>
       <footer>
+        <div className="codex-clip-footer-summary">
+          {preview && preview.images.length > 0 && <output className="codex-clip-selection-count">
+            已选 <strong>{selected.length}</strong> / {preview.images.length} 张 PPT
+          </output>}
+          {copyStatus === "copied" && <p className="codex-clip-copy-status" role="status">
+            已复制，粘贴到 Codex 或 DeepSeek Harness 后发送。
+          </p>}
+        </div>
         <button className="primary-button compact" type="button"
           disabled={!canCopy} onClick={copy}>
           {operation === "copy" ? <LoaderCircle size={16} className="spin" /> : <Copy size={16} />}
