@@ -134,7 +134,11 @@ export function AnimatedListItem({ children, className, ...props }: HTMLMotionPr
 export function AnimatedQuote({ expanded, id, children }: { expanded: boolean; id: string; children: ReactNode }) {
   const text = useRef<HTMLParagraphElement>(null);
   const [height, setHeight] = useState<number | "auto">("auto");
+  const [previewSettled, setPreviewSettled] = useState(!expanded);
   const transition = useMotionTransition(motionTiming.collapse);
+  useLayoutEffect(() => {
+    if (expanded) setPreviewSettled(false);
+  }, [expanded]);
   useLayoutEffect(() => {
     const node = text.current;
     if (!node) return;
@@ -144,8 +148,11 @@ export function AnimatedQuote({ expanded, id, children }: { expanded: boolean; i
     const observer = new ResizeObserver(update); observer.observe(node);
     return () => observer.disconnect();
   }, [expanded, children]);
-  return <motion.div className="animated-quote" initial={false} animate={{ height }} transition={transition} style={{ overflow: "clip" }}>
-    <p id={id} ref={text} className="marker-quote">{children}</p>
+  // Keep the full text available to the moving clip until it reaches two lines.
+  const showPreviewEllipsis = !expanded && (previewSettled || transition.duration === 0);
+  return <motion.div className="animated-quote" initial={false} animate={{ height }} transition={transition} style={{ overflow: "clip" }}
+    onAnimationComplete={() => { if (!expanded) setPreviewSettled(true); }}>
+    <p id={id} ref={text} className="marker-quote" data-preview-ellipsis={showPreviewEllipsis || undefined}>{children}</p>
   </motion.div>;
 }
 
