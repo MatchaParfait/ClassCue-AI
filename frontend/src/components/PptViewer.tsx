@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Ban, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, Film, Image as ImageIcon, LoaderCircle, MapPin, Presentation, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { cancelJob, downloadSlidePdf, extractVideoSlides, getJob, getSlideImageUrl, getStreamUrl, getVideoSlides } from "../api/client";
@@ -26,6 +26,8 @@ export function PptViewer({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const inlineVideoRef = useRef<HTMLVideoElement>(null);
+  const slideListRef = useRef<HTMLDivElement>(null);
+  const currentSlideRef = useRef<HTMLButtonElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [inlineVideoTime, setInlineVideoTime] = useState(0);
   const [jobId, setJobId] = useState<string | number | null>(null);
@@ -82,6 +84,40 @@ export function PptViewer({
   const timeTicks = [0, 25, 50, 75, 100];
   const currentJob = extractionJob.data;
   const isExtracting = extraction.isPending || Boolean(currentJob && !isTerminal(currentJob.status));
+
+  useLayoutEffect(() => {
+    const list = slideListRef.current;
+    const current = currentSlideRef.current;
+    if (!list || !current) return;
+
+    const revealCurrent = () => {
+      const bounds = list.getBoundingClientRect();
+      const item = current.getBoundingClientRect();
+      const left = bounds.left + list.clientLeft;
+      const top = bounds.top + list.clientTop;
+      const right = left + list.clientWidth;
+      const bottom = top + list.clientHeight;
+      const x = item.left < left ? item.left - left : Math.max(0, item.right - right);
+      const y = item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
+      // Keep adjustments inside the list so page navigation never scrolls the dialog.
+      if (x) list.scrollLeft += x;
+      if (y) list.scrollTop += y;
+    };
+    revealCurrent();
+
+    if (typeof ResizeObserver === "undefined") return;
+    let width = list.clientWidth;
+    let height = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      // The observer also runs on attachment. Only real size changes need another reveal.
+      if (width === list.clientWidth && height === list.clientHeight) return;
+      width = list.clientWidth;
+      height = list.clientHeight;
+      revealCurrent();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [open, viewMode, items, selected?.id]);
 
   useEffect(() => {
     if (!currentJob || currentJob.status !== "completed") return;
@@ -171,7 +207,6 @@ export function PptViewer({
             </div>
           </div>
           <div className="ppt-viewer-header-meta">
-            <span>{viewMode === "preferred_pages" ? `${items.length} 个精选页面` : `${items.length} 个时间状态`}</span>
             <div className="ppt-viewer-export">
               <button
                 className="secondary-button compact"
@@ -302,12 +337,19 @@ export function PptViewer({
                     onClick={() => setViewMode("timeline_states")}
                   >时间轴状态</button>
                 </div>
-                <span>{selectedIndex + 1} / {items.length}</span>
+                <div className="ppt-viewer-nav" role="group" aria-label="PPT 翻页">
+                  <button className="secondary-button compact" type="button" onClick={() => selectRelative(-1)} disabled={selectedIndex <= 0}><ChevronLeft size={15} />上一页</button>
+                  <output className="ppt-viewer-page-count" aria-label={`当前第 ${selectedIndex + 1} 页，共 ${items.length} 页`}>
+                    <strong>{selectedIndex + 1}</strong> / {items.length}
+                  </output>
+                  <button className="secondary-button compact" type="button" onClick={() => selectRelative(1)} disabled={selectedIndex >= items.length - 1}>下一页<ChevronRight size={15} /></button>
+                </div>
               </div>
-              <div className="ppt-viewer-list">
+              <div className="ppt-viewer-list" ref={slideListRef}>
                 {items.map((slide, index) => (
                   <button
                     key={slide.id}
+                    ref={slide.id === selected.id ? currentSlideRef : undefined}
                     className={`ppt-viewer-item${slide.id === selected.id ? " is-selected" : ""}`}
                     type="button"
                     aria-pressed={slide.id === selected.id}
@@ -317,7 +359,10 @@ export function PptViewer({
                       <img src={getSlideImageUrl(slide)} alt="" loading={index < 3 ? "eager" : "lazy"} />
                     </span>
                     <span className="ppt-viewer-item-copy">
-                      <strong>页面 {index + 1}</strong>
+                      <span className="ppt-viewer-item-title">
+                        <strong>页面 {index + 1}</strong>
+                        {slide.id === selected.id && <span className="ppt-viewer-current-tag" aria-hidden="true">当前页</span>}
+                      </span>
                       <span>{formatTime(slide.start_ms)} - {formatTime(slide.end_ms)}</span>
                       <small className={`ppt-retention-${slide.retention_class}`}>{retentionLabel(slide.retention_class)}</small>
                     </span>
@@ -368,10 +413,6 @@ export function PptViewer({
                   <span><Clock3 size={14} />完整状态 <b>{formatTime(selected.visible_from_ms)} - {formatTime(selected.visible_until_ms)}</b></span>
                 </div>
                 <div className="ppt-viewer-actions">
-                  <div className="ppt-viewer-nav">
-                    <button className="secondary-button compact" type="button" onClick={() => selectRelative(-1)} disabled={selectedIndex <= 0}><ChevronLeft size={15} />上一页</button>
-                    <button className="secondary-button compact" type="button" onClick={() => selectRelative(1)} disabled={selectedIndex < 0 || selectedIndex >= items.length - 1}>下一页<ChevronRight size={15} /></button>
-                  </div>
                   <button className="primary-button compact" type="button" onClick={() => jumpToVideo(selected)} disabled={!canOpenReview(video.status, Boolean(video.has_transcript))} title={canOpenReview(video.status, Boolean(video.has_transcript)) ? "跳转到视频对应时间" : "视频转写完成后可定位"}>
                     <MapPin size={15} />定位到视频
                   </button>
