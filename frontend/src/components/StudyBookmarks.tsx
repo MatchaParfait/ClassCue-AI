@@ -138,16 +138,17 @@ export function StudyBookmarksDialog({ libraryId, scope, onClose, onSeek }: {
           : bookmarks.data?.length ? <ul className="study-bookmark-list">{bookmarks.data.map(bookmark => <li key={bookmark.id}>
             <button type="button" className="study-bookmark-open" onClick={() => open(bookmark)} disabled={busy}
               title={bookmark.position_ms === null ? "打开视频" : `跳转到 ${formatTime(bookmark.position_ms)}`}>
-              <span className="study-bookmark-path"><FolderOpen size={12} aria-hidden="true" />
-                <span>{bookmark.path?.map(folder => folder.name).join(" › ") || "视频库"}</span></span>
               <span className="study-bookmark-reminder">
-                <span className="study-bookmark-field-label">我的提醒</span>
                 <span className={`study-bookmark-note${bookmark.note ? "" : " is-empty"}`}>{bookmark.note || "未填写提醒"}</span>
               </span>
               <span className="study-bookmark-meta">
                 <span className="study-bookmark-source">
-                  <FileVideo size={13} aria-hidden="true" /><span className="study-bookmark-field-label">视频</span>
-                  <span className="study-bookmark-video-name">{bookmark.display_name || bookmark.filename}</span>
+                  <span className="study-bookmark-video-name"><FileVideo size={13} aria-hidden="true" />
+                    <span>{bookmark.display_name || bookmark.filename}</span>
+                  </span>
+                  <span className="study-bookmark-path"><FolderOpen size={12} aria-hidden="true" />
+                    <span>{bookmark.path?.map(folder => folder.name).join(" › ") || "视频库"}</span>
+                  </span>
                 </span>
                 <span className="study-bookmark-time">
                   <span className="study-bookmark-action" aria-hidden="true">{bookmark.position_ms === null ? "打开" : "跳转"}</span>
