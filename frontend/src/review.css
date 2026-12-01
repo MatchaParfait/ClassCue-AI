@@ -66,10 +66,20 @@
 .player-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
 .player-speed { height: 30px; padding: 0 2px; border: 0; border-radius: 4px; color: var(--ui-player-text); background: var(--ui-player-surface); font: inherit; cursor: pointer; width: 58px; font-size: 12px; }
 .player-speed-control { position: relative; flex: 0 0 auto; }
-.player-speed-control .player-speed { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 54px; padding: 0 5px; }
-.player-speed-menu { position: absolute; right: 0; bottom: 38px; z-index: 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 132px; padding: 4px; border: 1px solid var(--ui-player-border); border-radius: 6px; color: var(--ui-player-text); background: var(--ui-player-surface); }
-.player-speed-menu button { display: flex; justify-content: space-between; align-items: center; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 4px; font: inherit; font-size: 12px; color: inherit; background: transparent; cursor: pointer; }
+.player-speed-control .player-speed { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 54px; padding: 0 6px; border: 1px solid var(--ui-player-border); font-variant-numeric: tabular-nums; }
+.player-speed-control .player-speed:hover, .player-speed-control .player-speed[aria-expanded="true"] { background: var(--ui-player-hover); }
+.player-speed-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; width: 152px; padding: 4px; border: 1px solid var(--ui-player-border); border-radius: 6px; color: var(--ui-player-text); background: var(--ui-player-surface); }
+.player-speed-menu button { display: flex; justify-content: space-between; align-items: center; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 4px; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; color: inherit; background: transparent; cursor: pointer; }
 .player-speed-menu button:hover, .player-speed-menu button:focus-visible { background: color-mix(in srgb, var(--ui-player-text) 14%, transparent); }
+.player-speed-menu button[aria-checked="true"] { background: var(--ui-player-hover); font-weight: 600; }
+.player-speed-menu button:focus-visible { outline-offset: -2px; }
+@container (max-width: 640px) {
+  .video-frame .player-time { margin-inline-start: auto; }
+  .video-frame .audio-channel-control { margin-inline-start: auto; }
+  .video-frame .audio-channel-popover, .video-frame .player-denoise-error { left: 0; right: auto; }
+  .video-frame .player-denoise-error { max-width: min(180px, 55cqw); }
+  .video-frame .player-speed-menu button { min-height: 28px; }
+}
 .review-sidebar { top: 92px; flex-direction: column; position: static; display: flex; height: calc(100vh - 120px); max-height: calc(100vh - 120px); min-height: 440px; padding: 0 0 0 24px; border-left: 1px solid var(--ui-border); }
 .sidebar-heading { min-height: 36px; align-items: center; }
 .sidebar-heading h2 { font-size: 18px; }
@@ -294,11 +304,8 @@
   .study-page { padding: 24px; }
   .study-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; }
   .review-sidebar { padding-left: 16px; }
-  .player-toolbar { flex-wrap: wrap; height: auto; gap: 6px; }
-  .player-toolbar-spacer { flex-basis: 100%; height: 0; }
   .player-controls { padding: 8px; }
   .player-control { width: 32px; }
-  .video-caption-area { bottom: 120px; }
   .video-section h1 { font-size: 18px; }
 }
 .recall-analysis-state { gap: 12px; padding: 28px 12px; }
