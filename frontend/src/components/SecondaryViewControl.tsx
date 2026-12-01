@@ -150,6 +150,7 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
   };
   const offsetMs = Math.round(Number(offset) * 1000);
   const validOffset = offset.trim() !== "" && Number.isSafeInteger(offsetMs);
+  const offsetChanged = !validOffset || offsetMs !== (secondary?.offset_ms ?? 0);
   const label = secondary ? active ? "切换到主视角" : "切换到副视角" : "导入副视角";
   const showImported = async (imported: Awaited<ReturnType<typeof importSecondaryView>>) => {
     const isCurrent = () => alive.current && videoIdRef.current === videoId;
@@ -256,32 +257,41 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
     <AnimatePresence>{open && <AnimatedPopup id={id} className="secondary-view-popover" role="group" aria-label="副视角设置">
       {secondary && <>
         <strong className="secondary-view-filename" title={secondary.filename}>{secondary.filename}</strong>
-        <form onSubmit={event => {
-          event.preventDefault();
-          if (!validOffset || busy || switching) return;
-          void run(async () => {
-            const view = await (onSaveSetting
-              ? onSaveSetting(secondary.video_id, { kind: "secondary_offset", previous: secondary.offset_ms, next: offsetMs })
-              : setSecondaryViewOffset(videoId, offsetMs));
-            if (alive.current) onChangeRef.current(view);
-          });
-        }}>
-          <label htmlFor={`${id}-offset`}>时间偏移（秒）</label>
-          <div className="secondary-view-offset">
-            <input id={`${id}-offset`} type="number" step="0.1" value={offset} aria-label="副视角时间偏移（秒）"
-              disabled={busy || switching} onChange={event => setOffset(event.target.value)} />
-            <button className="secondary-view-button secondary-view-save" type="submit" aria-label="保存时间偏移" title="保存时间偏移"
-              disabled={!validOffset || busy || switching || offsetMs === secondary.offset_ms}><Check size={15} /></button>
-            {offsetMs !== secondary.offset_ms && <button type="button" className="secondary-view-button secondary-view-save"
-              aria-label="恢复未保存的时间偏移" title="恢复未保存的时间偏移" disabled={busy || switching}
-              onClick={() => setOffset(String(secondary.offset_ms / 1000))}><Undo2 size={14} /></button>}
+        <div className="secondary-view-sync">
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (!validOffset || busy || switching) return;
+            void run(async () => {
+              const view = await (onSaveSetting
+                ? onSaveSetting(secondary.video_id, { kind: "secondary_offset", previous: secondary.offset_ms, next: offsetMs })
+                : setSecondaryViewOffset(videoId, offsetMs));
+              if (alive.current) onChangeRef.current(view);
+            });
+          }}>
+            <div className="secondary-view-offset-heading">
+              <label htmlFor={`${id}-offset`}>时间偏移（秒）</label>
+              {offsetChanged && <span id={`${id}-offset-draft`}>未保存</span>}
+            </div>
+            <div className="secondary-view-offset">
+              <input id={`${id}-offset`} type="number" step="0.1" value={offset} aria-label="副视角时间偏移（秒）"
+                aria-describedby={offsetChanged ? `${id}-offset-draft ${id}-offset-saved` : `${id}-offset-saved`}
+                disabled={busy || switching} onChange={event => setOffset(event.target.value)} />
+              <button className="secondary-view-button secondary-view-save" type="submit" aria-label="保存时间偏移" title="保存时间偏移"
+                disabled={!validOffset || busy || switching || !offsetChanged}><Check size={15} /></button>
+              {offsetChanged && <button type="button" className="secondary-view-button secondary-view-save"
+                aria-label="恢复未保存的时间偏移" title="恢复未保存的时间偏移" disabled={busy || switching}
+                onClick={() => setOffset(String(secondary.offset_ms / 1000))}><Undo2 size={14} /></button>}
+            </div>
+          </form>
+          <div className="secondary-view-saved-offset" id={`${id}-offset-saved`}>
+            <strong>已保存偏移</strong>
+            <span className="secondary-view-mapping">副视角时间 = 主视频时间 {secondary.offset_ms < 0 ? "-" : "+"} {Math.abs(secondary.offset_ms) / 1000} 秒</span>
           </div>
-        </form>
-        <span className="secondary-view-mapping">副视角时间 = 主视频时间 {secondary.offset_ms < 0 ? "-" : "+"} {Math.abs(secondary.offset_ms) / 1000} 秒</span>
-        <SecondaryAlignmentControl alignment={alignment}
-          disabled={demo || busy || switching || loading || !validOffset || offsetMs !== secondary.offset_ms}
-          onStart={() => setError(null)}
-        />
+          <SecondaryAlignmentControl alignment={alignment}
+            disabled={demo || busy || switching || loading || !validOffset || offsetChanged}
+            onStart={() => setError(null)}
+          />
+        </div>
         <label className="secondary-view-audio-option">
           <input type="checkbox" checked={Boolean(secondary.use_primary_audio)} disabled={busy || switching}
             onChange={event => {
