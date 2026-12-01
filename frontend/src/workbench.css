@@ -26,6 +26,48 @@
 .task-indicator.task-awaiting_api, .task-indicator.task-resource_paused { color: var(--ui-amber); background: var(--ui-surface-soft); }
 .task-indicator.task-failed { color: var(--ui-red); background: var(--ui-surface-soft); }
 .task-indicator.task-completed { color: var(--ui-green); background: var(--ui-success-soft); border-color: var(--ui-green); }
+@media (max-width: 520px) {
+  .workbench .workbench-topbar-inner { gap: 6px; padding-inline: 8px; }
+  .workbench .workbench-brand { gap: 6px; padding-inline: 8px; font-size: 12px; }
+  .workbench .workbench-brand > svg { width: 18px; flex-shrink: 0; }
+  .workbench-topbar .workbench-topbar-tools { flex: 1; justify-content: flex-end; gap: 4px; }
+  .workbench-topbar .announcement-button, .workbench-topbar .workbench-settings-link {
+    position: relative;
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+  }
+  .workbench-topbar .announcement-button > span:not(.announcement-count),
+  .workbench-topbar .workbench-settings-link > span:not(.update-available) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .workbench-topbar .announcement-count, .workbench-topbar .update-available {
+    position: absolute;
+    inset: -4px -3px auto auto;
+  }
+  .workbench-topbar .update-available {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid var(--ui-border);
+    border-radius: 50%;
+    background: var(--ui-surface);
+    font-size: 0;
+  }
+  .workbench-topbar .update-available svg { grid-area: 1 / 1; }
+  .workbench-topbar .task-indicator { flex: 0 1 auto; min-width: 38px; max-width: 84px; padding-inline: 6px; gap: 4px; }
+  .workbench-topbar .task-indicator-label, .workbench-topbar .task-indicator > svg:last-child { display: none; }
+  .workbench-topbar .task-indicator > svg:first-child { flex: 0 0 16px; width: 16px; }
+  .workbench-topbar .task-indicator-status { padding-left: 0; border-left: 0; }
+}
 .toolbar-menu { position: relative; flex: 0 0 auto; }
 .toolbar-menu-items { position: absolute; top: calc(100% + 6px); right: 0; z-index: 25; display: grid; width: 220px; max-height: 320px; overflow: auto; padding: 6px; border: 1px solid var(--ui-border); border-radius: 7px; background: var(--ui-surface); box-shadow: 0 8px 28px color-mix(in srgb, var(--ui-shadow-ink) 11.0%, transparent); animation: surface-enter var(--ui-fast) var(--ui-ease); }
 .toolbar-menu-items.is-leaving { pointer-events: none; animation: surface-leave var(--ui-fast) var(--ui-ease) forwards; }
