@@ -26,8 +26,18 @@
 .ppt-resource-name { min-width: 0; align-items: flex-start; }
 .ppt-resource-name > svg { flex-shrink: 0; margin-top: 2px; color: var(--ui-muted); }
 .ppt-resource-name .settings-hint { margin: 5px 0 0; overflow-wrap: anywhere; }
+.ppt-resource-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ppt-resource-status { color: var(--ui-muted); font-size: 12px; white-space: nowrap; }
+.ppt-resource-status[data-ready] { color: var(--ui-accent-strong); font-weight: 700; }
 .ppt-resource-size { justify-self: end; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
-.ppt-resource-task { margin-top: 18px; }
+.ppt-resource-task {
+  display: grid;
+  gap: 8px;
+  margin-block: 16px;
+}
+.ppt-resource-task-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ppt-resource-task-heading h3 { margin: 0; font-size: 14px; }
+.slide-settings .ppt-resource-task .model-preparation { margin: 0; }
 @media (max-width: 680px) {
   .ppt-resources { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
   .ppt-resource-row { gap: 12px; }
