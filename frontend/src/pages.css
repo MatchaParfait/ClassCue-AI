@@ -306,6 +306,23 @@
 .job-failed .job-status-title { color: var(--ui-red); }
 .job-interrupted .job-status-title { color: var(--ui-muted); }
 .batch-summary dd { margin: 4px 0 0; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.batch-queue-controls { display: grid; gap: 10px; }
+.batch-queue-controls .field-error { margin: 0; overflow-wrap: anywhere; }
+.batch-queue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.batch-queue-actions :is(button, a) { min-height: 38px; max-width: 100%; white-space: normal; }
+.batch-queue-actions .stop-job-button:not(:first-child) { margin-inline-start: auto; }
+.batch-process-page .batch-entry-notices {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--ui-border);
+}
+.batch-entry-notices li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 8px 12px 8px 0; }
+.batch-entry-notices li + li { border-top: 1px solid var(--ui-border); }
+.batch-entry-notices svg { margin-top: 3px; color: var(--ui-muted); }
+.batch-entry-notices .is-error { color: var(--ui-red); }
+.batch-entry-notices strong { color: var(--ui-text); font-weight: 600; }
+.batch-entry-notices p { margin: 2px 0 0; color: var(--ui-muted); }
 
 .settings-page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 25px; margin: 0; padding: 0 0 24px; border-bottom: 1px solid var(--ui-border); }
 .settings-page-heading h1 { margin: 0; }

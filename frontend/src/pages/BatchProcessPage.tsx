@@ -16,7 +16,7 @@ import {
   PauseCircle,
   Settings2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { cancelJob, getJob, openPicker, pollPicker, processBatch, resumeJob, getPausedJobs, getAsrSelection, getAiSettings, previewBatch, getLatestBatch, retryBatch } from "../api/client";
 import type { Job } from "../types";
@@ -54,6 +54,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   const [pickerIndex, setPickerIndex] = useState<number | null>(null);
   const [jobId, setJobId] = useState<string | number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const pausedJobs = useQuery({ queryKey: ["paused-jobs"], queryFn: getPausedJobs, enabled: active, staleTime: 15_000 });
@@ -97,6 +98,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
     onSuccess: (result, importOnly) => {
       setJobId(result.job_id);
       onJob?.(result.job_id);
+      setQueueError(null);
       setFolders([""]);
       setError(result.errors?.length ? result.errors.join("；") : null);
       setNotice(importOnly
@@ -111,14 +113,14 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
       const warning = skip ? job.data?.skip_retranscription_warning : job.data?.retranscription_warning;
       return warning ? resumeJob(jobId!, skip, warning.confirmation) : resumeJob(jobId!, skip);
     },
+    onMutate: () => setQueueError(null),
     onSuccess: (result) => {
       setJobId(result.job_id ?? result.id);
       onJob?.(result.job_id ?? result.id);
       setStopping(false);
-      setError(null);
     },
     onError: (reason) => {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setQueueError(reason instanceof Error ? reason.message : String(reason));
       void job.refetch();
     },
   });
@@ -128,18 +130,18 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
       const warning = job.data?.retranscription_warning;
       return warning ? retryBatch(jobId!, warning.confirmation) : retryBatch(jobId!);
     },
+    onMutate: () => setQueueError(null),
     onSuccess: (result) => {
       const id = result.job_id ?? result.id;
       queryClient.setQueryData(["jobs", id], result);
       setJobId(id);
       onJob?.(id);
       setStopping(false);
-      setError(null);
       setNotice("已提交未完成视频");
       void queryClient.invalidateQueries({ queryKey: ["batch-latest"] });
     },
     onError: (reason) => {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setQueueError(reason instanceof Error ? reason.message : String(reason));
       void job.refetch();
     },
   });
@@ -282,20 +284,6 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
             }} />
           </div>
           <div className="process-primary-actions">
-          {currentJob?.retranscription_warning && <p className="field-error" role="status">
-            {currentJob.retranscription_warning.message}
-            {currentJob.status === "resource_paused" && (currentJob.skip_retranscription_warning
-              ? ` 跳过当前文件后，${currentJob.skip_retranscription_warning.message}`
-              : " 跳过当前文件可继续处理其余视频。")}
-          </p>}
-          {currentJob?.status === "resource_paused" && <div className="process-actions">
-            <button className="primary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(false)}><RotateCcw size={16} />{currentJob.retranscription_warning ? "确认并继续队列" : "继续队列"}</button>
-            <button className="secondary-button" disabled={isBusy} onClick={() => resumeMutation.mutate(true)}><SkipForward size={16} />{currentJob.skip_retranscription_warning ? "确认并跳过当前文件" : "跳过当前文件"}</button>
-          </div>}
-          {retryable && <div className="process-actions">
-            <button className="primary-button" type="button" disabled={isBusy} onClick={() => retryMutation.mutate()}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : currentJob?.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
-            {currentJob?.status === "awaiting_api" && <Link className="secondary-button" to="/settings?section=ai"><Settings2 size={15} /> AI 服务设置</Link>}
-          </div>}
           <div className="process-actions batch-import-actions">
             <button className={retryable ? "secondary-button" : "primary-button"} type="button" onClick={() => start(false)} disabled={isBusy || !canImport}>
               <Sparkles size={16} /> {mutation.isPending ? "正在排队…" : isBusy ? "批处理中…" : currentJob ? "导入并开始新批次" : "导入并开始批处理"}
@@ -304,17 +292,38 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
               <FolderOpen size={16} /> 仅导入
             </button>
           </div>
-          {latest.isError && <p className="field-error">无法恢复最近批次：{latest.error.message}</p>}
           {error && <p className="field-error"><AlertCircle size={14} />{error}</p>}
           </div>
         </section>
 
         <section className="process-section process-status-section">
           <div className="section-heading compact"><div><h2><CharacterEye heading />队列状态</h2></div><span className="count-pill">{validFolders.length || currentJob?.folders?.length || 0} 个文件夹</span></div>
-          {currentJob ? <BatchJobStatus job={currentJob} onCancel={() => {
-            setStopping(true);
-            void cancelJob(currentJob.job_id ?? currentJob.id).then((result) => queryClient.setQueryData(["jobs", jobId], result)).catch((reason) => { setStopping(false); setError(reason instanceof Error ? reason.message : String(reason)); });
-          }} stopping={stopping} /> : <div className="job-empty"><FolderOpen size={18} /><span>暂无批处理任务</span></div>}
+          {latest.isError && <p className="field-error" role="alert">无法恢复最近批次：{latest.error.message}</p>}
+          {currentJob ? <BatchJobStatus
+            job={currentJob}
+            error={queueError}
+            stopping={stopping}
+            recoveryPending={resumeMutation.isPending || retryMutation.isPending}
+            onCancel={() => {
+              setQueueError(null);
+              setStopping(true);
+              void cancelJob(currentJob.job_id ?? currentJob.id)
+                .then((result) => queryClient.setQueryData(["jobs", jobId], result))
+                .catch((reason) => {
+                  setStopping(false);
+                  setQueueError(reason instanceof Error ? reason.message : String(reason));
+                });
+            }}
+          >
+            {currentJob.status === "resource_paused" && <>
+              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => resumeMutation.mutate(false)}><RotateCcw size={16} />{currentJob.retranscription_warning ? "确认并继续队列" : "继续队列"}</button>
+              <button className="secondary-button" type="button" disabled={isBusy || stopping} onClick={() => resumeMutation.mutate(true)}><SkipForward size={16} />{currentJob.skip_retranscription_warning ? "确认并跳过当前文件" : "跳过当前文件"}</button>
+            </>}
+            {retryable && <>
+              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => retryMutation.mutate()}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : currentJob.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
+              {currentJob.status === "awaiting_api" && <Link className="secondary-button" to="/settings?section=ai"><Settings2 size={15} /> AI 服务设置</Link>}
+            </>}
+          </BatchJobStatus> : <div className="job-empty"><FolderOpen size={18} /><span>暂无批处理任务</span></div>}
         </section>
       </div>
       {notice && <div className="toast" role="status"><CheckCircle2 size={17} /><span>{notice}</span><button type="button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={15} /></button></div>}
@@ -322,8 +331,14 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   );
 }
 
-function BatchJobStatus({ job, onCancel, stopping }: { job: Job; onCancel: () => void; stopping: boolean }) {
+function BatchJobStatus({ job, onCancel, stopping, recoveryPending, error, children }: {
+  job: Job; onCancel: () => void; stopping: boolean; recoveryPending: boolean; error: string | null; children: ReactNode;
+}) {
   const progress = Math.max(0, Math.min(100, Number(job.progress ?? 0)));
+  const paused = job.status === "resource_paused";
+  const canStop = !isTerminal(job) || paused;
+  const warning = job.retranscription_warning;
+  const notices = job.batch_entries?.filter((entry) => entry.error || entry.warning) ?? [];
   return (
     <div className={`job-status job-${job.status}`}>
       <div className="job-status-heading"><div className="job-status-title">{job.status === "completed" ? <CheckCircle2 size={20} /> : ["resource_paused", "awaiting_api", "interrupted"].includes(job.status) ? <PauseCircle size={20} /> : job.status === "failed" ? <AlertCircle size={20} /> : <LoaderCircle className="spin" size={20} />}<strong>{jobStatusLabel(job.status)}</strong></div><span>{Math.round(progress)}%</span></div>
@@ -337,12 +352,32 @@ function BatchJobStatus({ job, onCancel, stopping }: { job: Job; onCancel: () =>
         <div><dt>待 AI</dt><dd>{job.batch_summary.awaiting_ai}</dd></div>
         <div><dt>尚未转写</dt><dd>{job.batch_summary.pending_asr}</dd></div>
       </dl>}
-      {job.batch_entries?.some((entry) => entry.error || entry.warning) && <ul className="batch-entry-notices">
-        {job.batch_entries.filter((entry) => entry.error || entry.warning).map((entry, index) => <li key={index}>{entry.label || entry.source_path?.split(/[\\/]/).pop() || `视频 ${entry.video_id}`}：{entry.error || entry.warning}</li>)}
-      </ul>}
       <FireRedResourceStatus resource={job.resource} />
       {job.error_message && <p className="job-error"><AlertCircle size={14} />{job.error_message}</p>}
-      {(!isTerminal(job) || job.status === "resource_paused") && <button className="stop-job-button" type="button" onClick={onCancel} disabled={stopping}><Ban size={15} /> {stopping ? "正在停止…" : "停止批处理"}</button>}
+      {(canStop || job.can_retry || warning || error) && <div className="batch-queue-controls">
+        {warning && <p className="field-error" role="status">
+          {warning.message}
+          {paused && (job.skip_retranscription_warning
+            ? ` 跳过当前文件后，${job.skip_retranscription_warning.message}`
+            : " 跳过当前文件可继续处理其余视频。")}
+        </p>}
+        {(canStop || job.can_retry) && <div className="batch-queue-actions">
+          {children}
+          {canStop && <button className="stop-job-button" type="button" onClick={onCancel} disabled={stopping || recoveryPending}><Ban size={15} /> {stopping ? "正在停止…" : "停止批处理"}</button>}
+        </div>}
+        {error && <p className="field-error" role="alert"><AlertCircle size={14} />{error}</p>}
+      </div>}
+      {notices.length > 0 && <ul className="batch-entry-notices" aria-label="逐文件处理提示" role="list">
+        {notices.map((entry, index) => (
+          <li key={index}>
+            <AlertCircle className={entry.error ? "is-error" : undefined} size={15} aria-hidden="true" />
+            <div>
+              <strong>{entry.label || entry.source_path?.split(/[\\/]/).pop() || `视频 ${entry.video_id}`}</strong>
+              <p>{entry.error || entry.warning}</p>
+            </div>
+          </li>
+        ))}
+      </ul>}
     </div>
   );
 }
