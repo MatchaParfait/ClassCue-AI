@@ -7,24 +7,27 @@ import "../shortcuts.css";
 
 const nativeBinding = (value: string) => value.toUpperCase().replace("CTRL", "Ctrl").replace("ALT", "Alt").replace("SHIFT", "Shift");
 
-function KeyRecorder({ label, value, disabled, onChange, onError }: {
-  label: string; value: string; disabled?: boolean; onChange: (value: string) => void; onError: (message: string) => void;
+function KeyRecorder({ label, slot, value, disabled, onChange, onError }: {
+  label: string; slot?: "primary" | "spare"; value: string; disabled?: boolean; onChange: (value: string) => void; onError: (message: string) => void;
 }) {
   const [recording, setRecording] = useState(false);
-  return <div className={`shortcut-recorder${recording ? " is-recording" : ""}`}>
-    <input data-shortcut-recorder readOnly disabled={disabled} aria-label={label} value={formatBinding(value)}
-      placeholder={recording ? "请按下快捷键…" : label.includes("备用") ? "备用键（可选）" : "未设置"} title="点击后按下快捷键；Backspace 清除，Esc 结束录入"
-      onFocus={() => setRecording(true)} onBlur={() => setRecording(false)}
-      onKeyDown={event => {
-        if (event.key === "Tab") return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.key === "Escape") { event.currentTarget.blur(); return; }
-        if (event.nativeEvent.isComposing || event.repeat) return;
-        if (["Backspace", "Delete"].includes(event.key) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) { onChange(""); return; }
-        try { const value = bindingFromEvent(event.nativeEvent); if (value) { onChange(value); onError(""); } }
-        catch { onError("请选择字母、数字、方向键或功能键；Tab、Enter、Esc 保留基础操作。"); }
-      }} />
-    <button type="button" className="icon-button" aria-label={`清除${label}`} title="清除快捷键" disabled={disabled || !value} onClick={() => onChange("")}><X size={14} /></button>
+  return <div className="shortcut-binding">
+    {slot && <span className="shortcut-binding-label" aria-hidden="true">{slot === "primary" ? "主键" : "备用键"}</span>}
+    <div className={`shortcut-recorder${recording ? " is-recording" : ""}`}>
+      <input data-shortcut-recorder readOnly disabled={disabled} aria-label={label} value={formatBinding(value)}
+        placeholder={recording ? "请按下快捷键…" : "未设置"} title="点击后按下快捷键；Backspace 清除，Esc 结束录入"
+        onFocus={() => setRecording(true)} onBlur={() => setRecording(false)}
+        onKeyDown={event => {
+          if (event.key === "Tab") return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.key === "Escape") { event.currentTarget.blur(); return; }
+          if (event.nativeEvent.isComposing || event.repeat) return;
+          if (["Backspace", "Delete"].includes(event.key) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) { onChange(""); return; }
+          try { const value = bindingFromEvent(event.nativeEvent); if (value) { onChange(value); onError(""); } }
+          catch { onError("请选择字母、数字、方向键或功能键；Tab、Enter、Esc 保留基础操作。"); }
+        }} />
+      <button type="button" className="icon-button" aria-label={`清除${label}`} title="清除快捷键" disabled={disabled || !value} onClick={() => onChange("")}><X size={14} /></button>
+    </div>
   </div>;
 }
 
@@ -105,7 +108,7 @@ export function ShortcutSettings() {
         {shortcutDefinitions.filter(item => item.group === group).map(item => <div className="shortcut-row" key={item.id}>
           <div><strong>{item.label}</strong><p>{item.hint}</p></div>
           <div className="shortcut-bindings">{[0, 1].map(index => <KeyRecorder key={index} label={`${item.label}${index ? "备用" : ""}快捷键`}
-            value={draft[item.id][index] ?? ""} onError={setError} onChange={value => {
+            slot={index ? "spare" : "primary"} value={draft[item.id][index] ?? ""} onError={setError} onChange={value => {
               const bindings = [...draft[item.id]];
               bindings[index] = value;
               setDraft({ ...draft, [item.id]: bindings.filter(Boolean) }); changed();
