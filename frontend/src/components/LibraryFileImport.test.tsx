@@ -57,6 +57,11 @@ function drag(type: string, files: File[] = [], target = container.querySelector
 async function settle(check: () => void) {
   await vi.waitFor(async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); check(); });
 }
+function expectIssue(filename: string, message: string) {
+  const issue = [...container.querySelectorAll(".library-import-issues li")]
+    .find(row => row.querySelector("strong")?.textContent === filename);
+  expect(issue?.querySelector("span")?.textContent).toBe(message);
+}
 
 it("highlights external files, keeps nested transitions stable, and clears on leaving or cancel", () => {
   expect(drag("dragenter").transfer.dropEffect).toBe("copy");
@@ -82,7 +87,8 @@ it("imports multiple files sequentially, blocks overlapping drops, and refreshes
   vi.mocked(uploadVideo).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   const invalidate = vi.spyOn(client, "invalidateQueries");
   drag("drop", [video("one.MP4"), video("two.mkv")]);
-  expect(container.textContent).toContain("正在导入 1/2：one.MP4");
+  expect(container.querySelector(".library-import-stage")?.textContent).toContain("正在导入 1/2");
+  expect(container.querySelector(".library-import-filename")?.textContent).toBe("one.MP4");
   expect(container.querySelector(".library-file-drop-overlay")).toBeNull();
   drag("drop", [video("ignored.mp4")]);
   await settle(() => expect(uploadVideo).toHaveBeenCalledTimes(1));
@@ -99,9 +105,9 @@ it("reports unsupported, empty, oversized files and directories without making r
   Object.defineProperty(huge, "size", { value: 1024 * 1024 * 1024 + 1 });
   drag("drop", [video("notes.txt"), new File([], "empty.mp4"), huge]);
   await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 3 个文件未导入"));
-  expect(container.textContent).toContain("notes.txt：不支持的格式");
-  expect(container.textContent).toContain("empty.mp4：文件为空");
-  expect(container.textContent).toContain("huge.mp4：文件超过 1GB");
+  expectIssue("notes.txt", "不支持的格式");
+  expectIssue("empty.mp4", "文件为空");
+  expectIssue("huge.mp4", "文件超过 1GB");
   expect(uploadVideo).not.toHaveBeenCalled();
   drag("drop", []);
   expect(container.textContent).toContain("不支持文件夹");
@@ -113,7 +119,7 @@ it("preserves partial successes and retries only failed files", async () => {
     .mockRejectedValueOnce(new Error("磁盘空间不足"));
   const second = video("second.mp4");
   drag("drop", [video(), second]);
-  await settle(() => expect(container.textContent).toContain("second.mp4：磁盘空间不足"));
+  await settle(() => expectIssue("second.mp4", "磁盘空间不足"));
   expect(container.textContent).toContain("已导入 1 个文件，剩余 1 个文件未导入");
   const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "重试失败项")!;
   act(() => retry.click());
@@ -176,8 +182,8 @@ it("keeps the cancel spinner and blocks imports until backend cleanup is confirm
   expect(container.textContent).not.toContain("已导入");
   await act(async () => cleaned(operation("cancelled", { cancel_requested: true })));
   await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 2 个文件未导入"));
-  expect(container.textContent).toContain("first.mp4：已取消，未导入");
-  expect(container.textContent).toContain("queued.mp4：已取消，尚未开始导入");
+  expectIssue("first.mp4", "已取消，未导入");
+  expectIssue("queued.mp4", "已取消，尚未开始导入");
   expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
     ["videos"], ["library"], ["library-status"], ["library-undo-latest"], ["library-redo-latest"],
   ]);
@@ -292,7 +298,7 @@ it("closes an unused reservation after a rejected upload and preserves the error
   vi.mocked(getVideoImport).mockResolvedValueOnce(operation("ready"));
   vi.mocked(cancelVideoImport).mockResolvedValueOnce(operation("cancelled", { cancel_requested: true }));
   drag("drop", [video()]);
-  await settle(() => expect(container.textContent).toContain("lesson.mp4：fixture upload unavailable"));
+  await settle(() => expectIssue("lesson.mp4", "fixture upload unavailable"));
   expect(cancelVideoImport).toHaveBeenCalledWith("synthetic-operation");
   expect(acknowledgeVideoImport).toHaveBeenCalledOnce();
   expect(container.textContent).toContain("重试失败项");
@@ -350,7 +356,7 @@ it("rediscovers a cleanup failure after a full page reload and does not retransm
   vi.mocked(retryVideoImportCleanup).mockResolvedValueOnce(operation("cancelled", { cancel_requested: true }));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "重试清理")!.click());
   await settle(() => expect(container.textContent).toContain("已恢复的导入结果：已导入 0 个文件，剩余 1 个文件未导入"));
-  expect(container.textContent).toContain("previous-upload.mp4：已取消，未导入；请重新选择文件");
+  expectIssue("previous-upload.mp4", "已取消，未导入；请重新选择文件");
   expect(container.textContent).not.toContain("重试失败项");
   expect(uploadVideo).not.toHaveBeenCalled();
 });
