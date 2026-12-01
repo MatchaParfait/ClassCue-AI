@@ -327,10 +327,30 @@
   .settings-heron .settings-heron-neck { height: 100%; object-fit: fill; }
 }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 48px; align-items: start; margin-top: 32px; }
-.settings-navigation { display: grid; position: sticky; top: calc(var(--app-header-height, 64px) + 24px); gap: 6px; }
+.settings-navigation { display: grid; position: sticky; top: calc(var(--app-header-height, 64px) + 24px); gap: 3px; }
 .settings-navigation button { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 10px 14px; border: 1px solid transparent; border-radius: 6px; color: var(--ui-muted); background: transparent; text-align: left; font-size: 14px; }
+.settings-navigation button > svg { flex: none; }
+.settings-navigation button > span:not(.selection-indicator) { min-width: 0; overflow-wrap: anywhere; }
 .settings-navigation button:hover { background: var(--ui-surface-soft); color: var(--ui-text); }
+.settings-navigation button:not([aria-current]):hover { border-color: var(--ui-border-strong); }
+.settings-navigation button:focus-visible { outline-offset: -2px; }
 .settings-navigation button[aria-current="page"] { background: var(--ui-accent-soft); color: var(--ui-accent-strong); font-weight: 500; }
+.settings-navigation .settings-onboarding-trigger { margin-top: 8px; }
+.settings-navigation .settings-onboarding-trigger::before {
+  position: absolute;
+  inset: -6px 10px auto;
+  border-top: 1px solid var(--ui-border);
+  content: "";
+}
+@media (max-width: 760px) {
+  .settings-page .settings-navigation {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 6px;
+  }
+  .settings-navigation button { gap: 8px; padding-inline: 10px; }
+  .settings-navigation .settings-onboarding-trigger { grid-column: 1 / -1; }
+}
 .settings-content { min-width: 0; max-width: 960px; padding-left: 32px; border-left: 1px solid var(--ui-border); }
 .settings-section { margin-top: 18px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .settings-section-heading { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 28px; align-items: flex-start; }
