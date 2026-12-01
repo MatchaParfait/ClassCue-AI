@@ -615,7 +615,7 @@ it.each([
   const card = () => page.container.querySelector(`[data-model-id="${modelId}"]`)!;
   const save = () => [...page.container.querySelectorAll("button")].find((node) => node.textContent?.includes("保存模型选择"))!;
   try {
-    await waitFor(() => expect(card()?.querySelector(`input[name="${engine}-device"]`)).not.toBeNull());
+    await waitFor(() => expect(card()?.querySelector(`input[name="${engine}-device"]`)).toBeInstanceOf(HTMLInputElement));
     const gpu = card().querySelector<HTMLInputElement>('input[value="gpu"]')!;
     const cpu = card().querySelector<HTMLInputElement>('input[value="cpu"]')!;
     await waitFor(() => expect(gpu.checked).toBe(available));
