@@ -562,9 +562,11 @@ function AsrSection({
   const hasDeviceChoice = selectedModel && (isFireRedModel(selectedModel) || selectedModel.engine === "paraformer" || selectedModel.engine === "dolphin");
   const selectionUnchanged = selectedId === savedModel?.id
     && (!hasDeviceChoice || selectedDevice === savedDevice);
+  const hasSelectionDraft = Boolean(selectedModel && !selectionUnchanged
+    && `${selectedId}:${selectedDevice}` !== acceptedSelection);
 
   const clearAsrDraft = useUnsavedDraft({
-    label: "ASR 模型与设备", dirty: Boolean(selectedModel && !selectionUnchanged && `${selectedId}:${deviceFor(selectedModel)}` !== acceptedSelection),
+    label: "ASR 模型与设备", dirty: hasSelectionDraft,
     busy: selectionMutation.isPending, save: () => saveSelection(true),
     discard: () => { setSelectedId(savedModel?.id ?? ""); setDeviceDrafts({}); setAcceptedSelection(null); },
   });
@@ -601,7 +603,8 @@ function AsrSection({
             <div className="asr-model-grid asr-more-grid">{whisperModels.map(renderModel)}</div>
           </details>}
           <p className="asr-benchmark-note">耗时为 60 分钟视频的参考值，含按相对速度换算的数据；实际表现随硬件和录音条件变化。</p>
-          <div className="settings-action-row">
+          <div className="settings-action-row asr-selection-actions"
+            data-sticky={(!guided && hasSelectionDraft) || undefined}>
             <button className="primary-button" type="button" disabled={!selectedModel || selectionMutation.isPending
               || !canSelect(selectedModel) || selectionUnchanged} onClick={() => void saveSelection().catch(() => undefined)}>
               {selectionMutation.isPending ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />} 保存模型选择
@@ -665,8 +668,11 @@ function AiSection({
     }
   }, [active, connectionDialog, connectionBusy]);
   const modelsDialogRef = useRef<HTMLElement>(null);
-  const modelsCloseRef = useRef<HTMLButtonElement>(null);
-  useModalFocus(active && modelsDialogOpen, modelsDialogRef, modelsCloseRef, () => setModelsDialogOpen(false));
+  const modelsSearchRef = useRef<HTMLInputElement>(null);
+  const loadModelsRef = useRef<HTMLButtonElement>(null);
+  const concurrencyErrorId = useId();
+  useModalFocus(active && modelsDialogOpen, modelsDialogRef, modelsSearchRef, () => setModelsDialogOpen(false),
+    undefined, loadModelsRef.current);
   useEffect(() => { if (!active) setModelsDialogOpen(false); }, [active]);
   useEffect(() => {
     if (!data || draftingNew || dirty.current || apiKey.trim() || removeKey) return;
@@ -898,16 +904,18 @@ function AiSection({
           <div className="settings-form-grid">
             <div className="ai-model-field">
               <label className="settings-field"><span>模型名称</span><input value={form.model} onChange={(event) => update("model", event.target.value)} placeholder="获取后选择，或手动输入" /></label>
-              <button className="secondary-button compact" type="button" disabled={!endpointReady || loadingModels} onClick={() => void loadModels()}>
+              <button ref={loadModelsRef} className="secondary-button compact" type="button" disabled={!endpointReady || loadingModels} onClick={() => void loadModels()}>
                 {loadingModels ? <LoaderCircle className="spin" size={16} /> : <Server size={16} />} 获取模型
               </button>
             </div>
-            <label className="settings-field"><span>API 并发上限</span>
+            <label className="settings-field ai-concurrency-field"><span>API 并发上限</span>
               <input type="number" min={1} max={16} step={1} inputMode="numeric" value={concurrency}
-                aria-invalid={!concurrencyValid}
+                aria-invalid={!concurrencyValid} aria-describedby={concurrencyValid ? undefined : concurrencyErrorId}
                 title="每个分析任务同时进行的 API 请求上限；保存后用于新任务"
                 onChange={(event) => update("request_concurrency", Number(event.target.value))} />
             </label>
+            {!concurrencyValid && <p id={concurrencyErrorId} className="field-error ai-concurrency-error"
+              role="status">请输入 1 到 16 之间的整数。</p>}
             <label className="settings-field full"><span>思考强度</span>
               <select aria-label="思考强度" aria-describedby="ai-reasoning-hint" value={form.reasoning_effort ?? "high"}
                 onChange={(event) => update("reasoning_effort", event.target.value as AiSettings["reasoning_effort"])}>
@@ -964,9 +972,10 @@ function AiSection({
           <section ref={modelsDialogRef} className="models-dialog" role="dialog" aria-modal="true" aria-labelledby="remote-models-title" onClick={(event) => event.stopPropagation()}>
             <div className="dialog-heading">
               <div><p className="eyebrow">远程模型</p><h2 id="remote-models-title">选择模型名称</h2></div>
-              <button ref={modelsCloseRef} className="icon-button" type="button" onClick={() => setModelsDialogOpen(false)} aria-label="关闭模型列表"><XCircle size={17} /></button>
+              <button className="icon-button" type="button" onClick={() => setModelsDialogOpen(false)} aria-label="关闭模型列表"><XCircle size={17} /></button>
             </div>
-            <input className="models-search" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="搜索模型名称" autoFocus />
+            <input ref={modelsSearchRef} type="search" className="models-search" aria-label="搜索模型名称"
+              value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="搜索模型名称" />
             <div className="models-list">
               {remoteModels.filter((model) => model.toLowerCase().includes(modelSearch.trim().toLowerCase())).map((model) => (
                 <button className={`model-option${model === form.model ? " selected" : ""}`} type="button" key={model} onClick={() => {
