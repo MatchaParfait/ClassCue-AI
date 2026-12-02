@@ -21,10 +21,14 @@ python scripts/check_repository_hygiene.py
 Push-Location frontend
 npm ci
 Pop-Location
-node tests/run_validation.cjs --full
 ```
 
-本机全量入口按顺序运行后端测试、单 worker 的前端测试和生产构建。
+提交前在本机验证受改动影响的部分。纯文档或截图修改检查链接、图片和差异即可。
+后端修改用 `python -m pytest` 指定相关测试，前端修改用 `npm --prefix frontend test -- <测试文件>`
+运行相关用例。涉及构建配置、共享依赖或跨模块行为时，按影响扩大验证范围。
+
+PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整套后端测试、
+前端测试和生产构建时，可运行 `node tests/run_validation.cjs --full`。
 如果使用独立测试环境，先将 `CLASSROOM_TEST_PYTHON` 设为该环境的解释器。
 
 运行时依赖在 `pyproject.toml` 中声明。依赖发生变化时，请运行 `uv lock` 并提交

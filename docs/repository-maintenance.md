@@ -51,8 +51,8 @@ repository's actual identity and visibility before pushing.
 3. Review `git diff --cached --stat`, `git diff --cached`, and
    `git diff --cached --check`.
 4. Run `python scripts/check_repository_hygiene.py` after staging.
-5. Run locked backend tests, frontend tests, and the frontend production build
-   as described in [CONTRIBUTING.md](../CONTRIBUTING.md).
+5. 按[贡献指南](../CONTRIBUTING.md#开发环境)在本机验证受改动影响的部分。
+   纯文档或截图修改检查链接、图片和差异。根据实际影响扩大测试范围。
 6. Confirm that the actual destination branch and repository are public-safe.
 
 The hygiene checker is a deterministic check of staged paths and selected
@@ -60,9 +60,9 @@ high-confidence credential formats. It is not a comprehensive secret scanner,
 license audit, content anonymizer, or examination of every historical commit.
 Review documentation, screenshots, and new assets manually.
 
-Configure the public default branch to require successful backend and frontend
-checks and reviewed pull requests. Workflow files alone do not enable branch
-protection in repository settings.
+通过 PR 合并到默认分支。GitHub 仓库分支规则要求 `test`、`frontend`、
+`agent-mcp` 和 `bilibili-plugin` 检查通过。工作流负责运行检查，仓库规则负责阻止
+未通过检查的 PR 合并。仅在复现 CI 或变更影响需要时，在本机运行全量验证。
 
 ## PR 目标与分支同步
 
