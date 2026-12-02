@@ -104,6 +104,16 @@
 .library-toolbar-tools, .sort-control { display: inline-flex; align-items: center; gap: 10px; color: var(--ui-muted); font-size: 12px; }
 .sort-control select { border: 1px solid var(--ui-border); border-radius: 5px;
   color: var(--ui-accent-strong); min-height: 32px; height: 32px; padding: 4px 24px 4px 8px; background: var(--ui-surface); font-size: 12px; }
+@media (max-width: 620px) {
+  .library-toolbar > .library-toolbar-tools {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .library-toolbar-tools > .sort-control { flex: 1 1 100%; min-width: 0; }
+  .library-toolbar-tools > .sort-control select { width: 0; min-width: 0; }
+}
 .library-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 24px 0 16px; min-height: 34px; }
 .library-section-heading h2 { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
 .library-section-heading h2 span { color: var(--ui-muted); font-size: 12px; font-weight: 400; }
