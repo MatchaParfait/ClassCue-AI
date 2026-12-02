@@ -10,6 +10,9 @@
 .cache-cleanup-schedule svg { flex: 0 0 auto; margin-top: 3px; }
 .cache-cleanup-manual-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 32px 0 16px; }
 .cache-cleanup-manual-heading h3 { margin: 0; font-size: 15px; }
+.cache-cleanup-manual-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px; }
+.cache-cleanup-manual-controls > .settings-field { min-width: 0; }
+.cache-cleanup-manual-controls > button { min-height: 40px; white-space: nowrap; }
 .cache-cleanup-table-heading, .cache-cleanup-item { display: grid; grid-template-columns: minmax(0, 1fr) 82px 82px; gap: 12px; align-items: start; }
 .cache-cleanup-table-heading { padding: 10px 0; color: var(--ui-muted); font-size: 12px; border-bottom: 1px solid var(--ui-border); }
 .cache-cleanup-item { padding: 16px 0; border-bottom: 1px solid var(--ui-border); cursor: pointer; }
@@ -27,7 +30,8 @@
 .cache-cleanup-section .settings-action-row > button { flex-shrink: 0; min-width: max-content; }
 @media (max-width: 620px) {
   .cache-cleanup-preferences .settings-form-grid { grid-template-columns: 1fr; }
-  .cache-cleanup-section .settings-section-heading { flex-wrap: wrap; gap: 16px; }
+  .cache-cleanup-manual-heading { display: grid; gap: 12px; }
+  .cache-cleanup-manual-controls > .settings-field { flex: 1 1 132px; }
   .cache-cleanup-table-heading, .cache-cleanup-item { grid-template-columns: minmax(0, 1fr) 66px 66px; gap: 8px; }
   .cache-cleanup-item-name { gap: 7px; }
   .cache-cleanup-size { font-size: 12px; }

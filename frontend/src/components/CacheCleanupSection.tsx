@@ -74,10 +74,6 @@ export function CacheCleanupSection({ active, onJob }: { active: boolean; onJob?
   return <section className="settings-section cache-cleanup-section" aria-labelledby="cache-cleanup-title">
     <div className="settings-section-heading">
       <div className="settings-section-title"><Trash2 size={18} /><h2 id="cache-cleanup-title">缓存清理</h2></div>
-      <button type="button" className="secondary-button compact" disabled={!active || inventory.isFetching || busy}
-        onClick={() => { setError(""); void inventory.refetch(); }}>
-        {inventory.isFetching ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}检查占用
-      </button>
     </div>
     <p className="settings-hint">安装验证通过、字幕保存成功后，自动回收本次安装包和转写中间文件。原视频、字幕、笔记、PPT、题图和删除恢复文件保留。</p>
     {status.isLoading && <p role="status" className="settings-loading">正在读取清理设置…</p>}
@@ -108,11 +104,18 @@ export function CacheCleanupSection({ active, onJob }: { active: boolean; onJob?
       </button>
     </fieldset>}
     <p className="settings-hint cache-cleanup-schedule"><Clock3 size={14} />软件运行期间检查，到期后等待空闲再执行；暂停任务存在时延后。</p>
-    <div className="cache-cleanup-manual-heading"><h3>手动清理</h3>
-      <label className="settings-field"><span>清理范围</span><select aria-label="手动清理范围" disabled={busy}
-        value={mode} onChange={event => setMode(event.target.value as CleanupMode)}>
-        <option value="expired">过期缓存</option><option value="all">全部可清理缓存</option>
-      </select></label>
+    <div className="cache-cleanup-manual-heading">
+      <h3>手动清理</h3>
+      <div className="cache-cleanup-manual-controls">
+        <label className="settings-field"><span>清理范围</span><select aria-label="手动清理范围" disabled={busy}
+          value={mode} onChange={event => setMode(event.target.value as CleanupMode)}>
+          <option value="expired">过期缓存</option><option value="all">全部可清理缓存</option>
+        </select></label>
+        <button type="button" className="secondary-button compact" disabled={!active || inventory.isFetching || busy}
+          onClick={() => { setError(""); void inventory.refetch(); }}>
+          {inventory.isFetching ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}检查占用
+        </button>
+      </div>
     </div>
     {inventory.isError && <p role="alert" className="field-error">占用检查失败，请重试检查。</p>}
     {!inventory.data && !inventory.isFetching && <p className="settings-hint">尚未统计缓存占用。</p>}
