@@ -51,8 +51,8 @@ repository's actual identity and visibility before pushing.
 3. Review `git diff --cached --stat`, `git diff --cached`, and
    `git diff --cached --check`.
 4. Run `python scripts/check_repository_hygiene.py` after staging.
-5. Run locked backend tests, frontend tests, and the frontend production build
-   as described in [CONTRIBUTING.md](../CONTRIBUTING.md).
+5. 按[贡献指南](../CONTRIBUTING.md#开发环境)在本机验证受改动影响的部分。
+   纯文档或截图修改检查链接、图片和差异。根据实际影响扩大测试范围。
 6. Confirm that the actual destination branch and repository are public-safe.
 
 The hygiene checker is a deterministic check of staged paths and selected
@@ -60,9 +60,19 @@ high-confidence credential formats. It is not a comprehensive secret scanner,
 license audit, content anonymizer, or examination of every historical commit.
 Review documentation, screenshots, and new assets manually.
 
-Configure the public default branch to require successful backend and frontend
-checks and reviewed pull requests. Workflow files alone do not enable branch
-protection in repository settings.
+通过 PR 合并到默认分支。GitHub 仓库分支规则要求 `test`、`frontend`、
+`agent-mcp` 和 `bilibili-plugin` 检查通过。工作流负责运行检查，仓库规则负责阻止
+未通过检查的 PR 合并。仅在复现 CI 或变更影响需要时，在本机运行全量验证。
+
+## PR 目标与分支同步
+
+可以独立交付的改动通常各自向默认分支发起 PR。若改动依赖尚未合并的分支，
+可以先将该依赖分支设为 PR 目标。依赖合入默认分支后，将 PR 目标改回默认分支，
+并检查差异是否只包含本次改动。若需维护旧版本，可以将对应的维护分支设为目标。
+
+默认分支收到新改动后，其他开发分支可以继续工作。若新改动影响正在开发的功能，
+应尽早同步目标分支并验证受影响的行为。准备合并时，如果存在合并冲突，
+或 GitHub 要求 PR 分支与目标分支同步，先更新 PR 分支并等待必需的 CI 检查通过。
 
 ## Previously Published Sensitive Material
 
