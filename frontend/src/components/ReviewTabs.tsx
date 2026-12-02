@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Library, Play, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Library, Play, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { Video } from "../types";
 import { useUnsavedLeave } from "./UnsavedChanges";
@@ -54,13 +54,27 @@ export function ReviewTabs() {
   const navigate = useNavigate();
   const leave = useUnsavedLeave();
   const list = useRef<HTMLDivElement>(null);
+  const overview = useRef<HTMLDetailsElement>(null);
+  const overviewTrigger = useRef<HTMLElement>(null);
   const focusAfterSwitch = useRef<string | null>(null);
   const focusAfterClose = useRef<{ tabKey?: string } | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const tabs = context?.tabs ?? [];
+  const showOverview = tabs.length > 1;
   const match = /^\/review\/(\d+)$/.exec(location.pathname);
   const activeKey = match ? `video:${Number(match[1])}` : null;
   const libraryActive = location.pathname === "/" || location.pathname.startsWith("/library/folder/");
+
+  useEffect(() => {
+    const details = overview.current;
+    if (!details) return;
+    details.open = false;
+    const closeOutside = (event: PointerEvent) => {
+      if (details.open && event.target instanceof Node && !details.contains(event.target)) details.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [location.key, showOverview]);
 
   useEffect(() => {
     if (!tabs.length) return;
@@ -169,5 +183,38 @@ export function ReviewTabs() {
     </div>
     <button type="button" className="review-tabs-scroll" aria-label="向右滚动标签" title="向右滚动标签"
       disabled={!edges.right} onClick={() => list.current?.scrollBy({ left: 300, behavior: "auto" })}><ChevronRight size={16} /></button>
+    {showOverview && <details ref={overview} className="review-tabs-overview" onKeyDown={event => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      overviewTrigger.current?.focus({ preventScroll: true });
+    }} onBlur={event => {
+      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) {
+        event.currentTarget.open = false;
+      }
+    }}>
+      <summary ref={overviewTrigger} aria-label={`查看全部 ${tabs.length} 个视频标签`}>
+        <span className="review-tabs-overview-label">全部</span><span>{tabs.length}</span><ChevronDown size={14} aria-hidden="true" />
+      </summary>
+      <div className="review-tabs-overview-panel">
+        <ul aria-label="全部视频标签">
+          {tabs.map(tab => <li key={tab.key}>
+            <Link to={tab.href} aria-current={tab.key === activeKey ? "page" : undefined}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                if (overview.current) overview.current.open = false;
+                overviewTrigger.current?.focus({ preventScroll: true });
+              }}>
+              <Play size={13} aria-hidden="true" /><span>{tab.title}</span>
+            </Link>
+          </li>)}
+        </ul>
+        <div className="review-tabs-shortcuts">
+          <span>上一标签 <kbd>Ctrl</kbd> + <kbd>PageUp</kbd></span>
+          <span>下一标签 <kbd>Ctrl</kbd> + <kbd>PageDown</kbd></span>
+        </div>
+      </div>
+    </details>}
   </nav>;
 }
