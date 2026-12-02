@@ -1474,6 +1474,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           <div className="empty-library">
             <FolderOpen size={24} />
             <strong>{videoList.length === 0 ? "视频库还没有视频" : "视频已收纳到文件夹"}</strong>
+            {videoList.length === 0 && <p className="empty-library-import-hint">可以把视频文件直接拖入视频库，也可以选择下方的导入按钮。</p>}
             <button className="secondary-button" onClick={() => onOpenPanel("/process")}><Upload size={16} />导入视频</button>
           </div>
         )}
