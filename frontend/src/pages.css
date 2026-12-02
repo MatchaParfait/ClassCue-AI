@@ -19,6 +19,12 @@
 .video-file-picker:hover, .video-file-picker:focus-within { border-color: var(--ui-border); background: var(--ui-surface); }
 .video-file-picker-icon { flex-shrink: 0; color: var(--ui-muted); }
 .video-file-picker .field-hint { margin: 0; overflow-wrap: anywhere; max-width: 440px; }
+.video-file-picker.has-chosen-file { flex-direction: row; justify-content: flex-start; min-height: 0; padding: 12px; gap: 10px; }
+.video-file-picker.has-chosen-file .video-file-picker-icon { width: 22px; height: 22px; }
+.process-video-section .video-source-path { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .video-file-picker:not(.has-chosen-file) { min-height: 188px; gap: 12px; }
+}
 .process-preview-player { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border: 0; border-radius: 8px; background: var(--ui-player-bg); }
 .process-preview-player:focus-visible { outline: 2px solid var(--ui-accent-strong); outline-offset: 3px; }
 .process-preview-error { flex-wrap: wrap; margin-top: 12px; }

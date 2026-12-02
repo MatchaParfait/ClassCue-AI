@@ -263,6 +263,7 @@
 .library-operation-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .empty-library { text-align: center; display: grid; justify-items: center; gap: 12px; padding: 64px 24px; border: 1px dashed var(--ui-border); border-radius: 8px; color: var(--ui-muted); background: transparent; }
 .empty-library strong { color: var(--ui-muted); font-weight: 500; }
+.empty-library-import-hint { max-width: 32em; margin: 0; color: var(--ui-muted); font-size: 13px; line-height: 1.65; }
 .empty-library > svg { color: var(--ui-muted); }
 .empty-library .secondary-button { margin-top: 8px; }
 .library-file-import { width: 100%; min-height: calc(100vh - 128px); display: flow-root; }

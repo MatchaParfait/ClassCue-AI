@@ -500,13 +500,13 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <span className="process-section-step">1</span>
           </div>}
           {!registeredVideo && <div className="path-picker-row">
-            <div className="video-file-picker" aria-busy={pickerBusy}>
+            <div className={`video-file-picker${videoPath.trim() ? " has-chosen-file" : ""}`} aria-busy={pickerBusy}>
               <FileVideo className="video-file-picker-icon" size={36} aria-hidden="true" />
-              <button className="primary-button" type="button" onClick={chooseFile} disabled={pickerBusy || fileChangesBusy}>
+              <button className={videoPath.trim() ? "secondary-button" : "primary-button"} type="button" onClick={chooseFile} disabled={pickerBusy || fileChangesBusy}>
                 {pickerBusy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FolderOpen size={16} aria-hidden="true" />}
-                {pickerBusy ? "等待选择…" : "选择文件"}
+                {pickerBusy ? "等待选择…" : videoPath.trim() ? "重新选择文件" : "选择文件"}
               </button>
-              <p className="field-hint">MP4、MKV、MOV、AVI、WebM 等视频格式</p>
+              {!videoPath.trim() && <p className="field-hint">MP4、MKV、MOV、AVI、WebM 等视频格式</p>}
             </div>
             {pickerError && <p className="field-error" role="alert"><AlertCircle size={14} />{pickerError}</p>}
             <details className="video-path-details">
@@ -536,7 +536,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
               <div className="video-info-main">
                 {registeredVideo && <div className="video-selection-state"><span className="eyebrow">当前视频</span><span className="video-imported-state"><CheckCircle2 size={14} />已导入视频库</span></div>}
                 <strong role={registeredVideo ? "heading" : undefined} aria-level={registeredVideo ? 2 : undefined}>{registeredVideo?.filename || fileName(videoPath) || "待登记视频"}</strong>
-                {!registeredVideo && <span>{videoPath}</span>}
+                {!registeredVideo && <span className="video-source-path">{videoPath}</span>}
                 {registeredVideo && <>
                   <div className="video-info-meta"><span className={`status-badge status-${registeredVideo.status === "review_ready" ? "ready" : "pending"}`}>{videoStatusLabel(isProcessing ? "processing" : registeredVideo.status)}</span><span>时长 {formatDuration(registeredVideo.duration_ms)}</span><span>大小 {formatBytes(registeredVideo.source_size)}</span></div>
                   <details className="video-path-details video-storage-details">
