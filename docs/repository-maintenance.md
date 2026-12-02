@@ -64,6 +64,16 @@ Configure the public default branch to require successful backend and frontend
 checks and reviewed pull requests. Workflow files alone do not enable branch
 protection in repository settings.
 
+## PR 目标与分支同步
+
+可以独立交付的改动通常各自向默认分支发起 PR。若改动依赖尚未合并的分支，
+可以先将该依赖分支设为 PR 目标。依赖合入默认分支后，将 PR 目标改回默认分支，
+并检查差异是否只包含本次改动。若需维护旧版本，可以将对应的维护分支设为目标。
+
+默认分支收到新改动后，其他开发分支可以继续工作。若新改动影响正在开发的功能，
+应尽早同步目标分支并验证受影响的行为。准备合并时，如果存在合并冲突，
+或 GitHub 要求 PR 分支与目标分支同步，先更新 PR 分支并等待必需的 CI 检查通过。
+
 ## Previously Published Sensitive Material
 
 Removing a file from the index with `git rm --cached` preserves its local copy
