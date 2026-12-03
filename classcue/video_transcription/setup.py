@@ -60,14 +60,16 @@ def _hardware():
     gpu = None
     try:
         response = subprocess.run(
-            ["nvidia-smi", "--id=0", "--query-gpu=name,driver_version,memory.total",
+            ["nvidia-smi", "--id=0", "--query-gpu=name,driver_version,memory.total,compute_cap",
              "--format=csv,noheader,nounits"], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=4,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-        name, driver, memory = (value.strip() for value in response.stdout.strip().split(",", 2))
+        name, driver, memory, capability = (value.strip() for value in response.stdout.strip().split(",", 3))
         memory = float(memory)
-        if response.returncode == 0 and name and driver and math.isfinite(memory) and memory > 0:
+        from classcue.video_transcription.gpu_status import supports_compute_capability
+        if (response.returncode == 0 and name and driver and math.isfinite(memory)
+                and memory > 0 and supports_compute_capability(capability)):
             gpu = {"name": name, "driver": driver, "dedicated_memory_mib": memory}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
@@ -137,9 +139,17 @@ def _candidate(target, hardware, *, cuda_ready=False):
         partial = None
     retained = partial["retained_bytes"] if partial and not partial["retained_bytes_estimated"] else 0
     weights_bytes = 0 if weights else target.weights_download_gib * GIB
+    from classcue.storage.torch_packages import installed_image_available
+
+    runtime_path = _runtime_path(target)
+    reuse_torch = installed_image_available(
+        runtime_path.parent, "torch", "cu128" if target.device == "gpu" else "cpu",
+    )
+    runtime_download = 0 if runtime else (GIB if reuse_torch else target.runtime_download_gib * GIB)
+    runtime_peak = 0 if runtime else ((3 if reuse_torch else target.runtime_peak_gib) * GIB)
     disks = {}
     requirements = ((models.model_directory(target.model_id), max(0, weights_bytes * 2 - retained)),
-                    (_runtime_path(target), 0 if runtime else target.runtime_peak_gib * GIB))
+                    (runtime_path, runtime_peak))
     for path, required in requirements:
         try:
             volume, drive, free = _location(path)
@@ -155,8 +165,7 @@ def _candidate(target, hardware, *, cuda_ready=False):
             "recommendation": "最佳" if target.model_id == FIRERED else "赶时间",
             "device": target.device, "eligible": not reasons, "weights_ready": weights,
             "runtime_ready": runtime,
-            "estimated_download_bytes": max(0, weights_bytes - retained)
-                                        + (0 if runtime else target.runtime_download_gib * GIB),
+            "estimated_download_bytes": max(0, weights_bytes - retained) + runtime_download,
             "volumes": list(disks.values()), "reasons": reasons}
 
 
@@ -167,8 +176,6 @@ def _selection_device(selection):
 def _current_ready(selection):
     try:
         with models.frozen_selection(selection, allow_preparation=False):
-            if selection["model_id"] == FIRERED:
-                models.require_firered_gpu()
             require_prepared_asr_model(selection["model_id"])
             if _selection_device(selection) == "gpu" and not _cuda_ready(selection["model_id"]):
                 return False

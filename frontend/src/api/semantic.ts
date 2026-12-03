@@ -23,7 +23,10 @@ export interface SemanticCourse {
   course_id: string; name: string; path: string; video_count: number; with_subtitles: number;
 }
 export type SemanticCleanupTarget = "cpu" | "cuda" | "weights" | "all";
-export interface SemanticCacheItem { present: boolean; ready: boolean; bytes: number; files: number }
+export interface SemanticCacheItem {
+  present: boolean; ready: boolean; bytes: number; files: number;
+  exclusive_bytes?: number; shared_bytes?: number; reclaimable_bytes?: number;
+}
 export interface SemanticCache {
   weights: SemanticCacheItem;
   runtimes: { cpu: SemanticCacheItem; cuda: SemanticCacheItem };

@@ -366,7 +366,7 @@ def test_retired_asr_cannot_be_prepared_or_selected(api_fixture, monkeypatch):
     monkeypatch.setattr(api_main, "model_is_downloaded", lambda _: False)
     monkeypatch.setattr(api_main, "cache_size", lambda _: 0)
     monkeypatch.setattr(api_main, "runtime_is_ready", lambda: False)
-    monkeypatch.setattr(api_main, "firered_runtime_is_ready", lambda: False)
+    monkeypatch.setattr(api_main, "firered_runtime_is_ready", lambda *_: False)
     monkeypatch.setattr(api_main, "firered_runtime_size", lambda: 0)
     models = client.get("/api/asr/models").json()
     assert {model["id"] for model in models} == set(api_main.MODELS)
@@ -387,14 +387,13 @@ def test_firered_device_selection_roundtrip_does_not_scan_cache(api_fixture, tmp
     response = client.put("/api/asr/selection", json={
         "model_id": "fireredasr2-aed", "firered_device": "cpu",
     })
-    assert response.status_code == 400
-    assert "CPU 处理已禁用" in response.json()["detail"]
-    assert asr_models.selected_firered_device() == "gpu"
+    assert response.status_code == 200
+    assert asr_models.selected_firered_device() == "cpu"
     assert client.put("/api/asr/selection", json={
         "model_id": "fireredasr2-aed", "firered_device": "auto",
     }).status_code == 422
     client.put("/api/asr/selection", json={"model_id": "whisper-turbo"})
-    assert asr_models.selected_firered_device() == "gpu"
+    assert asr_models.selected_firered_device() == "cpu"
 
 
 def test_firered_api_reports_saved_device_and_cpu_notice(api_fixture, tmp_path, monkeypatch):
@@ -405,17 +404,17 @@ def test_firered_api_reports_saved_device_and_cpu_notice(api_fixture, tmp_path, 
     monkeypatch.setattr(asr_models, "SETTINGS_PATH", tmp_path / "asr.json")
     monkeypatch.setattr(api_main, "model_is_downloaded", lambda _: False)
     monkeypatch.setattr(api_main, "cache_size", lambda _: 0)
-    monkeypatch.setattr(api_main, "firered_runtime_is_ready", lambda: False)
+    monkeypatch.setattr(api_main, "firered_runtime_is_ready", lambda _device=None: False)
     monkeypatch.setattr(api_main, "firered_runtime_size", lambda: 0)
     status = client.get("/api/asr/models/firered/status").json()
     assert status["device"] == "gpu"
-    assert "CPU 处理已禁用" in status["cpu_notice"]
-    assert status["cpu_available"] is False
+    assert "CPU 推理较慢" in status["cpu_notice"]
+    assert status["cpu_available"] is True
     asr_models.SETTINGS_PATH.write_text(
         '{"model_id": "fireredasr2-aed", "firered_device": "cpu"}', encoding="utf-8",
     )
     assert client.get("/api/asr/models/firered/status").json()["device"] == "cpu"
-    assert client.put("/api/asr/selection", json={"model_id": "firered"}).status_code == 400
+    assert client.put("/api/asr/selection", json={"model_id": "firered"}).status_code == 200
     assert client.put("/api/asr/selection", json={
         "model_id": "firered", "firered_device": "gpu",
     }).status_code == 200

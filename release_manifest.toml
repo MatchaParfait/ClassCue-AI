@@ -98,6 +98,7 @@ files = [
     "classcue/recall_analysis/citation_matching.py",
     "classcue/storage/cleanup_progress.py",
     "classcue/storage/install_cache.py",
+    "classcue/storage/torch_packages.py",
     "classcue/core.py",
     "classcue/storage/database_lease.py",
     "classcue/ai_connection/deepseek.py",

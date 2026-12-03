@@ -19,13 +19,15 @@ from threading import RLock, Thread, Timer
 import time
 
 from classcue.storage.directories import active_storage_root, application_config_directory, log_directory
+from classcue.storage.torch_packages import install_command, preserve_runtime, recover_runtime, runtime_targets
 from classcue.storage.install_cache import install_cache_target
 from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
 from classcue.video_processing.control import ProcessingCancelled
 
 
-RUNTIME_VERSION = "slides-torch-2.7.1-cu128-v1"
+RUNTIME_VERSION = "slides-torch-2.10.0-cu128-shared"
+_TORCH_VERSION = "2.10.0+cu128"
 PREFIX = "CLASSCUE_SLIDES:"
 _STATUS_LOCK = RLock()
 _STATUS_CACHE = None
@@ -49,7 +51,40 @@ def cache_directory():
 
 
 def cached_wheel():
-    return runtime_directory().parent / "wheels" / "torch-2.7.1+cu128-cp312-cp312-win_amd64.whl"
+    return runtime_directory().parent / "wheels" / f"torch-{_TORCH_VERSION}-cp312-cp312-win_amd64.whl"
+
+
+def _runtime_development_paths(directory):
+    packages = directory / "Lib" / "site-packages"
+    # The cleanup inventory is specific to the pinned Windows CUDA wheel.
+    if not (packages / f"torch-{_TORCH_VERSION}.dist-info" / "METADATA").is_file():
+        return []
+    torch = packages / "torch"
+    libraries = torch / "lib"
+    if libraries.resolve() != libraries.absolute():
+        raise ValueError("PPT GPU 库目录不能经过链接或目录联接")
+    return [path for path in (*libraries.glob("*.lib"), torch / "include",
+                              torch / "share" / "cmake", torch / "bin" / "protoc.exe")
+            if path.exists() or path.is_symlink()]
+
+
+def runtime_trim_available():
+    try:
+        return bool(_runtime_development_paths(runtime_directory()))
+    except (OSError, ValueError):
+        return False
+
+
+def _trim_runtime_development_files(directory):
+    from classcue.storage.cleanup_progress import cleanup_directories, cleanup_events
+
+    paths = _runtime_development_paths(directory)
+    if not paths:
+        return 0
+    with cleanup_events(None):
+        return cleanup_directories(
+            directory, [(path, "PyTorch 编译开发文件") for path in paths], scope="PPT GPU 环境",
+        )
 
 
 def _setup_cache_resources():
@@ -87,7 +122,7 @@ def clear_installer_downloads(*, include_wheel=True, installation_locked=False):
         if not _runtime_record()[0]:
             return 0
         return cleanup_directories(root, installer_download_resources(include_wheel=include_wheel),
-                                   scope="PPT 安装包")
+                                   scope="PPT 安装包", shared_runtime=True)
 
 
 def resource_size(directory):
@@ -132,13 +167,13 @@ def clear_resources(scope, project_root=None):
     root = runtime_directory().parent
     targets = []
     if scope in ("runtime", "all"):
-        targets.append((runtime_directory(), "PPT GPU 环境"))
+        targets.extend(runtime_targets(runtime_directory(), "PPT GPU 环境"))
     if scope in ("downloads", "all"):
         targets.extend(download_resources())
     close_workers()
     with _STATUS_LOCK:
         try:
-            return cleanup_directories(root, targets, scope="PPT 资源",
+            return cleanup_directories(root, targets, scope="PPT 资源", shared_runtime=True,
                                        locks=[root / "slides-gpu-setup.lock"])
         finally:
             invalidate_status()
@@ -168,6 +203,7 @@ def select_backend(backend, project_root=None):
 
 
 def _runtime_record():
+    recover_runtime(runtime_directory(), "slides-gpu-setup.lock")
     try:
         record = json.loads((runtime_directory() / "ready.json").read_text(encoding="utf-8"))
         if not isinstance(record, dict):
@@ -179,15 +215,9 @@ def _runtime_record():
 
 
 def _detect_gpu():
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        names = result.stdout.strip().splitlines()
-        return names[0] if result.returncode == 0 and names else None
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    from classcue.video_transcription.gpu_status import compatible_cuda_name
+
+    return compatible_cuda_name()
 
 
 def _probe_cuda():
@@ -226,7 +256,7 @@ def acceleration_status(*, refresh=False):
             "ready": False, "runtime_ready": prepared,
             "gpu_detected": bool(name), "gpu_prepare_available": bool(name), "gpu_name": name,
             "gpu_unavailable_reason": "GPU 环境尚未准备，请先准备 GPU 环境。" if name else
-                "未检测到可用的 NVIDIA 显卡及驱动，GPU 已禁用。",
+                "未检测到兼容 PyTorch 2.10 的 NVIDIA GPU 和驱动，请使用 CPU。",
         }
         if name and prepared:
             try:
@@ -267,8 +297,6 @@ def _command(*arguments):
 
 def install_runtime(progress=None):
     from filelock import FileLock
-    from classcue.storage.install_cache import install_environment
-    from classcue.video_transcription.preparation_progress import run_logged
 
     require_gpu_hardware()
     invalidate_status()
@@ -279,28 +307,39 @@ def install_runtime(progress=None):
         raise ValueError("PPT CUDA 环境不能位于目录联接中")
     with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0):
         close_workers()
+        return _prepare_runtime(directory, progress)
+
+
+def _prepare_runtime(directory, progress):
+    from classcue.storage.install_cache import install_environment
+    from classcue.video_transcription.preparation_progress import run_logged
+
+    trim_existing = _runtime_record()[0] and runtime_trim_available()
+    with nullcontext() if trim_existing else preserve_runtime(directory):
         env = _environment()
-        env.update(install_environment(directory.parent, "slides-gpu"))
-        env.setdefault("UV_PYTHON_INSTALL_DIR", str(PROJECT_ROOT / ".runtime" / "python"))
-        env["UV_HTTP_TIMEOUT"] = "300"
-        bundled = PROJECT_ROOT / ".runtime" / "bin" / "uv.exe"
-        local = Path(sys.executable).with_name("uv.exe")
-        uv = next((str(path) for path in (bundled, local) if path.is_file()), None)
-        uv = uv or shutil.which("uv", path=env.get("PATH"))
-        if uv:
-            create = [uv, "venv", "--python", sys.executable, str(directory)]
-            pip = [uv, "pip", "install", "--python", str(runtime_python())]
-        else:
-            create = [sys.executable, "-m", "venv", str(directory)]
-            pip = [str(runtime_python()), "-m", "pip", "install"]
-        commands = [] if runtime_python().is_file() else [create]
-        wheel = cached_wheel()
-        use_wheel = wheel.is_file() and sys.version_info[:2] == (3, 12)
-        commands.append(pip + ([str(wheel)] if use_wheel
-                               else ["torch==2.7.1", "--index-url", "https://download.pytorch.org/whl/cu128"]))
+        commands = []
+        if not trim_existing:
+            env.update(install_environment(directory.parent, "slides-gpu"))
+            env.setdefault("UV_PYTHON_INSTALL_DIR", str(PROJECT_ROOT / ".runtime" / "python"))
+            env["UV_HTTP_TIMEOUT"] = "300"
+            bundled = PROJECT_ROOT / ".runtime" / "bin" / "uv.exe"
+            local = Path(sys.executable).with_name("uv.exe")
+            uv = next((str(path) for path in (bundled, local) if path.is_file()), None)
+            uv = uv or shutil.which("uv", path=env.get("PATH"))
+            if uv:
+                create = [uv, "venv", "--python", "3.12", str(directory)]
+                pip = [uv, "pip", "install", "--python", str(runtime_python())]
+            else:
+                create = [sys.executable, "-m", "venv", str(directory)]
+                pip = [str(runtime_python()), "-m", "pip", "install"]
+            if not runtime_python().is_file():
+                commands.append(create)
+            commands.append(install_command(pip, directory, gpu=True))
         log_path = log_directory(PROJECT_ROOT) / "slides-gpu-install.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        (directory / "ready.json").unlink(missing_ok=True)
+        ready_path = directory / "ready.json"
+        if not trim_existing:
+            ready_path.unlink(missing_ok=True)
         with log_path.open("a", encoding="utf-8") as log:
             for index, command in enumerate(commands):
                 if progress:
@@ -312,29 +351,43 @@ def install_runtime(progress=None):
                 )
                 if result.returncode:
                     raise RuntimeError("PPT CUDA 环境准备失败，请检查网络后重试")
+            if progress:
+                progress(0.82, "正在清理 PPT GPU 环境中的编译开发文件", "preparing")
+            trim_failed = False
+            try:
+                released = _trim_runtime_development_files(directory)
+                log.write(f"\nPPT runtime development files removed: {released} bytes\n")
+            except (OSError, ValueError) as error:
+                trim_failed = True
+                log.write(f"\nPPT runtime development file cleanup incomplete: {error}\n")
         if progress:
             progress(0.9, "正在验证 PPT CUDA 运算", "preparing")
         output = StringIO()
+        probe_progress = (lambda _, message: progress(0.9, message, "preparing")) if progress else None
         probe = run_logged(_command("--probe"), cwd=PROJECT_ROOT, env=env, stdout=output,
-                           progress=progress, step=len(commands) + 1, steps=len(commands) + 1,
+                           progress=probe_progress, step=len(commands) + 1, steps=len(commands) + 1,
                            timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
         records = [line[len(PREFIX):] for line in output.getvalue().splitlines() if line.startswith(PREFIX)]
         value = json.loads(records[-1]) if records else {}
         if probe.returncode or value.get("event") != "ready":
+            ready_path.unlink(missing_ok=True)
+            invalidate_status()
             raise RuntimeError("PPT CUDA 验证失败，请确认 NVIDIA 驱动及可用显存")
         temporary = directory / "ready.tmp"
         temporary.write_text(json.dumps({"version": RUNTIME_VERSION, "gpu_name": value["gpu_name"]}),
                              encoding="utf-8")
-        temporary.replace(directory / "ready.json")
+        temporary.replace(ready_path)
         if progress:
             progress(0.97, "GPU 已通过验证，正在清理安装包", "preparing")
-        message = "PPT GPU 环境已准备，安装包已自动清理"
+        message = "PPT GPU 环境已精简并通过 CUDA 验证" if trim_existing else "PPT GPU 环境已准备，安装包已自动清理"
         try:
-            clear_installer_downloads(include_wheel=use_wheel, installation_locked=True)
+            clear_installer_downloads(include_wheel=False, installation_locked=True)
         except (OSError, ValueError) as error:
             with log_path.open("a", encoding="utf-8") as log:
                 log.write(f"\nInstaller cache cleanup failed: {error}\n")
             message = "PPT GPU 环境已准备，部分安装包未能清理，可在 PPT 设置中清理剩余缓存。"
+        if trim_failed:
+            message += " 部分编译开发文件未能清理。"
         invalidate_status()
         if progress:
             progress(1.0, message, "completed")

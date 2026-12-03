@@ -26,9 +26,7 @@ def test_cpu_runtime_installer_never_probes_gpu_or_installs_cuda(tmp_path, monke
     monkeypatch.setattr(paraformer_runtime.subprocess, "run", run)
     monkeypatch.setattr(paraformer_runtime, "run_logged", run)
     paraformer_runtime.install_runtime()
-    assert "torch==2.7.1" in calls[1]
-    assert "torchaudio==2.7.1" in calls[1]
-    assert "https://download.pytorch.org/whl/cpu" in calls[1]
+    assert calls[1][2:6] == ["classcue.storage.torch_packages", str(paraformer_runtime.ENVIRONMENT), "cpu", "audio"]
     assert "assert torch.version.cuda is None" in calls[-1][-1]
     assert paraformer_runtime.runtime_is_ready()
     paraformer_runtime.install_runtime()
@@ -70,7 +68,7 @@ def test_gpu_runtime_installs_cuda_without_touching_cpu_environment(tmp_path, mo
     monkeypatch.setattr(paraformer_runtime.subprocess, "run", run)
     monkeypatch.setattr(paraformer_runtime, "run_logged", run)
     paraformer_runtime.install_runtime(device="gpu")
-    assert "https://download.pytorch.org/whl/cu128" in calls[1]
+    assert calls[1][2:6] == ["classcue.storage.torch_packages", str(gpu), "cu128", "audio"]
     assert "torch.cuda.synchronize()" in calls[-1][-1]
     assert paraformer_runtime.runtime_is_ready("gpu")
     assert not paraformer_runtime.runtime_is_ready("cpu")

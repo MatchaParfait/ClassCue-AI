@@ -87,19 +87,10 @@ def test_concurrent_model_selections_leave_valid_settings(cache):
     assert not asr_models.MODEL_ROOT.exists()
 
 
-def test_firered_cpu_selection_is_rejected_and_legacy_settings_require_explicit_gpu(cache):
+def test_firered_cpu_selection_is_saved_without_preparation(cache):
     assert asr_models.selected_firered_device() == "gpu"
-    asr_models.select_model("whisper-turbo")
-    original = asr_models.SETTINGS_PATH.read_bytes()
-    with pytest.raises(ValueError, match="CPU.*禁用"):
-        asr_models.select_model("firered", firered_device="cpu")
-    assert asr_models.SETTINGS_PATH.read_bytes() == original
-    legacy = json.dumps({"model_id": "fireredasr2-aed", "firered_device": "cpu"})
-    asr_models.SETTINGS_PATH.write_text(legacy, encoding="utf-8")
+    asr_models.select_model("firered", firered_device="cpu")
     assert asr_models.selected_firered_device() == "cpu"
-    with pytest.raises(ValueError, match="CPU.*禁用"):
-        asr_models.select_model("firered")
-    assert asr_models.SETTINGS_PATH.read_text(encoding="utf-8") == legacy
     asr_models.select_model("whisper-turbo")
     assert asr_models.selected_firered_device() == "cpu"
     asr_models.select_model("firered", firered_device="gpu")

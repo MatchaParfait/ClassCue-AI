@@ -161,6 +161,8 @@ def command_label(command):
         return "验证依赖导入与处理设备"
     if "venv" in command:
         return "创建独立 Python 环境"
+    if "classcue.storage.torch_packages" in command:
+        return "检查可共享的 PyTorch 并准备依赖"
     if any(str(part).startswith(("torch==", "torch-")) for part in command):
         return "下载并安装 PyTorch 与计算依赖"
     return "下载并安装推理依赖"

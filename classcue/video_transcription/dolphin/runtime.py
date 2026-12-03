@@ -5,6 +5,8 @@ Dolphin 准备及检查模型的独立运行环境。
 
 from __future__ import annotations
 
+from classcue.desktop.runtime import atomic_json
+from classcue.storage.torch_packages import install_command, preserve_runtime, recover_runtime, runtime_targets
 from classcue.video_transcription.preparation_progress import run_logged, prepare_component_files
 
 import json
@@ -28,7 +30,7 @@ SOURCE_ARCHIVE = (
     f"https://codeload.github.com/DataoceanAI/Dolphin/zip/{SOURCE_COMMIT}"
     "#sha256=8821eb3f8a772fbdf77be13322628558eb5f2ff1e0536acdd217fee5979ccb6a"
 )
-RUNTIME_VERSION = f"dolphin-{SOURCE_COMMIT}-torch-2.7.1-v1"
+RUNTIME_VERSION = f"dolphin-{SOURCE_COMMIT}-torch-2.10.0-shared"
 _LOCK = RLock()
 _CUDA_CACHE = None
 
@@ -44,6 +46,7 @@ def runtime_python(device="cpu"):
 
 
 def runtime_is_ready(device="cpu"):
+    recover_runtime(runtime_directory(device), f"dolphin-{device}-setup.lock")
     try:
         marker = json.loads((runtime_directory(device) / "ready.json").read_text(encoding="utf-8"))
         return marker == {"version": RUNTIME_VERSION, "device": device} and runtime_python(device).is_file()
@@ -108,46 +111,43 @@ def install_runtime(progress=None, *, device="cpu"):
         if runtime_is_ready(device):
             finish_installation(root, f"dolphin-{device}")
             return
-        from classcue.video_transcription.nano.runtime import runtime_python as existing_python
-
-        bootstrap = existing_python("cpu") if existing_python("cpu").is_file() else Path(sys.executable)
-        python = runtime_python(device)
-        commands = [] if python.is_file() else [[str(bootstrap), "-m", "venv", str(directory)]]
-        pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check"]
-        wheel = root / "wheels" / "torch-2.7.1+cu128-cp312-cp312-win_amd64.whl"
-        if device == "gpu" and wheel.is_file():
-            commands.append(pip + [str(wheel)])
-        commands += [
-            pip + ["torch==2.7.1", "torchaudio==2.7.1", "--index-url",
-                   f"https://download.pytorch.org/whl/{'cu128' if device == 'gpu' else 'cpu'}"],
-            pip + ["-r", str(ROOT / "scripts" / "dolphin_requirements.txt")],
-            pip + ["--no-deps", "--no-build-isolation", f"dataoceanai-dolphin @ {SOURCE_ARCHIVE}"],
-            [str(python), "-c", "import dolphin, torch, torchaudio; "
-             "from dolphin.model import ASRModel; assert hasattr(ASRModel, 'get_token_timestamp_torchaudio'); "
-             + ("" if device == "gpu" else "assert torch.version.cuda is None; assert not torch.cuda.is_available()")],
-        ]
-        if device == "gpu":
-            commands.append([str(python), "-c",
-                             "import torch; torch.ones(1, device='cuda:0').sum().item(); torch.cuda.synchronize()"])
-        env = {**os.environ, "PYTHONUTF8": "1", "PIP_DEFAULT_TIMEOUT": "300",
-               **install_environment(root, f"dolphin-{device}")}
-        if device == "cpu":
-            env["CUDA_VISIBLE_DEVICES"] = ""
-        log_path = log_directory(ROOT) / f"dolphin-{device}-install.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as log:
-            for index, command in enumerate(commands):
-                if progress:
-                    progress(index / len(commands), f"Preparing Dolphin {device.upper()} runtime")
-                result = run_logged(command, progress=progress, step=index + 1, steps=len(commands),
-                                        stdout=log, stderr=log, env=env, timeout=3600,
-                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-                log.flush()
-                if result.returncode:
-                    if device == "gpu" and index == len(commands) - 1:
-                        raise ASRCudaUnavailable("Dolphin 运行环境无法使用 CUDA")
-                    raise RuntimeError(f"Dolphin runtime preparation failed; see {log_path}")
-        (directory / "ready.json").write_text(json.dumps({"version": RUNTIME_VERSION, "device": device}), encoding="utf-8")
+        if device == "gpu" and not has_nvidia():
+            raise ValueError("Dolphin GPU 需要兼容 PyTorch 2.10 的 NVIDIA 显卡，请准备 CPU 环境。")
+        with preserve_runtime(directory):
+            bootstrap = Path(sys.executable)
+            python = runtime_python(device)
+            commands = [] if python.is_file() else [[str(bootstrap), "-m", "venv", str(directory)]]
+            pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check"]
+            commands += [
+                install_command(pip, directory, gpu=device == "gpu", audio=True),
+                pip + ["-r", str(ROOT / "scripts" / "dolphin_requirements.txt")],
+                pip + ["--no-deps", "--no-build-isolation", f"dataoceanai-dolphin @ {SOURCE_ARCHIVE}"],
+                [str(python), "-c", "import dolphin, torch, torchaudio; "
+                 "from dolphin.model import ASRModel; assert hasattr(ASRModel, 'get_token_timestamp_torchaudio'); "
+                 + ("" if device == "gpu" else "assert torch.version.cuda is None; assert not torch.cuda.is_available()")],
+            ]
+            if device == "gpu":
+                commands.append([str(python), "-c",
+                                 "import torch; torch.ones(1, device='cuda:0').sum().item(); torch.cuda.synchronize()"])
+            env = {**os.environ, "PYTHONUTF8": "1", "PIP_DEFAULT_TIMEOUT": "300",
+                   **install_environment(root, f"dolphin-{device}")}
+            if device == "cpu":
+                env["CUDA_VISIBLE_DEVICES"] = ""
+            log_path = log_directory(ROOT) / f"dolphin-{device}-install.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as log:
+                for index, command in enumerate(commands):
+                    if progress:
+                        progress(index / len(commands), f"Preparing Dolphin {device.upper()} runtime")
+                    result = run_logged(command, progress=progress, step=index + 1, steps=len(commands),
+                                            stdout=log, stderr=log, cwd=ROOT, env=env, timeout=3600,
+                                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                    log.flush()
+                    if result.returncode:
+                        if device == "gpu" and index == len(commands) - 1:
+                            raise ASRCudaUnavailable("Dolphin 运行环境无法使用 CUDA")
+                        raise RuntimeError(f"Dolphin runtime preparation failed; see {log_path}")
+            atomic_json(directory / "ready.json", {"version": RUNTIME_VERSION, "device": device})
         finish_installation(root, f"dolphin-{device}")
         _CUDA_CACHE = None
 
@@ -180,10 +180,10 @@ def clear_runtime(device=None):
     from classcue.storage.cleanup_progress import cleanup_directories
     from classcue.storage.install_cache import install_cache_targets
     devices = ("cpu", "gpu") if device is None else (device,)
-    targets = [(runtime_directory(item), f"Dolphin {item.upper()} 环境") for item in devices]
+    targets = [target for item in devices for target in runtime_targets(runtime_directory(item), f"Dolphin {item.upper()} 环境")]
     targets += install_cache_targets(RUNTIME_ROOT, [f"dolphin-{item}" for item in devices])
     try:
-        return cleanup_directories(RUNTIME_ROOT, targets, scope="Dolphin 运行环境",
+        return cleanup_directories(RUNTIME_ROOT, targets, scope="Dolphin 运行环境", shared_runtime=True,
                                    locks=[RUNTIME_ROOT / f"dolphin-{item}-setup.lock" for item in devices])
     finally:
         _CUDA_CACHE = None

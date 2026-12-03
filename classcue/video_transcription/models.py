@@ -56,8 +56,7 @@ def selection_snapshot(model_id: str | None = None):
 SETTINGS_LOCK = RLock()
 Progress = Callable[[float, str], None]
 FIRERED_CPU_NOTICE = (
-    "FireRed CPU 处理已禁用：推理过慢且内存需求较高。"
-    "请明确选择 GPU 并保存，或改用支持 CPU 的 Paraformer / Dolphin。"
+    "FireRed CPU 推理较慢，内存需求较高。请先准备所选设备。"
 )
 NANO_RETIRED_NOTICE = (
     "Fun-ASR-Nano 已下架：当前时间戳路径无法执行真正批量识别，"
@@ -180,11 +179,6 @@ def selected_firered_device() -> str:
             return "gpu"
 
 
-def require_firered_gpu(device: str | None = None) -> None:
-    if (device or selected_firered_device()) != "gpu":
-        raise ValueError(FIRERED_CPU_NOTICE)
-
-
 def selected_paraformer_device() -> str:
     if _FROZEN_SELECTION.get() is not None:
         return _FROZEN_SELECTION.get()["paraformer_device"]
@@ -246,10 +240,6 @@ def select_model(model_id: str, *, firered_device: str | None = None,
     model = require_selectable_model(model_id)
     if firered_device is not None and firered_device not in ("gpu", "cpu"):
         raise ValueError("FireRed device must be gpu or cpu")
-    if firered_device == "cpu":
-        raise ValueError(FIRERED_CPU_NOTICE)
-    if model.engine == "firered":
-        require_firered_gpu(firered_device)
     if paraformer_device is not None and paraformer_device not in ("gpu", "cpu"):
         raise ValueError("Paraformer device must be cpu or gpu")
     if nano_device is not None and nano_device not in ("gpu", "cpu"):

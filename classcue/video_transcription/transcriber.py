@@ -15,7 +15,7 @@ from typing import Callable
 from classcue.video_transcription.models import (
     OPERATION_LOCK, ROOT, component_paths, delete_model, download_model, get_model,
     model_operation, selected_model_id, selected_firered_device, selected_paraformer_device,
-    selected_nano_device, selected_dolphin_device, require_firered_gpu,
+    selected_nano_device, selected_dolphin_device,
     require_selectable_model, model_is_downloaded, asr_preparation_allowed,
 )
 from classcue.core import TranscriptSegment
@@ -103,14 +103,18 @@ atexit.register(unload_model)
 
 
 def prepare_asr_model(model_id: str, progress=None, *, paraformer_device: str | None = None,
+                      firered_device: str | None = None,
                       nano_device: str | None = None, dolphin_device: str | None = None) -> None:
     from classcue.video_transcription.preparation_progress import stage
     from classcue.video_transcription.model_downloads import download_session
 
     model = require_selectable_model(model_id)
-    device = (paraformer_device or selected_paraformer_device()) if model.engine == "paraformer" else (
-        (dolphin_device or selected_dolphin_device()) if model.engine == "dolphin" else (
-            (nano_device or selected_nano_device()) if model.engine == "nano" else None))
+    device = {
+        "firered": lambda: firered_device or selected_firered_device(),
+        "paraformer": lambda: paraformer_device or selected_paraformer_device(),
+        "dolphin": lambda: dolphin_device or selected_dolphin_device(),
+        "nano": lambda: nano_device or selected_nano_device(),
+    }.get(model.engine, lambda: None)()
     with model_operation(model.id), download_session(model.id, device=device):
         stage("checking", f"检查 {model.label} 已有环境与权重", model_id=model.id)
         runtime_progress = (lambda value, message: progress(.25 * value, message)) if progress else None
@@ -118,14 +122,13 @@ def prepare_asr_model(model_id: str, progress=None, *, paraformer_device: str | 
         if model.engine == "qwen":
             install_runtime(runtime_progress)
         elif model.engine == "firered":
-            require_firered_gpu()
-            install_firered_runtime(runtime_progress)
+            install_firered_runtime(runtime_progress, device=device)
         elif model.engine == "paraformer":
-            install_paraformer_runtime(runtime_progress, device=paraformer_device or selected_paraformer_device())
+            install_paraformer_runtime(runtime_progress, device=device)
         elif model.engine == "nano":
-            install_nano_runtime(runtime_progress, device=nano_device or selected_nano_device())
+            install_nano_runtime(runtime_progress, device=device)
         elif model.engine == "dolphin":
-            install_dolphin_runtime(runtime_progress, device=dolphin_device or selected_dolphin_device())
+            install_dolphin_runtime(runtime_progress, device=device)
         if model.engine == "paraformer":
             download_model(model.id, weight_progress, reuse_legacy=False)
         else:
@@ -157,7 +160,7 @@ def clear_asr_model(model_id: str, remove_runtime: bool = False) -> int:
 def clear_asr_runtime(model_id: str, device: str | None = None) -> int:
     """Clear the selected inference environment, keeping downloaded weights."""
     model = get_model(model_id)
-    if device not in {None, "cpu", "gpu"} or (device == "cpu" and model.engine in {"qwen", "firered"}):
+    if device not in {None, "cpu", "gpu"} or (device is not None and model.engine in {"qwen", "firered"}):
         raise ValueError("所选运行环境不支持该设备")
     with model_operation(model.id):
         unload_model(model.id)
@@ -203,11 +206,6 @@ def transcribe_audio(
     except ValueError as exc:
         raise ASRSetupError(str(exc)) from exc
     with model_operation(selected.id):
-        if selected.engine == "firered":
-            try:
-                require_firered_gpu(selected_firered_device())
-            except ValueError as exc:
-                raise ASRSetupError(str(exc)) from exc
         try:
             if prepared_only or not asr_preparation_allowed():
                 require_prepared_asr_model(selected.id)
@@ -217,7 +215,8 @@ def transcribe_audio(
             raise
         except Exception as exc:
             raise ASRSetupError(f"{selected.label} 准备失败：{exc}") from exc
-        if prepared_only and selected.engine in {"qwen", "firered"}:
+        use_firered_cpu = selected.engine == "firered" and selected_firered_device() == "cpu"
+        if use_firered_cpu or (prepared_only and selected.engine in {"qwen", "firered"}):
             device = selected_firered_device() if selected.engine == "firered" else "gpu"
             key = (selected.id, "alignment-worker", device)
             if _loaded_key != key:
@@ -229,7 +228,17 @@ def transcribe_audio(
                 return _loaded_model.transcribe(audio_path, component_paths(selected.id), progress, should_stop)
             except BaseException as error:
                 unload_model(primary_error=error)
-                raise
+                if (selected.engine != "qwen" or not isinstance(error, ASRSetupError)
+                        or not any(message in str(error) for message in (
+                            "CUDA out of memory", "os error 1455", "Qwen 转写失败：MemoryError:",
+                            "DefaultCPUAllocator: not enough memory", "DefaultCPUAllocator: can't allocate memory",
+                            "CUDA error: unknown error",
+                        ))):
+                    raise
+                if progress:
+                    progress(0, "Qwen 常驻推理内存不足，切换到分段处理")
+                if qwen_options is None:
+                    qwen_options = {"mode": "low-resource"}
         if selected.engine == "qwen":
             from classcue.video_transcription.qwen.resilience import QwenOptions, run_qwen
             unload_model()
@@ -331,7 +340,7 @@ def require_prepared_asr_model(model_id: str) -> None:
     model = require_selectable_model(model_id)
     ready = {
         "qwen": runtime_is_ready,
-        "firered": firered_runtime_is_ready,
+        "firered": lambda: firered_runtime_is_ready(selected_firered_device()),
         "paraformer": lambda: paraformer_runtime_is_ready(device=selected_paraformer_device()),
         "dolphin": lambda: dolphin_runtime_is_ready(device=selected_dolphin_device()),
         "nano": lambda: nano_runtime_is_ready(device=selected_nano_device()),

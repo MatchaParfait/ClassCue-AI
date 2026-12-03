@@ -139,7 +139,7 @@ def _remove_file(path):
         path.unlink()
 
 
-def cleanup_directories(owned_root, targets, *, scope, locks=()):
+def cleanup_directories(owned_root, targets, *, scope, locks=(), shared_runtime=False, shared_root=None):
     """Validate owned directory/file targets, scan once, then consume that inventory.
 
     targets: (absolute Path, user-facing label). Inference environments and model
@@ -169,13 +169,41 @@ def cleanup_directories(owned_root, targets, *, scope, locks=()):
                 if lock.parent != root or lock.resolve() != lock:
                     raise ValueError("清理锁越出应用管理目录")
                 stack.enter_context(FileLock(str(lock), timeout=0))
+        if shared_runtime and root.exists():
+            from .torch_packages import LOCK, STORE, allocation, invalidate_storage_stats, unused_images
+
+            pool_root = Path(shared_root).absolute() if shared_root is not None else root
+            if not pool_root.is_relative_to(root) or pool_root.resolve() != pool_root:
+                raise ValueError("共享依赖目录不能越出清理范围或经过链接")
+            if pool_root.is_dir():
+                lock = pool_root / LOCK
+                if lock.resolve() != lock:
+                    raise ValueError("共享依赖锁不能经过链接")
+                stack.enter_context(FileLock(str(lock), timeout=0))
+                stack.callback(invalidate_storage_stats, pool_root)
+            shared_runtime = (pool_root / STORE).is_dir()
+        else:
+            shared_runtime = False
         progress.report(force=True, phase="scanning", message="检查目录安全性并统计待删除文件")
         inventory = _scan(targets, progress)
+        if shared_runtime:
+            images = unused_images(pool_root, (path for path, _ in inventory.files))
+            if images:
+                extra = [(image, "未使用的 PyTorch 包") for image in images]
+                additional = _scan(extra, progress)
+                inventory.files.extend(additional.files)
+                inventory.directories.extend(additional.directories)
+                inventory.bytes_total += additional.bytes_total
+                targets.extend(extra)
         # No recursive resolve/stat walk is repeated during size accounting or
         # deletion. Recheck each directory identity before consuming its files.
         checked = set()
         identities = {**inventory.file_parents, **dict(inventory.directories)}
         files = sorted(inventory.files, key=lambda item: item[0].name != "ready.json")
+        if shared_runtime:
+            from .torch_packages import allocated_for_unlink
+
+            inventory.bytes_total = allocated_for_unlink(path for path, _ in files)
         progress.report(force=True, phase="deleting", message="正在删除文件",
                         files_total=len(files), directories_total=len(inventory.directories),
                         bytes_total=inventory.bytes_total, current_target="", current_path=None)
@@ -196,6 +224,9 @@ def cleanup_directories(owned_root, targets, *, scope, locks=()):
                 checked.add(path.parent)
             checkpoint()
             try:
+                if shared_runtime:
+                    info = path.lstat()
+                    size = allocation(path, info) if info.st_nlink == 1 else 0
                 _remove_file(path)
             except FileNotFoundError:
                 size = 0

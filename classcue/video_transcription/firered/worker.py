@@ -27,7 +27,7 @@ class FireRedWorker(ResidentWorker):
         if device not in ("gpu", "cpu"):
             raise ValueError("FireRed device must be gpu or cpu")
         self.device = device
-        if not firered_runtime_is_ready():
+        if not firered_runtime_is_ready(device):
             raise ASRSetupError("FireRedASR2 运行环境未就绪，请先准备所选模型。")
         log_dir = ROOT / ".runtime" / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)

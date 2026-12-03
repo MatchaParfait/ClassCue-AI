@@ -5,6 +5,8 @@ Paraformer 准备及检查模型的独立运行环境。
 
 from __future__ import annotations
 
+from classcue.desktop.runtime import atomic_json
+from classcue.storage.torch_packages import install_command, preserve_runtime, recover_runtime, runtime_targets
 from classcue.video_transcription.preparation_progress import run_logged, prepare_component_files
 
 import json
@@ -23,9 +25,9 @@ from classcue.video_transcription.paraformer.routing import gpu_batch_size
 
 
 ENVIRONMENT = storage_root(ROOT) / ".runtime" / "paraformer-cpu"
-RUNTIME_VERSION = "paraformer-funasr-1.4.16-torch-2.7.1-cpu-bicif-v1"
+RUNTIME_VERSION = "paraformer-funasr-1.4.16-torch-2.10.0-cpu-bicif-shared"
 GPU_ENVIRONMENT = storage_root(ROOT) / ".runtime" / "paraformer-gpu"
-GPU_RUNTIME_VERSION = "paraformer-funasr-1.4.16-torch-2.7.1-cu128-bicif-v1"
+GPU_RUNTIME_VERSION = "paraformer-funasr-1.4.16-torch-2.10.0-cu128-bicif-shared"
 _CUDA_LOCK = RLock()
 _CUDA_CACHE = None
 
@@ -42,6 +44,7 @@ def runtime_python(device: str = "cpu") -> Path:
 
 def runtime_is_ready(device: str = "cpu") -> bool:
     directory = runtime_directory(device)
+    recover_runtime(runtime_directory(device), f"paraformer-{device}-setup.lock")
     try:
         marker = json.loads((directory / "ready.json").read_text(encoding="utf-8"))
         version = GPU_RUNTIME_VERSION if device == "gpu" else RUNTIME_VERSION
@@ -124,10 +127,10 @@ def clear_runtime(device: str | None = None) -> int:
     from classcue.storage.install_cache import install_cache_targets
     devices = ("cpu", "gpu") if device is None else (device,)
     root = storage_root(ROOT) / ".runtime"
-    targets = [(runtime_directory(item), f"Paraformer {item.upper()} 环境") for item in devices]
+    targets = [target for item in devices for target in runtime_targets(runtime_directory(item), f"Paraformer {item.upper()} 环境")]
     targets += install_cache_targets(root, [f"paraformer-{item}" for item in devices])
     try:
-        return cleanup_directories(root, targets, scope="Paraformer 运行环境",
+        return cleanup_directories(root, targets, shared_runtime=True, scope="Paraformer 运行环境",
                                    locks=[root / f"paraformer-{item}-setup.lock" for item in devices])
     finally:
         invalidate_cuda_status()
@@ -148,7 +151,8 @@ def install_runtime(progress: Progress | None = None, *, device: str = "cpu") ->
                 return
             if device == "gpu" and not _has_nvidia():
                 raise ValueError("Paraformer GPU requires a usable NVIDIA driver/device.")
-            _install_runtime(progress, device=device)
+            with preserve_runtime(directory):
+                _install_runtime(progress, device=device)
             finish_installation(directory.parent, f"paraformer-{device}")
     except Timeout as exc:
         raise RuntimeError("Paraformer CPU runtime is being prepared by another process") from exc
@@ -178,20 +182,19 @@ def _install_runtime(progress: Progress | None, *, device: str = "cpu") -> None:
         commands = [[uv, "venv", "--python", "3.12", str(directory)]]
         pip = [uv, "pip", "install", "--python", str(runtime_python(device))]
     else:
-        if not (3, 11) <= sys.version_info[:2] <= (3, 12):
-            raise RuntimeError("Paraformer preparation needs uv or Python 3.11/3.12")
+        if sys.version_info[:2] != (3, 12):
+            raise RuntimeError("Paraformer preparation needs uv or Python 3.12")
         commands = [[sys.executable, "-m", "venv", str(directory)]]
         pip = [str(runtime_python(device)), "-m", "pip", "install"]
     if runtime_python(device).is_file():
         commands.clear()
     commands += [
-        pip + ["torch==2.7.1", "torchaudio==2.7.1", "--index-url",
-               f"https://download.pytorch.org/whl/{'cu128' if device == 'gpu' else 'cpu'}"],
+        install_command(pip, directory, gpu=device == "gpu", audio=True),
         pip + ["-r", str(ROOT / "scripts" / "paraformer_requirements.txt")],
         [str(runtime_python(device)), "-c",
          "import torch; import torchaudio; import av; from funasr import AutoModel; "
          f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
-         "import core; import paraformer_transcriber; "
+         "from classcue import core; from classcue.video_transcription.paraformer import transcriber; "
          + ("assert torch.version.cuda is None; assert not torch.cuda.is_available(); "
             "print('Paraformer CPU runtime ready')" if device == "cpu" else
             "assert torch.cuda.is_available(), 'CUDA is unavailable'; "
@@ -204,16 +207,16 @@ def _install_runtime(progress: Progress | None, *, device: str = "cpu") -> None:
                 progress(index / len(commands), f"Preparing Paraformer isolated {device.upper()} runtime")
             completed = run_logged(
                 command, progress=progress, step=index + 1, steps=len(commands),
-                stdout=log, stderr=log, env=env, timeout=3600,
+                stdout=log, stderr=log, cwd=ROOT, env=env, timeout=3600,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
             log.flush()
             if completed.returncode:
                 raise RuntimeError(f"Paraformer {device.upper()} dependencies failed; see {log_path}")
-    (directory / "ready.json").write_text(json.dumps({
+    atomic_json(directory / "ready.json", {
         "version": GPU_RUNTIME_VERSION if device == "gpu" else RUNTIME_VERSION,
         "gpu_wheel": device == "gpu",
-    }), encoding="utf-8")
+    })
     invalidate_cuda_status()
     if progress:
         progress(1.0, f"Paraformer {device.upper()} runtime ready")

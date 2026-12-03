@@ -1,16 +1,16 @@
-import { AlertTriangle, CircuitBoard } from "lucide-react";
+import { AlertTriangle, CircuitBoard, Cpu } from "lucide-react";
 import type { AsrModel } from "../types";
 import { GpuDeviceStatus } from "./GpuDeviceStatus";
 
 export const FIRERED_CPU_NOTICE =
-  "FireRed CPU 处理已禁用：推理过慢且内存需求较高。请明确选择 GPU 并保存，或改用支持 CPU 的 Paraformer / Dolphin。";
+  "FireRed CPU 推理较慢，内存需求较高。";
 
 export function FireRedDeviceControls({
   device, onChange, onSelect, model, disabled,
 }: {
   device: "gpu" | "cpu";
   onChange: (value: "gpu" | "cpu") => void;
-  onSelect?: (value: "gpu") => void;
+  onSelect?: (value: "gpu" | "cpu") => void;
   model?: AsrModel;
   disabled?: boolean;
 }) {
@@ -21,8 +21,14 @@ export function FireRedDeviceControls({
         <div className="firered-device-modes">
           <label className={device === "gpu" ? "selected" : ""}>
             <input type="radio" name="firered-device" value="gpu" checked={device === "gpu"}
-              disabled={disabled} onClick={() => onSelect?.("gpu")} onChange={() => onChange("gpu")} />
+              disabled={disabled || model?.gpu_prepare_available === false}
+              onClick={() => onSelect?.("gpu")} onChange={() => onChange("gpu")} />
             <CircuitBoard size={16} aria-hidden="true" /><span>GPU</span>
+          </label>
+          <label className={device === "cpu" ? "selected" : ""}>
+            <input type="radio" name="firered-device" value="cpu" checked={device === "cpu"}
+              disabled={disabled} onClick={() => onSelect?.("cpu")} onChange={() => onChange("cpu")} />
+            <Cpu size={16} aria-hidden="true" /><span>CPU</span>
           </label>
         </div>
       </fieldset>

@@ -18,7 +18,7 @@ afterEach(() => {
   container.remove();
 });
 
-it("shows only GPU and leaves out the disabled CPU option", () => {
+it("can move from GPU to CPU", () => {
   function Controls() {
     const [device, setDevice] = useState<"gpu" | "cpu">("gpu");
     return <FireRedDeviceControls device={device} onChange={setDevice} />;
@@ -26,19 +26,19 @@ it("shows only GPU and leaves out the disabled CPU option", () => {
   act(() => root.render(<Controls />));
   expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.checked).toBe(true);
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(container.querySelector('input[value="cpu"]')).toBeNull();
-  expect(container.textContent).not.toContain("CPU");
+  act(() => container.querySelector<HTMLInputElement>('input[value="cpu"]')!.click());
+  expect(container.querySelector<HTMLInputElement>('input[value="cpu"]')!.checked).toBe(true);
 });
 
-it("preserves legacy CPU until the user explicitly selects GPU", () => {
+it("keeps the saved CPU setting until the user chooses GPU", () => {
   function Controls() {
     const [device, setDevice] = useState<"gpu" | "cpu">("cpu");
     return <FireRedDeviceControls device={device} onChange={setDevice} />;
   }
   act(() => root.render(<Controls />));
-  expect(container.querySelector('input[value="cpu"]')).toBeNull();
+  expect(container.querySelector<HTMLInputElement>('input[value="cpu"]')!.checked).toBe(true);
   expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.checked).toBe(false);
-  expect(container.querySelector('[role="alert"]')!.textContent).toContain("CPU 处理已禁用");
+  expect(container.querySelector('[role="alert"]')!.textContent).toContain("CPU 推理较慢");
   act(() => container.querySelector<HTMLInputElement>('input[value="gpu"]')!.click());
   expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.checked).toBe(true);
   expect(container.querySelector('[role="alert"]')).toBeNull();

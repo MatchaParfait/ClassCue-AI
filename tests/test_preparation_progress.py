@@ -131,7 +131,6 @@ def test_preparation_finishes_its_telemetry_before_transcription(monkeypatch, tm
     for name in ("install_runtime", "install_firered_runtime", "install_paraformer_runtime", "install_dolphin_runtime"):
         monkeypatch.setattr(transcriber, name, lambda *_a, **_kw: telemetry.stage(
             "installing", "fixture dependency step", step=1, steps=1))
-    monkeypatch.setattr(transcriber, "require_firered_gpu", lambda *_a: None)
     monkeypatch.setattr(transcriber, "download_model", lambda *_a, **_kw:
                         telemetry.stage("downloading", "fixture weights", phase_progress=.5))
     events = []

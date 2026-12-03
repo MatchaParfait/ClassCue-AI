@@ -85,6 +85,18 @@ it("persists device selection independently of preparation", async () => {
   expect(api.prepareSlideAcceleration).not.toHaveBeenCalled();
 });
 
+it("can slim an existing GPU environment while CUDA remains selected", async () => {
+  vi.mocked(api.getSlideResources).mockResolvedValue({ ...resources, ready: true, runtime_trim_available: true });
+  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "cuda" });
+  await mount();
+  act(() => button("精简 GPU 环境").click());
+  await settle();
+  expect(api.prepareSlideAcceleration).toHaveBeenCalledOnce();
+  expect(api.clearSlideResources).not.toHaveBeenCalled();
+  expect(api.saveSlideSelection).not.toHaveBeenCalled();
+  expect(device("cuda").checked).toBe(true);
+});
+
 it("keeps the previous saved device if persistence fails", async () => {
   vi.mocked(api.saveSlideSelection).mockRejectedValue(new Error("保存失败"));
   await mount(); chooseDevice("auto"); await settle();

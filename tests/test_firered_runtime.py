@@ -7,11 +7,8 @@ import pytest
 import classcue.video_transcription.firered.runtime as firered_runtime
 
 
-@pytest.mark.parametrize("gpu, device, wheel_index", [
-    (True, "gpu", "https://download.pytorch.org/whl/cu128"),
-    (False, "gpu", "https://download.pytorch.org/whl/cpu"),
-])
-def test_runtime_install_uses_supported_index_and_isolated_python(tmp_path, monkeypatch, gpu, device, wheel_index):
+@pytest.mark.parametrize("gpu, device", [(True, "gpu"), (False, "cpu"), (False, "gpu")])
+def test_runtime_install_uses_supported_index_and_isolated_python(tmp_path, monkeypatch, gpu, device):
     root = tmp_path / "app"
     environment = root / ".runtime" / "firered-asr2"
     uv = root / ".runtime" / "bin" / "uv.exe"
@@ -40,10 +37,13 @@ def test_runtime_install_uses_supported_index_and_isolated_python(tmp_path, monk
 
     monkeypatch.setattr(firered_runtime.subprocess, "run", run)
     monkeypatch.setattr(firered_runtime, "run_logged", run)
+    if device == "gpu" and not gpu:
+        with pytest.raises(ValueError, match="PyTorch 2.10"):
+            firered_runtime.install_runtime()
+        assert not calls
+        return
     firered_runtime.install_runtime()
-    assert wheel_index in calls[1]
-    assert "torch==2.10.0" in calls[1]
-    assert "torchaudio==2.10.0" in calls[1]
+    assert calls[1][2:6] == ["classcue.storage.torch_packages", str(environment), "cu128" if gpu else "cpu", "audio"]
     assert str(firered_runtime.runtime_python()) in calls[1]
     assert "kaldi_native_fbank" in calls[-1][-1]
     assert "classcue.video_transcription.firered.transcriber" in calls[-1][-1]
@@ -62,7 +62,7 @@ def test_failed_import_probe_does_not_mark_runtime_ready(tmp_path, monkeypatch):
     environment = root / ".runtime" / "firered-asr2"
     monkeypatch.setattr(firered_runtime, "ROOT", root)
     monkeypatch.setattr(firered_runtime, "ENVIRONMENT", environment)
-    monkeypatch.setattr(firered_runtime, "_has_nvidia", lambda: False)
+    monkeypatch.setattr(firered_runtime, "_has_nvidia", lambda: True)
     monkeypatch.setattr(firered_runtime.shutil, "which", lambda _name: "uv")
 
     def run(command, **kwargs):
@@ -93,7 +93,7 @@ def test_cpu_runtime_can_upgrade_when_user_switches_to_gpu(tmp_path, monkeypatch
     environment.mkdir(parents=True)
     (environment / "ready.json").write_text(json.dumps({"gpu_wheel": gpu_wheel}), encoding="utf-8")
     monkeypatch.setattr(firered_runtime, "ENVIRONMENT", environment)
-    monkeypatch.setattr(firered_runtime, "runtime_is_ready", lambda: True)
+    monkeypatch.setattr(firered_runtime, "runtime_is_ready", lambda _device=None: gpu_wheel)
     monkeypatch.setattr(firered_runtime, "selected_firered_device", lambda: device)
 
     def has_nvidia():
@@ -103,16 +103,16 @@ def test_cpu_runtime_can_upgrade_when_user_switches_to_gpu(tmp_path, monkeypatch
 
     monkeypatch.setattr(firered_runtime, "_has_nvidia", has_nvidia)
     calls = []
-    monkeypatch.setattr(firered_runtime, "_install_runtime", calls.append)
+    monkeypatch.setattr(firered_runtime, "_install_runtime", lambda _, *, device: calls.append(device))
     firered_runtime.install_runtime()
-    assert calls == ([None] if upgrade else [])
+    assert calls == (["gpu"] if upgrade else [])
 
 
-def test_legacy_cpu_runtime_preparation_is_blocked_before_any_changes(tmp_path, monkeypatch):
+def test_cpu_runtime_preparation_never_queries_nvidia(tmp_path, monkeypatch):
     environment = tmp_path / ".runtime" / "firered-asr2"
     monkeypatch.setattr(firered_runtime, "ENVIRONMENT", environment)
-    monkeypatch.setattr(firered_runtime, "selected_firered_device", lambda: "cpu")
-    monkeypatch.setattr(firered_runtime, "_install_runtime", lambda *_: pytest.fail("No installation"))
-    with pytest.raises(ValueError, match="CPU.*禁用"):
-        firered_runtime.install_runtime()
-    assert not environment.parent.exists()
+    monkeypatch.setattr(firered_runtime, "_has_nvidia", lambda: pytest.fail("CPU does not probe CUDA"))
+    calls = []
+    monkeypatch.setattr(firered_runtime, "_install_runtime", lambda _, *, device: calls.append(device))
+    firered_runtime.install_runtime(device="cpu")
+    assert calls == ["cpu"]

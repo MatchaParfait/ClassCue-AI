@@ -1784,12 +1784,14 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         }.get(model.engine)
         runtime_ready = (
             runtime_is_ready() if model.engine == "qwen" and inspect_status else
-            firered_runtime_is_ready() if model.engine == "firered" and inspect_status else
+            firered_runtime_is_ready(device) if model.engine == "firered" and inspect_status else
             dual_device_runtime(device) if dual_device_runtime and inspect_status else
             nano_runtime_is_ready(device) if model.engine == "nano" and inspect_status else
             True if model.engine not in {"qwen", "firered", "paraformer", "nano", "dolphin"} else None
         )
         cpu_runtime_ready = None
+        if model.engine == "firered" and inspect_status:
+            cpu_runtime_ready = firered_runtime_is_ready("cpu")
         if dual_device_runtime and inspect_status:
             if device == "cpu":
                 cpu_runtime_ready = runtime_ready
@@ -1820,12 +1822,28 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if model.engine in {"qwen", "firered"} and inspect_status and full_check:
             python = qwen_runtime_python() if model.engine == "qwen" else firered_runtime_python()
             gpu_status = inspect_cuda_device(
-                python, bool(runtime_ready), "Qwen" if model.engine == "qwen" else "FireRedASR2S",
+                python, bool(runtime_ready) if model.engine == "qwen" else firered_runtime_is_ready("gpu"),
+                "Qwen" if model.engine == "qwen" else "FireRedASR2S",
             )
+            from classcue.video_transcription.gpu_status import has_nvidia
+            gpu_status["gpu_prepare_available"] = has_nvidia()
         runtime_scan = {
             "qwen": runtime_size, "firered": firered_runtime_size, "paraformer": paraformer_runtime_size,
             "nano": nano_runtime_size, "dolphin": dolphin_runtime_size,
         }.get(model.engine)
+        storage = {}
+        if runtime_scan and inspect_status and full_check:
+            from classcue.storage.install_cache import install_cache_targets
+            from classcue.storage.torch_packages import ASR_ENVIRONMENTS, STORE, cached_storage_stats, runtime_targets
+            root = MODEL_ROOT.parent.parent / ".runtime"
+            names = ASR_ENVIRONMENTS.get(model.engine, ())
+            if names and (root / STORE).is_dir():
+                if dual_device_runtime:
+                    names = tuple(name for name in names if name.endswith(f"-{device}"))
+                owners = [model.engine] if model.engine in {"qwen", "firered"} else names
+                targets = [target for name in names for target in runtime_targets(root / name, name)]
+                targets.extend(install_cache_targets(root, owners))
+                storage = cached_storage_stats(root, [path for path, _ in targets], refresh=refresh_gpu)
         return {
             "id": model.id,
             "model_id": model.id,
@@ -1866,12 +1884,14 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             "selected": model.id == selected_model_id(),
             "device": device,
             "cpu_notice": FIRERED_CPU_NOTICE if model.engine == "firered" else None,
-            "cpu_available": False if model.engine == "firered" else None,
+            "cpu_available": True if model.engine == "firered" else None,
+            **storage,
             **gpu_status,
         }
 
     observation_fields = {
         "downloaded", "cache_size", "cache_size_bytes", "cache_size_display", "runtime_size_bytes",
+        "exclusive_bytes", "shared_bytes", "reclaimable_bytes",
         "qwen_runtime_ready", "qwen_ready", "firered_runtime_ready", "paraformer_runtime_ready",
         "nano_runtime_ready", "dolphin_runtime_ready", "aed_ready", "gpu_available",
         "cpu_runtime_ready", "gpu_runtime_ready", "gpu_prepare_available", "gpu_unavailable_reason", "gpu_name",
@@ -1983,12 +2003,15 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             require_selectable_model(model.id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if device is not None and model.engine not in {"paraformer", "nano", "dolphin"}:
-            raise HTTPException(status_code=400, detail="device is only valid for Paraformer, Fun-ASR-Nano or Dolphin")
+        if device is not None and model.engine not in {"firered", "paraformer", "nano", "dolphin"}:
+            raise HTTPException(status_code=400, detail="此模型不接受独立设备参数")
         gpu_status = (dolphin_cuda_status if model.engine == "dolphin"
                       else paraformer_cuda_status if model.engine == "paraformer" else nano_cuda_status)
-        if device == "gpu" and not gpu_status()["gpu_prepare_available"]:
-            raise HTTPException(status_code=400, detail="No usable NVIDIA driver/device was detected.")
+        if device == "gpu":
+            from classcue.video_transcription.gpu_status import has_nvidia
+            available = has_nvidia() if model.engine == "firered" else gpu_status()["gpu_prepare_available"]
+            if not available:
+                raise HTTPException(status_code=400, detail="GPU 无法使用 PyTorch 2.10，请准备 CPU 环境。")
 
         def operation(
             update: Callable[[float, str, str | None], None],
@@ -1999,6 +2022,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             try:
                 if device is not None and model.engine == "dolphin":
                     prepare_asr_model(model.id, progress, dolphin_device=device)
+                elif device is not None and model.engine == "firered":
+                    prepare_asr_model(model.id, progress, firered_device=device)
                 elif device is not None and model.engine == "nano":
                     prepare_asr_model(model.id, progress, nano_device=device)
                 elif device is not None:
@@ -2089,8 +2114,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             model = get_model(model_id)
             if model.engine not in {"qwen", "firered", "paraformer", "dolphin", "nano"}:
                 raise ValueError("该模型没有可单独清理的推理环境")
-            if model.engine in {"qwen", "firered"} and device == "cpu":
-                raise ValueError("该模型只有 GPU 环境")
+            if model.engine in {"qwen", "firered"} and device is not None:
+                raise ValueError("该模型使用一个运行环境，请省略设备参数")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3785,15 +3810,26 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.get("/api/slides/resources")
     def get_slide_resources(refresh: bool = False):
-        from classcue.slides.runtime import acceleration_status, cached_wheel, download_resources, resource_size, runtime_directory
+        from classcue.slides.runtime import (
+            acceleration_status, cached_wheel, download_resources, resource_size,
+            runtime_directory, runtime_trim_available,
+        )
+        from classcue.storage.torch_packages import STORE, cached_storage_stats, runtime_targets
         prefix = slide_resource_key()
         if refresh:
             status_cache.clear_sizes(prefix)
         active = provider.get().list_active_jobs()
         owned_job = next((row for row in active
                           if row["job_type"] in {"slide_prepare", "slide_cache_cleanup"}), None)
+        environment = runtime_directory()
+        storage = cached_storage_stats(environment.parent,
+            [path for path, _ in runtime_targets(environment, "")], refresh=refresh) if (
+            environment.parent / STORE
+        ).is_dir() else {}
         return {
             **acceleration_status(refresh=refresh),
+            **storage,
+            "runtime_trim_available": runtime_trim_available(),
             "runtime_size_bytes": status_cache.size(prefix + "runtime-size",
                                                    lambda: resource_size(runtime_directory())),
             "download_cache_size_bytes": status_cache.size(prefix + "download-size",

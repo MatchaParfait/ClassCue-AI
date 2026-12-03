@@ -337,7 +337,7 @@ def test_firered_worker_launch_sets_device_and_cpu_hides_cuda(tmp_path, monkeypa
     from classcue.video_transcription.firered import worker as adapter
 
     monkeypatch.setattr(adapter, "ROOT", tmp_path)
-    monkeypatch.setattr(adapter, "firered_runtime_is_ready", lambda: True)
+    monkeypatch.setattr(adapter, "firered_runtime_is_ready", lambda *_: True)
     monkeypatch.setattr(adapter, "firered_runtime_python", lambda: tmp_path / "python.exe")
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
 
@@ -358,26 +358,63 @@ def test_firered_worker_launch_sets_device_and_cpu_hides_cuda(tmp_path, monkeypa
     worker.close()
 
 
-def test_firered_cpu_is_blocked_before_preparation_without_gpu_fallback(tmp_path, monkeypatch):
+def test_firered_cpu_uses_the_cpu_worker(tmp_path, monkeypatch):
     import classcue.video_transcription.firered.resilience as firered_resilience
 
-    monkeypatch.setattr(transcriber, "FireRedWorker", lambda *_a, **_k: pytest.fail("No CPU worker"))
-    monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_: pytest.fail("No preparation"))
+    calls = []
+    class Worker:
+        def __init__(self, *, device):
+            calls.append(device)
+
+        def transcribe(self, *_):
+            return [], 2000
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transcriber, "FireRedWorker", Worker)
+    monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_: None)
     monkeypatch.setattr(transcriber, "selected_firered_device", lambda: "cpu")
-    monkeypatch.setattr(firered_resilience, "run_firered",
-                        lambda *_a, **_kw: pytest.fail("No silent GPU fallback"))
+    monkeypatch.setattr(firered_resilience, "run_firered", lambda *_a, **_kw: pytest.fail("CPU must use its worker"))
     monkeypatch.setattr(asr_models, "MODEL_ROOT", tmp_path / "models")
-    with pytest.raises(transcriber.ASRSetupError, match="CPU.*禁用"):
-        transcriber.transcribe_audio("video.mp4", model_id="firered")
+    assert transcriber.transcribe_audio("video.mp4", model_id="firered") == ([], 2000)
+    assert calls == ["cpu"]
+    transcriber.unload_model()
 
 
-def test_legacy_firered_cpu_preparation_cannot_install_or_download(tmp_path, monkeypatch):
+def test_firered_cpu_preparation_passes_device_to_installer(tmp_path, monkeypatch):
     monkeypatch.setattr(asr_models, "MODEL_ROOT", tmp_path / "models")
-    monkeypatch.setattr(asr_models, "selected_firered_device", lambda: "cpu")
-    monkeypatch.setattr(transcriber, "install_firered_runtime", lambda *_: pytest.fail("No installation"))
-    monkeypatch.setattr(transcriber, "download_model", lambda *_: pytest.fail("No download"))
-    with pytest.raises(ValueError, match="CPU.*禁用"):
-        transcriber.prepare_asr_model("firered")
+    calls = []
+    monkeypatch.setattr(transcriber, "install_firered_runtime", lambda _, *, device: calls.append(device))
+    monkeypatch.setattr(transcriber, "download_model", lambda *_: None)
+    transcriber.prepare_asr_model("firered", firered_device="cpu")
+    assert calls == ["cpu"]
+
+
+def test_qwen_resident_memory_error_uses_prepared_staged_pipeline(tmp_path, monkeypatch):
+    from classcue.video_transcription.qwen import resilience
+
+    calls = []
+
+    class Worker:
+        def transcribe(self, *_):
+            raise transcriber.ASRSetupError("Qwen 转写失败：CUDA out of memory")
+
+        def close(self):
+            calls.append("closed")
+
+    def run(*args, options, **kwargs):
+        assert args[1] == tmp_path
+        calls.append(options.mode)
+        return [], 2000
+
+    monkeypatch.setattr(transcriber, "QwenWorker", Worker)
+    monkeypatch.setattr(transcriber, "require_prepared_asr_model", lambda *_: None)
+    monkeypatch.setattr(resilience, "run_qwen", run)
+    assert transcriber.transcribe_audio(
+        "video.mp4", model_id="qwen3-asr-1.7b", cache_directory=tmp_path, prepared_only=True,
+    ) == ([], 2000)
+    assert calls == ["closed", "low-resource"]
 
 
 def test_firered_orchestration_receives_native_vad_and_workspace_cache(tmp_path, monkeypatch):
