@@ -169,7 +169,8 @@ def test_worker_commits_valid_peer_and_reports_recovery_chunk(tmp_path, monkeypa
         max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0,
     )
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
-        cuda=cuda, float16="float16", set_num_threads=lambda _: None))
+        cuda=cuda, version=SimpleNamespace(cuda="12.8"), float16="float16",
+        set_num_threads=lambda _: None))
     monkeypatch.setitem(sys.modules, "qwen_asr", SimpleNamespace(
         Qwen3ForcedAligner=SimpleNamespace(from_pretrained=lambda *a, **kw: model)))
     monkeypatch.setattr(transcriber, "_checkpoint_reader", nullcontext)
