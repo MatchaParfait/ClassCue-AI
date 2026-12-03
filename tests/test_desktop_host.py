@@ -92,6 +92,66 @@ def test_invalid_host_arguments_do_not_run_application(installation):
     assert result.returncode == 2
 
 
+def test_hidden_shortcut_displays_preparation_window(installation):
+    import ctypes
+    from ctypes import wintypes
+
+    shutil.copy2(ROOT / "scripts/desktop_launcher.vbs", installation / "scripts/desktop_launcher.vbs")
+    bootstrap = (ROOT / "scripts/desktop_bootstrap.ps1").read_text(encoding="utf-8-sig")
+    parameters, body = bootstrap.split("\n", 1)
+    (installation / "scripts/desktop_bootstrap.ps1").write_text(
+        parameters + '\n[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../bootstrap.pid"), "$PID")\n' + body,
+        encoding="utf-8-sig",
+    )
+    (installation / "scripts/prepare_desktop.ps1").write_text(
+        '''
+$Parent = [int][IO.File]::ReadAllText((Join-Path $PSScriptRoot "../bootstrap.pid"))
+$Window = [Diagnostics.Process]::GetProcessById($Parent).MainWindowHandle.ToInt64()
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../first-window.txt"), "$Window")
+exit 1
+''', encoding="ascii",
+    )
+    subprocess.run(
+        ["wscript.exe", str(installation / "scripts/desktop_launcher.vbs")],
+        check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    def wait_for_number(name):
+        record = installation / name
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if record.exists() and (value := record.read_text(encoding="utf-8")).isdigit():
+                return int(value)
+            time.sleep(.05)
+        raise AssertionError(f"Startup did not write {name}")
+
+    pid = wait_for_number("bootstrap.pid")
+    user = ctypes.windll.user32
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100001, False, pid)
+    assert handle
+    try:
+        window = wait_for_number("first-window.txt")
+        assert window, "The hidden launcher must show feedback before preparing the desktop"
+        # Close can be rejected until the stub exits.
+        for _ in range(20):
+            user.PostMessageW(window, 0x10, 0, 0)
+            if kernel.WaitForSingleObject(handle, 250) == 0:
+                break
+        else:
+            pytest.fail("The preparation window did not close")
+    finally:
+        if kernel.WaitForSingleObject(handle, 0) == 0x102:
+            kernel.TerminateProcess(handle, 1)
+            kernel.WaitForSingleObject(handle, 5000)
+        kernel.CloseHandle(handle)
+
+
 @pytest.mark.parametrize("action", ["activate", "restart"])
 def test_existing_launcher_routes_to_host(installation, action):
     project = installation

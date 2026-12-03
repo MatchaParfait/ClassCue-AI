@@ -104,7 +104,10 @@ for index in range(2,13):
     assert.ok(sceneId);
     assert.equal(await page.locator(".startup-art").count(), 1);
     assert.equal(await page.locator("[data-library-key]").count(), 0);
+    assert.equal(await artwork.evaluate(image => image.getAnimations().length), 0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+    await page.emulateMedia({ reducedMotion: null });
     await wait(500);
     assert.equal(await artwork.getAttribute("src"), artworkSource, "one launch keeps one image");
     await page.screenshot({ path: path.join(fixture.project, "startup-artwork.png") });
