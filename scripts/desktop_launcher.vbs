@@ -22,7 +22,7 @@ If action = "activate" Then
   ElseIf pythonw <> "" And fs.FileExists(project & "\.runtime\desktop_instance.json") Then
     command = """" & pythonw & """ """ & folder & "\desktop_activate.py"""
   Else
-    command = "powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File """ & folder & "\desktop_bootstrap.ps1"""
+    command = "powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File """ & folder & "\desktop_bootstrap.ps1"" -HiddenLauncher"
   End If
 Else
   If fs.FileExists(host) Then

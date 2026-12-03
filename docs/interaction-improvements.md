@@ -26,6 +26,11 @@
 会替换指向本安装的旧桌面和开始菜单快捷方式，并沿用已保存的启动快捷键。
 [桌面快捷方式](../classcue/desktop/windows.py) · [快捷方式安装脚本](../scripts/install_desktop_shortcuts.ps1)
 
+### 双击桌面图标后立即看到启动反馈
+
+2026-12-03。原快捷方式为了隐藏控制台启动 PowerShell，准备窗口的首次显示也可能被系统隐藏，用户要等到主窗口打开才知道软件已在启动。现在准备窗口先显示应用名称和状态，再加载插画、检查环境。连续点击仍只启动一次准备流程。准备窗口和桌面加载页都把状态和进度线放在插画左下角。
+[快捷方式入口](../scripts/desktop_launcher.vbs) · [准备窗口](../scripts/desktop_bootstrap.ps1) · [桌面加载页](../assets/desktop-startup.html)
+
 ### 更新检查启动失败后可重试
 
 2026-11-24 · 关联源码 [桌面更新](../classcue/updates/center.py)
