@@ -232,9 +232,13 @@ def valid_chunks(chunks, total):
 
 
 def prepare_job(input_path, cache_root, paths, options, progress=None, should_stop=None):
+    from classcue.video_transcription.qwen.runtime import RUNTIME_VERSION, runtime_python
+
     source_hash = file_digest(input_path, should_stop)
+    runtime_marker = read_json(runtime_python().parent.parent / "ready.json", {}) or {}
+    dtype = "float32" if runtime_marker.get("gpu_wheel") is False else "float16"
     identity = {"version": VERSION, "input_sha256": source_hash, "model": model_identity(paths),
-                "options": asdict(options), "dtype": "float16", "language": "Chinese",
+                "options": asdict(options), "dtype": dtype, "runtime": RUNTIME_VERSION, "language": "Chinese",
                 "attention": "sdpa", "max_new_tokens": 1024}
     job_id = digest(identity)
     directory = Path(cache_root) / job_id

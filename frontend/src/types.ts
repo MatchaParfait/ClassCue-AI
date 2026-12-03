@@ -328,6 +328,9 @@ export interface AsrModel {
   cpu_available?: boolean | null;
   downloaded: boolean | null;
   cache_size_bytes: number | null;
+  exclusive_bytes?: number;
+  shared_bytes?: number;
+  reclaimable_bytes?: number;
   runtime_size_bytes?: number | null;
   inspection_status?: "unknown" | "cached" | "ready";
   status_checked_at?: number | null;

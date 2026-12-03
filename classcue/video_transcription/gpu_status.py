@@ -24,6 +24,8 @@ def inspect_cuda_device(python: Path, ready: bool, name: str) -> dict[str, objec
         result = subprocess.run(
             [str(python), "-c",
              "import json, torch; available = bool(torch.cuda.is_available()); "
+             "available = available and torch.ones(1, device='cuda:0').item() == 1; "
+             "torch.cuda.synchronize() if available else None; "
              "print(json.dumps({'gpu_available': available, "
              "'gpu_name': torch.cuda.get_device_name(0) if available else None}))"],
             capture_output=True, text=True, timeout=30,
@@ -45,13 +47,30 @@ def inspect_cuda_device(python: Path, ready: bool, name: str) -> dict[str, objec
     return status
 
 
-def has_nvidia() -> bool:
+def supports_compute_capability(capability: str) -> bool:
+    try:
+        major, minor = map(int, capability.split("."))
+        return major in {7, 8, 9, 10, 12} and 0 <= minor <= 9
+    except ValueError:
+        return False
+
+
+def compatible_cuda_name() -> str | None:
+    """Screen out older architectures before downloading the Windows wheel."""
     try:
         result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            ["nvidia-smi", "--id=0", "--query-gpu=name,compute_cap", "--format=csv,noheader"],
             capture_output=True, text=True, timeout=10,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-        return result.returncode == 0 and bool(result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        if result.returncode == 0:
+            name, capability = result.stdout.strip().rsplit(",", 1)
+            if supports_compute_capability(capability.strip()):
+                return name.strip() or None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def has_nvidia() -> bool:
+    return compatible_cuda_name() is not None

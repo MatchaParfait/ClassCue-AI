@@ -841,8 +841,53 @@ def test_preparation_finds_uv_beside_the_app_python_without_activation(tmp_path,
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(preparation_progress, "run_logged", run)
     runtime.install_runtime()
-    assert calls[0][0] == str(host / "uv.exe")
-    assert calls[0][1:3] == ["pip", "install"]
+    assert calls[0][6:9] == [str(host / "uv.exe"), "pip", "install"]
+
+
+@pytest.mark.parametrize("already_prepared", [False, True])
+def test_preparation_trims_only_build_files_before_cuda_verification(resources, monkeypatch, already_prepared):
+    from classcue.video_transcription import preparation_progress
+
+    site = resources.gpu / "Lib/site-packages"
+    removed = [site / f"torch/{path}" for path in
+               ("lib/dnnl.lib", "include/torch.h", "share/cmake/TorchConfig.cmake", "bin/protoc.exe")]
+    preserved = [site / f"torch/{path}" for path in
+                 ("lib/torch_cuda.dll", "bin/fbgemm.dll", "version.py")]
+    preserved += [site / "torch-2.10.0+cu128.dist-info/METADATA", resources.other / "dnnl.lib"]
+    monkeypatch.setattr(runtime, "log_directory", lambda *_: resources.root / "logs")
+    monkeypatch.setattr(runtime, "_detect_gpu", lambda: "Synthetic GPU")
+    monkeypatch.setattr(runtime, "_probe_cuda", lambda: "Synthetic GPU")
+    ready = resources.gpu / "ready.json"
+    if not already_prepared:
+        ready.unlink()
+    calls = []
+
+    def install_files():
+        for path in removed + preserved:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+
+    if already_prepared:
+        install_files()
+        assert runtime.runtime_trim_available()
+
+    def run(command, **kwargs):
+        is_probe = "--probe" in command
+        calls.append(is_probe)
+        if is_probe:
+            assert ready.is_file() is already_prepared
+            assert all(path.is_file() for path in preserved)
+            assert not any(path.exists() for path in removed)
+            kwargs["stdout"].write(runtime.PREFIX + json.dumps({"event": "ready", "gpu_name": "Synthetic GPU"}))
+        else:
+            install_files()
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(preparation_progress, "run_logged", run)
+    runtime.install_runtime()
+    assert calls == ([True] if already_prepared else [False, True])
+    assert runtime.acceleration_status()["ready"]
+    assert not runtime.runtime_trim_available()
 
 
 @pytest.mark.parametrize("outcome", ["success", "install_failed", "probe_failed", "cancelled", "cleanup_failed"])
@@ -851,6 +896,7 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
     from classcue.video_transcription import preparation_progress
 
     cache_file = resources.cache / "uv/wheel"
+    (resources.gpu / "ready.json").unlink()
     installed = resources.gpu / "installed.bin"
     installed.hardlink_to(cache_file)
     pip_cache = resources.cache / "pip"
@@ -903,12 +949,14 @@ def test_preparation_cleans_installer_files_only_after_verification(resources, m
     assert not (resources.other / "shared-uv").exists()
     assert cache_file.exists() is not cleaned
     assert pip_cache.exists() is not cleaned
-    assert wheel.exists() is not cleaned
+    assert wheel.exists()  # Shared wheel is managed separately from PPT installation scratch.
+    if outcome in {"install_failed", "probe_failed", "cancelled"}:
+        installed = resources.gpu.with_name("slides-gpu.incomplete") / installed.name
     assert installed.read_bytes() == b"synthetic download"
     assert (compute_cache / "kernel.bin").read_bytes() == b"compiled kernel"
     assert other_wheel.read_bytes() == b"keep other installer"
     assert (resources.other / "keep.dll").read_bytes() == b"ASR dependency"
-    assert str(wheel) in calls[0]
+    assert calls[0][2:6] == ["classcue.storage.torch_packages", str(resources.gpu), "cu128", "torch"]
 
 
 def test_selection_stage_can_be_cancelled_without_publishing(tmp_path):

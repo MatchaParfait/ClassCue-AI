@@ -13,6 +13,10 @@ export interface SlideAcceleration {
 }
 
 export interface SlideResources extends SlideAcceleration {
+  exclusive_bytes?: number;
+  shared_bytes?: number;
+  reclaimable_bytes?: number;
+  runtime_trim_available?: boolean;
   runtime_size_bytes: number;
   download_cache_size_bytes: number;
   shared_download_cache_bytes?: number;

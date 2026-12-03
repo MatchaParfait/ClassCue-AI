@@ -312,6 +312,7 @@ function AsrSection({
   const savedModel = models.find((model) => model.selected);
   const deviceFor = (model: AsrModel): "gpu" | "cpu" => {
     if (deviceDrafts[model.id]) return deviceDrafts[model.id];
+    if (isFireRedModel(model) && model.gpu_prepare_available === false) return "cpu";
     if (isFireRedModel(model)) return model.selected ? model.device ?? "gpu" : "gpu";
     // Keep an explicitly saved device; new selections prefer a usable CUDA runtime.
     if (model.selected && model.device) return model.device;
@@ -332,7 +333,7 @@ function AsrSection({
     const query = queryFor(model.id);
     return !query?.isFetching && !query?.isError && operation?.modelId !== model.id
       && preparingId !== model.id && deletingId !== model.id
-      && (!isFireRedModel(model) || device === "gpu") && asrModelReadiness(model, device) === true;
+      && asrModelReadiness(model, device) === true;
   };
   const finishedJobs = useRef(new Set<string>());
   const moreModels = useRef<HTMLDetailsElement>(null);
@@ -418,7 +419,7 @@ function AsrSection({
     try {
       const result = model.engine === "paraformer"
         ? await prepareAsrModel(model.id, device ?? deviceFor(model))
-        : model.engine === "dolphin" ? await prepareAsrModel(model.id, device ?? deviceFor(model))
+        : ["dolphin", "firered"].includes(model.engine) ? await prepareAsrModel(model.id, device ?? deviceFor(model))
         : await prepareAsrModel(model.id);
       if (result.job_id !== undefined) {
         setOperation({ modelId: model.id, jobId: result.job_id, kind: "preparing" });
@@ -490,6 +491,9 @@ function AsrSection({
         <dl className="asr-model-meta">
           <div><dt>状态</dt><dd id={modelStatusId} role="status">{activeOperation ? activeOperation.kind === "preparing" ? "准备中" : "清理中" : selectionHint}</dd></div>
           <div><dt>缓存</dt><dd>{formatBytes(model.cache_size_bytes)}</dd></div>
+          {model.exclusive_bytes !== undefined && <div><dt>运行环境</dt><dd>
+            独占 {formatBytes(model.exclusive_bytes)} · 共享 {formatBytes(model.shared_bytes ?? null)} · 可释放 {formatBytes(model.reclaimable_bytes ?? null)}
+          </dd></div>}
         </dl>
         {profile ? <div className="asr-model-features">
           <div className="asr-model-traits">
@@ -505,13 +509,13 @@ function AsrSection({
           <QwenHardwareWarning />
           <div className="firered-device-controls">
             <fieldset className="firered-device-selector"><legend>处理设备</legend>
-              <div className="firered-device-modes"><span className="asr-fixed-device"><CircuitBoard size={16} aria-hidden="true" />GPU</span></div>
+              <div className="firered-device-modes"><span className="asr-fixed-device"><CircuitBoard size={16} aria-hidden="true" />{model.gpu_available === false ? "CPU" : "GPU"}</span></div>
             </fieldset>
             <GpuDeviceStatus model={model} />
           </div>
         </>}
         {fireRed && <FireRedDeviceControls model={model} device={deviceFor(model)}
-          disabled={selectionMutation.isPending || !canSelect(model, "gpu")} onChange={(value) => setDevice(model, value)}
+          disabled={selectionMutation.isPending || operationBusy} onChange={(value) => setDevice(model, value)}
           onSelect={(value) => selectDevice(model, value)} />}
         {(model.engine === "paraformer" || model.engine === "dolphin") && <ParaformerDeviceControls
           device={deviceFor(model)} model={model} canSelect={(value) => !selectionMutation.isPending && canSelect(model, value)}

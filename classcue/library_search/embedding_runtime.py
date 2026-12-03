@@ -24,6 +24,8 @@ from urllib.parse import quote
 import numpy as np
 
 from classcue.storage.directories import active_storage_root, log_directory
+from classcue.storage.torch_packages import install_command, preserve_runtime, recover_runtime
+from classcue.storage.torch_packages import locally_available, runtime_targets
 from classcue.storage.install_cache import install_cache_target
 from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
@@ -33,11 +35,11 @@ from classcue.video_processing.control import ProcessingCancelled, ResourcePause
 MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
 DIMENSIONS = 1024
 INFERENCE_TIMEOUT_SECONDS = 120
-RUNTIME_VERSION = "qwen-embedding-torch271-transformers4576-v1"
+RUNTIME_VERSION = "qwen-embedding-torch210-shared-transformers4576-v1"
 _GPU_STATUS = None
 WEIGHTS_DOWNLOAD_BYTES = 1_207_469_240
 DEPENDENCIES_DOWNLOAD_BYTES = 80_000_000
-TORCH_DOWNLOAD_BYTES = {"cpu": 215_985_616, "cuda": 3_273_024_349}
+TORCH_DOWNLOAD_BYTES = {"cpu": 113_671_330, "cuda": 2_867_409_626}
 CLEANUP_SCOPES = {"cpu": "CPU 检索环境", "cuda": "GPU 检索环境",
                   "weights": "共享检索权重", "all": "全部 RAG 缓存"}
 
@@ -78,6 +80,7 @@ def runtime_directory(device=None):
     if device not in {"cpu", "cuda"}:
         raise ValueError("检索设备必须为 cpu 或 cuda")
     directory = _runtime_root() / f"semantic-search-{device}"
+    recover_runtime(directory, "semantic-search-setup.lock")
     if _runtime_ready(directory, device):
         return directory
     legacy = _runtime_root() / "semantic-search"
@@ -96,14 +99,9 @@ def _gpu_detection():
     global _GPU_STATUS
     if _GPU_STATUS and time.monotonic() - _GPU_STATUS[0] < 30:
         return _GPU_STATUS[1]
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-            capture_output=True, text=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        detected = result.returncode == 0 and bool(result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        detected = False
+    from classcue.video_transcription.gpu_status import has_nvidia
+
+    detected = has_nvidia()
     _GPU_STATUS = (time.monotonic(), detected)
     return detected
 
@@ -137,9 +135,8 @@ def model_status():
     weights_download = 0 if weights_ready else WEIGHTS_DOWNLOAD_BYTES
     downloads = {
         name: 0 if runtimes[name]["ready"] else DEPENDENCIES_DOWNLOAD_BYTES + (
-            0 if (_runtime_root() / "wheels" / (
-                f"torch-2.7.1+{'cpu' if name == 'cpu' else 'cu128'}-cp312-cp312-win_amd64.whl"
-            )).is_file() else TORCH_DOWNLOAD_BYTES[name])
+            0 if locally_available(_runtime_root(), "torch", "cpu" if name == "cpu" else "cu128")
+            else TORCH_DOWNLOAD_BYTES[name])
         for name in ("cpu", "cuda")
     }
     return {"model_id": MODEL_ID, "dimensions": DIMENSIONS,
@@ -172,7 +169,7 @@ def _legacy_device():
 
 def _runtime_targets(device):
     root = _runtime_root()
-    targets = [(root / f"semantic-search-{device}", CLEANUP_SCOPES[device])]
+    targets = runtime_targets(root / f"semantic-search-{device}", CLEANUP_SCOPES[device])
     if _legacy_device() == device:
         targets.append((root / "semantic-search", CLEANUP_SCOPES[device]))
     targets.extend(_setup_cache_targets(device))
@@ -193,8 +190,8 @@ def _cleanup_targets(target="all"):
         return _runtime_targets(target)
     root = _runtime_root()
     return [(model_directory(), CLEANUP_SCOPES["weights"]),
-            *[(root / name, "检索运行环境") for name in (
-                "semantic-search", "semantic-search-cpu", "semantic-search-cuda")],
+            *[target for name in ("semantic-search", "semantic-search-cpu", "semantic-search-cuda")
+              for target in runtime_targets(root / name, "检索运行环境")],
             *_setup_cache_targets("cpu"), *_setup_cache_targets("cuda"),
             (_selection_path(), "检索设备选择"),
             (_selection_path().with_suffix(".tmp"), "检索准备临时文件")]
@@ -203,12 +200,13 @@ def _cleanup_targets(target="all"):
 def cache_inventory():
     """Count owned files on demand without taking the job lock or following links."""
     from classcue.storage.cleanup_progress import CleanupProgress, _scan
+    from classcue.storage.torch_packages import STORE, cached_storage_stats
 
     root = active_storage_root(PROJECT_ROOT).absolute()
     if root.resolve() != root:
         raise ValueError("检索缓存根目录不能经过符号链接或目录联接")
 
-    def component(targets, ready):
+    def component(targets, ready, *, shared=False):
         for path, _ in targets:
             if path.resolve() != path.absolute() or not path.is_relative_to(root):
                 raise ValueError("检索缓存不能越出模型目录或经过符号链接")
@@ -218,8 +216,11 @@ def cache_inventory():
             # A concurrent cleanup changed the tree; the next explicit refresh sees it.
             inventory = _scan([(path, label) for path, label in targets if path.exists()],
                               CleanupProgress("检查检索缓存"))
+        storage = cached_storage_stats(_runtime_root(), [path for path, _ in targets]) if (
+            shared and (_runtime_root() / STORE).is_dir()
+        ) else {}
         return {"present": bool(inventory.files), "ready": ready(),
-                "bytes": inventory.bytes_total, "files": len(inventory.files)}
+                "bytes": inventory.bytes_total, "files": len(inventory.files), **storage}
 
     def runtime_ready(device):
         directory = runtime_directory(device)
@@ -227,7 +228,7 @@ def cache_inventory():
 
     return {
         "weights": component(_cleanup_targets("weights"), lambda: _weights_status()[0]),
-        "runtimes": {device: component(_runtime_targets(device), lambda device=device: runtime_ready(device))
+        "runtimes": {device: component(_runtime_targets(device), lambda device=device: runtime_ready(device), shared=True)
                      for device in ("cpu", "cuda")},
     }
 
@@ -276,7 +277,8 @@ def cleanup_model(should_stop=None, *, target="all", keep_device=None):
             atomic_json(owner, {"device": _legacy_device()})
         with preparation_events(None, checkpoint=check):
             released = cleanup_directories(
-                root, targets, scope=CLEANUP_SCOPES[target])
+                root, targets, scope=CLEANUP_SCOPES[target], shared_runtime=target != "weights",
+                shared_root=runtime)
         if (removes_legacy or target == "all") and not legacy.exists():
             if any(path.resolve() != path for path in owner_paths):
                 raise ValueError("检索缓存元数据不能经过链接")
@@ -326,11 +328,8 @@ def _prepare_environment(device, directory, progress, should_stop):
     if not python.is_file():
         commands.append(prefix + ["venv", "--python", "3.12", str(directory)])
     pip = prefix + ["pip", "install", "--python", str(python)]
-    variant = "cpu" if device == "cpu" else "cu128"
-    wheel = _runtime_root() / "wheels" / f"torch-2.7.1+{variant}-cp312-cp312-win_amd64.whl"
     commands += [
-        pip + [str(wheel) if wheel.is_file() else f"torch==2.7.1+{variant}",
-               "--index-url", f"https://download.pytorch.org/whl/{variant}"],
+        install_command(pip, directory, gpu=device == "cuda"),
         pip + ["transformers==4.57.6", "safetensors==0.8.0",
                "--index-url", "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"],
     ]
@@ -600,18 +599,21 @@ def prepare_model(device=None, progress=None, should_stop=None):
         if directory.resolve() != directory.absolute():
             raise ValueError("检索运行环境不能经过链接")
         reused = _runtime_ready(directory, device, legacy=directory.name == "semantic-search")
-        if not reused:
-            _prepare_environment(device, directory, progress, should_stop)
-        _checkpoint(should_stop)
-        _prepare_weights(progress, should_stop)
-        if progress:
-            progress(.95, "正在验证检索模型", "preparing")
-        stage("verifying", "正在加载并验证检索模型", label="验证检索模型")
-        _validate_runtime(device, should_stop)
-        _checkpoint(should_stop)
-        if not reused:
-            atomic_json(directory / "ready.json", {
-                "version": RUNTIME_VERSION, "device": device, "torch_variant": device})
+        from contextlib import nullcontext
+
+        with nullcontext() if reused else preserve_runtime(directory):
+            if not reused:
+                _prepare_environment(device, directory, progress, should_stop)
+            _checkpoint(should_stop)
+            _prepare_weights(progress, should_stop)
+            if progress:
+                progress(.95, "正在验证检索模型", "preparing")
+            stage("verifying", "正在加载并验证检索模型", label="验证检索模型")
+            _validate_runtime(device, should_stop)
+            _checkpoint(should_stop)
+            if not reused:
+                atomic_json(directory / "ready.json", {
+                    "version": RUNTIME_VERSION, "device": device, "torch_variant": device})
         atomic_json(_selection_path(), {"device": device})
         finish_installation(root, f"semantic-search-{device}")
         return {"model_id": MODEL_ID, "device": device, "reused": reused}

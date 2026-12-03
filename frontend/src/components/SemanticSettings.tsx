@@ -198,7 +198,8 @@ export function SemanticSettings({ active, onJob }: {
               {clearing ? <><span>正在清理</span><small>完成后更新剩余占用</small></>
                 : installing ? <><span>正在准备</span><small>{job.data?.preparation?.label || "等待任务启动"}</small></>
                 : item ? item.present ? <><span>{item.ready ? "已准备" : "未准备 · 有缓存"}</span>
-                  <small>{bytes(item.bytes)}</small></> : <span>无</span>
+                  <small>{item.exclusive_bytes === undefined ? bytes(item.bytes) :
+                    `独占 ${bytes(item.exclusive_bytes)} · 共享 ${bytes(item.shared_bytes ?? 0)} · 可释放 ${bytes(item.reclaimable_bytes ?? 0)}`}</small></> : <span>无</span>
                   : <span>{cache.isError ? "无法读取" : "正在统计…"}</span>}
             </div>
           </div>;

@@ -79,8 +79,10 @@ def test_download_estimates_account_for_shared_weights_prepared_runtime_and_loca
     state = embeddings.model_status()
     assert state["cache_present"] and state["download_estimates"]["weights_bytes"] == 0
     assert state["download_estimates"]["total_bytes"]["cuda"] == 0
-    assert state["download_estimates"]["runtimes"]["cpu"] > 200_000_000
-    wheel = storage / ".runtime/wheels/torch-2.7.1+cpu-cp312-cp312-win_amd64.whl"
+    assert state["download_estimates"]["runtimes"]["cpu"] == (
+        embeddings.DEPENDENCIES_DOWNLOAD_BYTES + embeddings.TORCH_DOWNLOAD_BYTES["cpu"]
+    )
+    wheel = storage / ".runtime/wheels/torch-2.10.0+cpu-cp312-cp312-win_amd64.whl"
     wheel.parent.mkdir(parents=True)
     wheel.touch()
     assert embeddings.model_status()["download_estimates"]["runtimes"]["cpu"] == \
@@ -188,7 +190,7 @@ def test_installer_pins_torch_variant_and_falls_back_from_mirror(storage, monkey
         return subprocess.CompletedProcess(command, code)
     monkeypatch.setattr("classcue.video_transcription.preparation_progress.run_logged", run)
     embeddings._prepare_environment(device, embeddings.runtime_directory(device), None, None)
-    assert any(f"torch==2.7.1+{variant}" in command for command, _ in commands)
+    assert any(command[2:6] == ["classcue.storage.torch_packages", str(embeddings.runtime_directory(device)), variant, "torch"] for command, _ in commands)
     assert commands[-1][0][-1] == "https://pypi.org/simple"
     assert all("--trusted-host" not in command for command, _ in commands)
     if device == "cpu":
@@ -205,7 +207,7 @@ def test_gpu_without_driver_is_rejected_before_install(storage, monkeypatch):
 def test_cached_cuda_wheel_is_never_installed_in_cpu_environment(storage, monkeypatch):
     directory = storage / ".runtime" / "wheels"
     directory.mkdir(parents=True)
-    wheel = directory / "torch-2.7.1+cu128-cp312-cp312-win_amd64.whl"
+    wheel = directory / "torch-2.10.0+cu128-cp312-cp312-win_amd64.whl"
     wheel.touch()
     commands = []
     monkeypatch.setattr(embeddings, "_uv_prefix", lambda: ["uv"])
@@ -214,11 +216,11 @@ def test_cached_cuda_wheel_is_never_installed_in_cpu_environment(storage, monkey
         return subprocess.CompletedProcess(command, 0)
     monkeypatch.setattr("classcue.video_transcription.preparation_progress.run_logged", run)
     embeddings._prepare_environment("cpu", embeddings.runtime_directory("cpu"), None, None)
-    assert any("torch==2.7.1+cpu" in command for command in commands)
+    assert any(command[2:6] == ["classcue.storage.torch_packages", str(embeddings.runtime_directory("cpu")), "cpu", "torch"] for command in commands)
     assert all(str(wheel) not in command for command in commands)
     commands.clear()
     embeddings._prepare_environment("cuda", embeddings.runtime_directory("cuda"), None, None)
-    assert any(str(wheel) in command for command in commands)
+    assert any(command[2:6] == ["classcue.storage.torch_packages", str(embeddings.runtime_directory("cuda")), "cu128", "torch"] for command in commands)
 
 
 def test_cancel_before_setup_does_not_touch_selection(storage):
@@ -335,7 +337,7 @@ def test_cleanup_removes_only_rag_assets_and_preserves_shared_dependencies(stora
     preserved = [
         storage / ".runtime/paraformer-cpu/ready.json",
         storage / ".runtime/cache/uv/shared.bin",
-        storage / ".runtime/wheels/torch-2.7.1+cpu-cp312-cp312-win_amd64.whl",
+        storage / ".runtime/wheels/torch-2.10.0+cpu-cp312-cp312-win_amd64.whl",
         storage / "models/asr/asr.bin",
         storage / "courses/subtitles.srt",
     ]

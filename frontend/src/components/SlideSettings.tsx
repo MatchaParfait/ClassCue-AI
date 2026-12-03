@@ -80,6 +80,7 @@ export function SlideSettings({ active, onJob }: {
   const value = deviceDraft ?? selection.data?.backend ?? "auto";
   const busy = deviceDraft !== null || command.isPending || save.isPending || running || Boolean(resources.data?.busy);
   const unavailable = !resources.data || resources.isError;
+  const canTrimRuntime = resources.data?.ready && resources.data.runtime_trim_available;
   const error = save.error ?? command.error ?? stop.error;
   const gpuStatus = unavailable ? null : resources.data?.ready ? "环境已准备"
     : running && trackedKind === "slide_prepare" ? "准备中"
@@ -142,13 +143,16 @@ export function SlideSettings({ active, onJob }: {
             {gpuStatus && <span className="ppt-resource-status" data-ready={resources.data?.ready || undefined}>{gpuStatus}</span>}
           </div>
           {gpuDetail && <p className="settings-hint">{gpuDetail}</p>}
-          <p className="settings-hint">首次下载约 3.3 GB，安装环境约占 5.8 GB。</p>
+          {resources.data?.exclusive_bytes !== undefined
+            ? <p className="settings-hint">独占 {bytes(resources.data.exclusive_bytes)} · 共享 {bytes(resources.data.shared_bytes)} · 可释放 {bytes(resources.data.reclaimable_bytes)}</p>
+            : <p className="settings-hint">与已准备的 ASR 和 RAG 共用兼容的 PyTorch。</p>}
         </div></div>
         <span className="ppt-resource-size" aria-label="PPT GPU 环境占用">{bytes(resources.data?.runtime_size_bytes)}</span>
         <div className="ppt-resource-actions">
-          {!resources.data?.ready && <button type="button" className="secondary-button compact"
+          {(!resources.data?.ready || canTrimRuntime) && <button type="button" className="secondary-button compact"
             disabled={busy || unavailable || !resources.data?.gpu_prepare_available}
-            onClick={() => command.mutate("prepare")}><Download size={15} />准备 GPU 环境</button>}
+            onClick={() => command.mutate("prepare")}><Download size={15} />
+            {canTrimRuntime ? "精简 GPU 环境" : "准备 GPU 环境"}</button>}
           <button type="button" className="icon-button danger-icon" aria-label="清理 PPT GPU 环境及缓存"
             title={value === "cuda" ? "先切换到 CPU 或自动，再清理 GPU 环境" : "清理 GPU 环境及 PPT 下载缓存"}
             disabled={busy || unavailable || !selection.data || selection.isError || value === "cuda"

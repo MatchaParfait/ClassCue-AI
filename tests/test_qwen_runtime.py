@@ -30,12 +30,11 @@ def test_optional_runtime_is_installed_only_into_its_own_environment(tmp_path, m
     qwen_runtime.install_runtime()
     assert qwen_runtime.runtime_is_ready()
     assert calls[0][:4] == [str(uv), "venv", "--python", "3.12"]
-    assert "torch==2.7.1" in calls[1]
-    assert "https://download.pytorch.org/whl/cu128" in calls[1]
+    assert calls[1][2:6] == ["classcue.storage.torch_packages", str(environment), "cu128", "torch"]
     assert str(qwen_runtime.runtime_python()) in calls[1]
     assert calls[-1][0] == str(qwen_runtime.runtime_python())
     qwen_runtime.install_runtime()
-    assert len(calls) == 4
+    assert len(calls) == 5
     assert not (root / ".venv").exists()
 
 

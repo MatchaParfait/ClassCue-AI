@@ -507,7 +507,10 @@ def test_worker_reports_typed_cuda_oom_and_keeps_committed_batches(job, monkeypa
         empty_cache=lambda: None, memory_allocated=lambda: 0, memory_reserved=lambda: 0,
         max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0,
     )
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, set_num_threads=lambda _: None))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=cuda, version=SimpleNamespace(cuda="12.8"), float16="float16",
+        set_num_threads=lambda _: None,
+    ))
     monkeypatch.setitem(sys.modules, "qwen_asr", SimpleNamespace(Qwen3ForcedAligner=object))
     monkeypatch.setattr(qwen_transcriber, "load_qwen_model", load)
     monkeypatch.setattr(qwen_transcriber, "_checkpoint_reader", nullcontext)

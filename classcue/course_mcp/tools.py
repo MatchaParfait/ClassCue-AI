@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from classcue import course_identity
-from classcue.video_transcription.models import frozen_selection, selection_snapshot, get_model, require_firered_gpu
+from classcue.video_transcription.models import frozen_selection, selection_snapshot, get_model
 from classcue.diagnostics import redact_text
 from classcue.library_search.unified import LibrarySearch, search_library
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
@@ -925,8 +925,6 @@ class CourseTools:
     def _check_transcription_setup(selection, confirmation):
         with frozen_selection(selection, allow_preparation=False):
             model_id = selection["model_id"]
-            if get_model(model_id).engine == "firered":
-                require_firered_gpu()
             return check_asr_preparation_consent(model_id, confirmation, check_ready=require_prepared_asr_model)
 
     def _transcribe_video(self, video_id, selection, should_cancel, progress, *, allow_preparation=False):

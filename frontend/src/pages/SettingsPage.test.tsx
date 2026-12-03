@@ -570,7 +570,7 @@ it("shows only state and cache metadata and uses the supplied model comparisons 
     expect(text("whisper-large-v3")).toContain("识别精度更高，但推理速度更慢");
     expect(page.container.querySelectorAll(".firered-device-controls")).toHaveLength(4);
     expect(page.container.querySelector('[data-model-id="qwen3-asr-1.7b"] .asr-fixed-device')?.textContent).toBe("GPU");
-    expect(page.container.querySelector('[data-model-id="fireredasr2-aed"] input[value="cpu"]')).toBeNull();
+    expect(page.container.querySelector('[data-model-id="fireredasr2-aed"] input[value="cpu"]')).not.toBeNull();
   } finally { await page.dispose(); }
 });
 
@@ -696,9 +696,9 @@ it("requires explicit GPU migration for saved FireRed CPU without model preparat
     ));
     await settle(() => expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')).not.toBeNull());
     expect(saveButton().disabled).toBe(true);
-    expect(container.querySelector('[data-model-id="fireredasr2-aed"] input[value="cpu"]')).toBeNull();
+    expect(container.querySelector('[data-model-id="fireredasr2-aed"] input[value="cpu"]')).not.toBeNull();
     expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.checked).toBe(false);
-    expect(container.textContent).toContain("CPU 处理已禁用");
+    expect(container.textContent).toContain("CPU 推理较慢");
     expect(api.selectAsrModel).not.toHaveBeenCalled();
     await settle(() => expect(container.querySelector<HTMLInputElement>('input[value="gpu"]')!.disabled).toBe(false));
     act(() => container.querySelector<HTMLInputElement>('input[value="gpu"]')!.click());

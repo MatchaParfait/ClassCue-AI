@@ -10,11 +10,11 @@ export function asrModelReadiness(model?: AsrModel, device = model?.device): boo
   if (model.downloaded !== true) return undefined;
   let runtime: boolean | null | undefined = true;
   if (model.engine === "qwen") runtime = model.qwen_ready;
-  if (model.engine === "firered") runtime = device !== "cpu" && (model.firered_runtime_ready ?? model.aed_ready);
+  if (model.engine === "firered") runtime = device === "cpu" ? model.cpu_runtime_ready
+    : model.gpu_available ?? model.firered_runtime_ready ?? model.aed_ready;
   if (["paraformer", "dolphin"].includes(model.engine)) {
     runtime = device === "gpu" ? model.gpu_available ?? model.gpu_runtime_ready : model.cpu_runtime_ready;
   }
-  if (model.engine === "firered" && model.gpu_available === false) return false;
   return runtime ?? undefined;
 }
 

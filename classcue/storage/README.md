@@ -12,8 +12,11 @@
 | [sqlite_connection.py](sqlite_connection.py) | SQLite 连接和关闭。 |
 | [cache_cleanup.py](cache_cleanup.py) | 扫描及清理可重建缓存。 |
 | [install_cache.py](install_cache.py) | 给每个安装目标分配独立临时目录，验证成功后回收本次依赖下载和解包文件。 |
+| [torch_packages.py](torch_packages.py) | 校验固定的 PyTorch 和 TorchAudio 安装包，向独立环境提供同卷硬链接并统计实际可释放空间。 |
 | [cleanup_progress.py](cleanup_progress.py) | 资源清理的进度和停止。 |
 
 ### 业务用例
 
 用户迁移应用数据后，启动器按已校验的位置打开对应数据库。已有迁移记录用于进程中断时恢复。 [回归测试](../../tests/test_application_data_migration.py)
+
+用户先准备一个 GPU 功能，再准备另一个 GPU 功能，第二项复用同一卷的 PyTorch 文件。清理最后一个使用者时释放共享文件。[共享与清理回归](../../tests/test_shared_torch_packages.py)

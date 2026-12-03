@@ -91,12 +91,16 @@ def main():
             from classcue.video_transcription.qwen.loading import model_loading
             from classcue.video_transcription.qwen.silence import restore_segments
 
-            if not torch.cuda.is_available():
+            use_cuda = torch.version.cuda is not None
+            if use_cuda and not torch.cuda.is_available():
                 from classcue.video_transcription.qwen.resilience import QwenRunError
                 raise QwenRunError("Qwen GPU 模式需要可用的 CUDA；请检查驱动或选择其他模型")
+            device = "cuda:0" if use_cuda else "cpu"
+            dtype = torch.float16 if use_cuda else torch.float32
+            metrics.update(device=device, dtype="float16" if use_cuda else "float32")
             torch.set_num_threads(options.cpu_threads)
             paths = manifest["paths"]
-            emit(.06 if stage == "asr" else .8, f"加载 GPU {stage} 模型")
+            emit(.06 if stage == "asr" else .8, f"加载 {'GPU' if use_cuda else 'CPU'} {stage} 模型")
             load_started = time.perf_counter()
             with model_loading(request["load_profile"]) as loading:
                 if stage == "asr":
@@ -105,14 +109,15 @@ def main():
                 else:
                     with _checkpoint_reader():
                         model = Qwen3ForcedAligner.from_pretrained(
-                            paths["aligner"], dtype=torch.float16, device_map="cuda:0",
+                            paths["aligner"], dtype=dtype, device_map=device,
                             attn_implementation="sdpa", local_files_only=True,
                         )
-            torch.cuda.synchronize()
-            metrics.update(load_seconds=time.perf_counter() - load_started, loading=loading,
-                           gpu=torch.cuda.get_device_name(0),
-                           load_cuda_allocated_mib=torch.cuda.memory_allocated() / 2**20,
-                           load_cuda_reserved_mib=torch.cuda.memory_reserved() / 2**20)
+            if use_cuda:
+                torch.cuda.synchronize()
+                metrics.update(gpu=torch.cuda.get_device_name(0),
+                               load_cuda_allocated_mib=torch.cuda.memory_allocated() / 2**20,
+                               load_cuda_reserved_mib=torch.cuda.memory_reserved() / 2**20)
+            metrics.update(load_seconds=time.perf_counter() - load_started, loading=loading)
             phase = "inference"
             checkpoints = Checkpoints(args.output, manifest["job_id"])
             chunks = request["chunks"]
@@ -121,7 +126,8 @@ def main():
                 else checkpoints.load("align", c, checkpoints.load("asr", c)) is None
             )]
             metrics["startup_to_ready_seconds"] = time.perf_counter() - started
-            torch.cuda.reset_peak_memory_stats()
+            if use_cuda:
+                torch.cuda.reset_peak_memory_stats()
             with wave.open(manifest["timeline"], "rb") as source:
                 for index in range(0, len(pending), request["batch_size"]):
                     group = pending[index:index + request["batch_size"]]
@@ -132,7 +138,8 @@ def main():
                         outputs = model.transcribe(
                             audio=[w for c, w in nonempty], language="Chinese", return_time_stamps=False,
                         ) if nonempty else []
-                        torch.cuda.synchronize()
+                        if use_cuda:
+                            torch.cuda.synchronize()
                         if len(outputs) != len(nonempty):
                             raise ValueError("Unexpected ASR output count")
                         result = {c["source_chunk_index"]: output.text
@@ -159,7 +166,8 @@ def main():
                             audio=[w for c, w in nonempty],
                             text=[texts[c["source_chunk_index"]] for c, w in nonempty], language="Chinese",
                         ) if nonempty else []
-                        torch.cuda.synchronize()
+                        if use_cuda:
+                            torch.cuda.synchronize()
                         if len(outputs) != len(nonempty):
                             raise ValueError("Unexpected alignment output count")
                         result = {}
@@ -195,9 +203,11 @@ def main():
                          f"{stage} 已保存 {index + len(group)}/{len(pending)} 个待处理分块")
                     del outputs, waveforms, group, nonempty, result
                     gc.collect()
-                    torch.cuda.empty_cache()
-            metrics.update(peak_cuda_allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
-                           peak_cuda_reserved_mib=torch.cuda.max_memory_reserved() / 2**20)
+                    if use_cuda:
+                        torch.cuda.empty_cache()
+            if use_cuda:
+                metrics.update(peak_cuda_allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
+                               peak_cuda_reserved_mib=torch.cuda.max_memory_reserved() / 2**20)
         return 0
     except Exception as error:
         kind = classify_error(error, torch)
