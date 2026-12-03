@@ -52,6 +52,24 @@ codex plugin add bilibili@classcue
 也可用 `BILIBILI_MCP_HOME` 指定独立绝对路径，准备和运行时须使用相同设置。插件可以独立运行，
 所用缓存和扫码登录与 ClassCue APP 的视频库及登录状态分别保存。
 
+## 卸载
+
+先退出 Codex 和手工启动的 B 站 MCP 会话。在源码仓库根目录运行以下命令，
+由脚本移除 `bilibili@classcue` 并清理本机 Python 环境和临时二维码。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\bilibili\scripts\uninstall.ps1
+```
+
+- 已在 Codex 移除插件时，加 `-LocalOnly` 只清理本机文件。
+- 默认保留可供重新安装后复用的扫码登录和 SQLite 缓存。要清除它们，加 `-PurgeData`。
+- 要先查看将执行的操作，加 `-WhatIf`。实际安装使用了 `BILIBILI_MCP_HOME` 时，
+  卸载前设置同一个目录。旧版自定义目录可以先运行新版 `setup.ps1 -AdoptLegacyRuntime`
+  登记已有环境，确认该目录供这个插件专用后再执行卸载。
+- 文件被占用时，脚本会提示关闭对应会话后重试。安装脚本不写入 pip 下载缓存。
+
+## 开发验证
+
 开发时安装 `requirements.txt` 和 `pytest`，在插件目录执行 `python -m pytest tests -q`。
 在隔离的 `BILIBILI_MCP_HOME` 运行安装脚本后，可用 `python scripts/smoke_mcp.py`
 验证插件清单、PowerShell 启动和 MCP 工具发现。测试使用合成字幕或仅查看工具列表。
