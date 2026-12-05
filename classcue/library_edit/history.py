@@ -449,9 +449,22 @@ class LibraryEdits:
     def trash_video(
         self, video_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
     ) -> dict[str, object]:
+        return self.trash_videos([video_id], trash_root, slide_root, require_visible=False)
+
+    def trash_videos(
+        self, video_ids: list[int], trash_root: str | Path, slide_root: str | Path | None = None,
+        *, require_visible: bool = True,
+    ) -> dict[str, object]:
         with self.recovery.lock():
             self.recovery.recover_locked()
-            return self._move_to_recycle_bin_locked("video", [int(video_id)], [], trash_root, slide_root)
+            roots = list(dict.fromkeys(map(int, video_ids)))
+            if require_visible:
+                with self.connect() as connection:
+                    if not roots or any(connection.execute(
+                        "SELECT 1 FROM videos WHERE id = ? AND is_secondary = 0", (video_id,),
+                    ).fetchone() is None for video_id in roots):
+                        raise ValueError("所选视频已变化，请刷新视频库后重新选择")
+            return self._move_to_recycle_bin_locked("video", roots, [], trash_root, slide_root)
 
     def trash_folder(
         self, folder_id: int, trash_root: str | Path, slide_root: str | Path | None = None,

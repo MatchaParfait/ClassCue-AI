@@ -306,6 +306,13 @@ export async function deleteVideo(videoId: number): Promise<RecycleBinResult> {
   return request<RecycleBinResult>(`/api/videos/${videoId}`, { method: "DELETE" });
 }
 
+export async function deleteSelectedVideos(videoIds: number[]): Promise<RecycleBinResult> {
+  return request<RecycleBinResult>("/api/library/trash", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ video_ids: videoIds }),
+  });
+}
+
 export async function undoRecycleBin(): Promise<RecycleBinResult> {
   return request<RecycleBinResult>("/api/recycle-bin/undo", { method: "POST" });
 }

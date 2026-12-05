@@ -1040,6 +1040,11 @@ class VideoStore:
     ) -> dict[str, object]:
         return self._library_edits.trash_video(video_id, trash_root, slide_root)
 
+    def trash_videos(
+        self, video_ids: list[int], trash_root: str | Path, slide_root: str | Path | None = None,
+    ) -> dict[str, object]:
+        return self._library_edits.trash_videos(video_ids, trash_root, slide_root)
+
     def trash_folder(
         self, folder_id: int, trash_root: str | Path, slide_root: str | Path | None = None,
     ) -> dict[str, object]:

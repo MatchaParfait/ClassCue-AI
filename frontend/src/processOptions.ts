@@ -19,6 +19,8 @@ export type ProcessForm = {
   keywords: string;
   filterFormula: string;
   filterLowInformation: boolean;
+  processTranscript?: boolean;
+  extractSlides?: boolean;
   forceRetranscribe?: boolean;
   qwenMode?: "auto" | "low-resource" | "manual";
   qwenBatchSize?: number;

@@ -369,6 +369,121 @@ def test_selected_video_ids_use_durable_batch_order_and_leave_unselected_videos_
     assert all(entry["source_path"] == "" and entry["status"] == "completed" for entry in state["entries"])
 
 
+def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(batch, monkeypatch):
+    first, second = register_library_videos(batch, count=2)
+    calls = []
+
+    def prepare(_store, video_id, *_args, **_kwargs):
+        def extract(progress, _stop):
+            calls.append(video_id)
+            progress(.3, "正在检查画面")
+            if video_id == first and calls.count(first) == 1:
+                raise ValueError("测试提取失败")
+            return {"status": "completed", "count": 2}
+        return None, extract
+
+    def unexpected(*_args):
+        pytest.fail("仅提取 PPT 时不应读取 ASR 或 AI 配置")
+
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    monkeypatch.setattr(api_main, "require_prepared_asr_model", unexpected)
+    monkeypatch.setattr(api_main, "load_provider_settings", unexpected)
+    response = batch.client.post("/api/batch/process", json={
+        "video_ids": [first, second], "process_transcript": False, "extract_slides": False,
+    })
+    assert response.status_code == 422
+    response = batch.client.post("/api/batch/process", json={
+        "video_ids": [first, second], "process_transcript": False, "extract_slides": True,
+    })
+    assert response.status_code == 202, response.text
+    job = wait(batch, response.json()["job_id"])
+    assert job["batch_summary"]["failed"] == 1 and job["can_retry"]
+    assert job["batch_entries"][1]["steps"] == [{"name": "slides", "status": "completed", "count": 2}]
+    retry = batch.client.post(f"/api/jobs/{job['id']}/retry")
+    assert retry.status_code == 202, retry.text
+    assert wait(batch, retry.json()["id"])["batch_summary"]["completed"] == 2
+    assert calls == [first, second, first]
+    assert not batch.asr and not batch.ai
+    assert not any(batch.store.has_transcript(id) for id in (first, second))
+
+
+def test_ppt_result_survives_an_ai_outage_and_is_reused_on_retry(batch, monkeypatch):
+    ids = register_library_videos(batch, count=2)
+    calls = []
+
+    def prepare(_store, video_id, *_args, **_kwargs):
+        def extract(_progress, _stop):
+            calls.append(video_id)
+            return {"status": "cached", "count": 1}
+        return None, extract
+
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    batch.outcomes.append(ApiUnavailable("测试 AI 不可用", status_code=503))
+    response = batch.client.post("/api/batch/process", json={"video_ids": ids, "extract_slides": True})
+    assert response.status_code == 202, response.text
+    job = wait(batch, response.json()["job_id"])
+    assert job["status"] == "awaiting_api"
+    assert calls == ids and len(batch.asr) == 2
+    assert all(entry["steps"][0]["status"] == "skipped" for entry in job["batch_entries"])
+    retry = batch.client.post(f"/api/jobs/{job['id']}/retry")
+    assert retry.status_code == 202, retry.text
+    assert wait(batch, retry.json()["id"])["batch_summary"]["completed"] == 2
+    assert calls == ids and len(batch.asr) == 2
+
+
+def test_combined_batch_publishes_replacement_before_ppt_and_retries_ppt_without_analysis(batch, monkeypatch):
+    ids = register_library_videos(batch, count=2)
+    for video_id in ids:
+        batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
+    calls = []
+
+    def prepare(store, video_id, *_args, **_kwargs):
+        def extract(_progress, _stop):
+            assert store.get_segments(video_id)[0].text == "会考，必须掌握"
+            calls.append(video_id)
+            if video_id == ids[0] and calls.count(video_id) == 1:
+                raise ValueError("没有稳定的 PPT 画面")
+            return {"status": "completed", "count": 1}
+        return None, extract
+
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    response = batch.client.post("/api/batch/process", json={
+        "video_ids": ids, "extract_slides": True, "force_retranscribe": True,
+    })
+    assert response.status_code == 202, response.text
+    job = wait(batch, response.json()["job_id"])
+    assert job["batch_summary"]["failed"] == 1
+    assert job["batch_entries"][0]["error"] == "PPT 提取失败：没有稳定的 PPT 画面"
+    assert batch.ai == ids and calls == ids and len(batch.asr) == 2
+    retry = batch.client.post(f"/api/jobs/{job['id']}/retry")
+    assert retry.status_code == 202, retry.text
+    assert wait(batch, retry.json()["id"])["batch_summary"]["completed"] == 2
+    assert batch.ai == ids and calls == [*ids, ids[0]] and len(batch.asr) == 2
+
+
+def test_selected_video_trash_validates_the_full_selection_and_undo_restores_one_operation(batch, monkeypatch):
+    from classcue.library_edit import recovery
+
+    ids = register_library_videos(batch)
+    source_paths = {video_id: Path(batch.store.get_video(video_id)["video_path"]) for video_id in ids}
+    monkeypatch.setattr(recovery, "recycle_directory", lambda _path: None)
+    rejected = batch.client.post("/api/library/trash", json={"video_ids": [ids[0], max(ids) + 1]})
+    assert rejected.status_code == 400
+    assert all(path.is_file() for path in source_paths.values())
+    removed = batch.client.post("/api/library/trash", json={"video_ids": [ids[0], ids[2], ids[0]]})
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["videos"] == 2
+    assert [row["id"] for row in batch.store.list_videos()] == [ids[1]]
+    undo = batch.client.post("/api/library/undo")
+    assert undo.status_code == 200, undo.text
+    assert undo.json()["operation_id"] == removed.json()["operation_id"]
+    assert all(batch.store.get_video(video_id) is not None for video_id in ids)
+    assert all(path.is_file() for path in source_paths.values())
+    redo = batch.client.post("/api/library/redo")
+    assert redo.status_code == 200, redo.text
+    assert [row["id"] for row in batch.store.list_videos()] == [ids[1]]
+
+
 def test_multiple_recall_modes_share_one_transcription_per_video(batch):
     ids = register_library_videos(batch, count=2)
     response = batch.client.post("/api/batch/process", json={

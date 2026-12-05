@@ -50,6 +50,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
   const modelFraction = preparing ? job.preparation?.phase_progress : null;
   const progress = Math.max(0, Math.min(100, modelFraction != null ? modelFraction * 100 : job.progress ?? 0));
   const summary = job.batch_summary;
+  const pendingPpt: [string, number][] = summary?.pending_ppt === undefined ? [] : [["待提取 PPT", summary.pending_ppt]];
   const commandIcon = command.isPending ? <LoaderCircle className="spin" size={16} /> : <RotateCcw size={16} />;
   return <div className={`task-details task-${job.status}`}>
     <div className="task-details-title">{running ? <LoaderCircle className="spin" size={22} /> : waiting || downloadPaused ? <PauseCircle size={22} />
@@ -69,7 +70,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       ["失败", summary.failed], ["待转写", summary.pending_asr],
     ] : [
       ["已完成", summary.completed + summary.skipped], ["失败", summary.failed],
-      ["待 AI", summary.awaiting_ai], ["尚未转写", summary.pending_asr],
+      ["待 AI", summary.awaiting_ai], ["尚未转写", summary.pending_asr], ...pendingPpt,
     ]).map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>}
     <FireRedResourceStatus resource={job.resource} />
     {job.error_message && <p className="field-error" role="alert">{job.error_message}</p>}
@@ -91,7 +92,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       <li key={`${entry.video_id}:${index}`}><div><strong>{entry.label || `视频 ${entry.video_id ?? index + 1}`}</strong>
         <span>{job.job_type === "course_sequence" && ["pending", "running"].includes(entry.status)
           ? entry.status === "pending" ? "待处理" : "处理中"
-          : ({ completed: "已完成", skipped: "已复用", failed: "失败", pending: "尚未转写", running: "转写中", pending_ai: "待 AI", awaiting_api: "待 AI", pending_asr: "尚未转写" } as Record<string, string>)[entry.status] ?? entry.status}</span></div>
+          : ({ completed: "已完成", skipped: "已复用", failed: "失败", pending: "尚未转写", running: "转写中", pending_ai: "待 AI", awaiting_api: "待 AI", pending_asr: "尚未转写", pending_ppt: "待提取 PPT" } as Record<string, string>)[entry.status] ?? entry.status}</span></div>
         {entry.steps && <ul>{entry.steps.map(step => <li key={step.name}>
           {step.name === "transcribe" ? "字幕转写" : "PPT 提取"}：
           {({ pending: "待处理", running: "处理中", skipped: "已复用", completed: "已完成", failed: "失败" } as Record<string, string>)[step.status] ?? step.status}

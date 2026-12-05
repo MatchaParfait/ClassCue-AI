@@ -122,6 +122,8 @@ def prepare_batch_retry(
             continue
         if not entry.get("video_id"):
             entry["status"] = "pending_import"
+        elif state.get("extract_slides") and not entry.get("ppt_result"):
+            entry["status"] = "pending_ppt"
         elif batch_entry_needs_transcription(store, entry, force_retranscribe):
             entry["status"] = "pending_asr"
         else:

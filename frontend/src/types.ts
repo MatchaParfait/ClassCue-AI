@@ -512,6 +512,7 @@ export interface Job extends JobStatus {
     failed: number;
     awaiting_ai: number;
     pending_asr: number;
+    pending_ppt?: number;
     retryable?: number;
   };
   batch_entries?: Array<{

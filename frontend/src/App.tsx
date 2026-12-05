@@ -48,7 +48,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createBrowserRouter, RouterProvider, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, type Location } from "react-router-dom";
 import { MATERIALS_ENABLED } from "./featureFlags";
-import { createLibraryFolder, deleteLibraryFolder, deleteVideo, getLatestBatch, getLatestLibraryUndo, getLatestLibraryRedo, getLibrary, getPausedJobs, getVideos, getLibraryStatus, moveLibraryFolder, moveVideoToFolder, renameLibraryFolder, renameVideoFile, reorderLibrary, undoLibraryEdit, redoLibraryEdit } from "./api/client";
+import { createLibraryFolder, deleteLibraryFolder, deleteSelectedVideos, deleteVideo, getLatestBatch, getLatestLibraryUndo, getLatestLibraryRedo, getLibrary, getPausedJobs, getVideos, getLibraryStatus, moveLibraryFolder, moveVideoToFolder, renameLibraryFolder, renameVideoFile, reorderLibrary, undoLibraryEdit, redoLibraryEdit } from "./api/client";
 import type { LibraryFolder, LibraryOrderItem } from "./api/client";
 import { GlobalSearchProvider, GlobalSearchButton } from "./components/GlobalSearch";
 import { FolderWindow } from "./components/FolderWindow";
@@ -438,7 +438,8 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
   const [operationError, setOperationError] = useState<{ text: string; retry?: () => void } | null>(null);
   const [trashBusyKey, setTrashBusyKey] = useState<string | null>(null);
   const [recycleTarget, setRecycleTarget] = useState<
-    { kind: "video"; video: Video } | { kind: "folder"; folder: VideoLibraryFolder } | null
+    { kind: "video"; video: Video } | { kind: "folder"; folder: VideoLibraryFolder }
+    | { kind: "videos"; videos: Video[]; scopeKey: string; focusSelection: () => void } | null
   >(null);
   const [pptVideo, setPptVideo] = useState<Video | null>(null);
   const [canUndoLibrary, setCanUndoLibrary] = useState(false);
@@ -668,6 +669,8 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
       }}
       active={active && !suspended && (parentId ? folderId === parentId : !folderId)}
       blocked={processingBlocked} queued={processingQueued} pending={processingPending} onPending={setProcessingPending}
+      deleteDisabled={libraryChanging || processingBlocked || processingQueued}
+      onDelete={(videos, focusSelection) => setRecycleTarget({ kind: "videos", videos, scopeKey: key, focusSelection })}
       onSubmitted={(id, count) => {
         onJob(id);
         setSelections((current) => ({ ...current, [key]: [] }));
@@ -1076,19 +1079,33 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
     libraryChangingRef.current = true;
     setLibraryChanging(true);
     const target = recycleTarget;
-    setTrashBusyKey(target.kind === "folder" ? `folder-${target.folder.id}` : `video-${target.video.id}`);
+    setTrashBusyKey(target.kind === "folder" ? `folder-${target.folder.id}` : target.kind === "video" ? `video-${target.video.id}` : "videos");
     setOperationError(null);
     try {
       const result = target.kind === "folder"
         ? await deleteLibraryFolder(parseFolderId(target.folder.id)!)
-        : await deleteVideo(target.video.id);
+        : target.kind === "video" ? await deleteVideo(target.video.id)
+        : await deleteSelectedVideos(target.videos.map((video) => video.id));
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: ["library-undo-latest"] }),
+        queryClient.cancelQueries({ queryKey: ["library-redo-latest"] }),
+      ]);
+      queryClient.setQueryData(["library-undo-latest"], result);
+      queryClient.setQueryData(["library-redo-latest"], null);
       setCanUndoLibrary(true);
       setCanRedoLibrary(false);
       setNotice(target.kind === "folder"
         ? result.videos ? `文件夹已移入 Windows 回收站（${result.videos} 个视频），本次使用期间可按 Ctrl+Z 撤销` : "文件夹已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销"
+        : target.kind === "videos" ? `已将 ${target.videos.length} 个视频移入 Windows 回收站，可按 Ctrl+Z 一次撤销`
         : result.message || "视频已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销");
       if (target.kind === "folder") {
         if (folderId === target.folder.id) setFolderId(null);
+      }
+      if (target.kind === "videos") {
+        const ids = new Set(target.videos.map((video) => video.id));
+        setSelections((current) => ({ ...current, [target.scopeKey]: (current[target.scopeKey] ?? []).filter((id) => !ids.has(id)) }));
+        setProcessingOptions((current) => ({ ...current, [target.scopeKey]: false }));
+        requestAnimationFrame(target.focusSelection);
       }
       void queryClient.invalidateQueries({ queryKey: ["videos"] });
       void queryClient.invalidateQueries({ queryKey: ["library"] });
@@ -1573,7 +1590,8 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
       </AnimatePresence>
       {recycleTarget && active && !suspended && <RecycleConfirmDialog
         kind={recycleTarget.kind}
-        name={recycleTarget.kind === "folder" ? recycleTarget.folder.name : recycleTarget.video.display_name}
+        name={recycleTarget.kind === "folder" ? recycleTarget.folder.name : recycleTarget.kind === "video" ? recycleTarget.video.display_name : undefined}
+        videoNames={recycleTarget.kind === "videos" ? recycleTarget.videos.map((video) => video.display_name) : undefined}
         backgroundRef={librarySurfaceRef} onConfirm={confirmRemoval} onClose={() => setRecycleTarget(null)} />}
       <AnimatePresence>{notice && active && !suspended && <AnimatedPopup duration={.18} className="toast" role="status"><CheckCircle2 size={16} /><span>{notice}</span>{canUndoLibrary && <button className="toast-action" type="button" onClick={() => void undoLibraryAction()} disabled={libraryChanging} title="撤销（Ctrl+Z）">{undoingLibrary ? "正在撤销…" : "撤销"}</button>}<button type="button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={15} /></button></AnimatedPopup>}</AnimatePresence>
     </main>
