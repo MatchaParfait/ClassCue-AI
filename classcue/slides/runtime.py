@@ -587,6 +587,12 @@ def release_idle_worker(job_type):
 atexit.register(close_workers)
 
 
+def uses_cuda(backend, duration_ms):
+    return backend == "cuda" or (
+        backend == "auto" and duration_ms >= 120_000 and acceleration_status()["ready"]
+        and time.monotonic() >= _worker.failed_until)
+
+
 def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
                          roi, ignore_regions, progress, should_stop):
     from .extractor import extract_slides
@@ -595,10 +601,7 @@ def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
         raise ProcessingCancelled("已停止 PPT 提取")
     if backend == "cuda":
         require_cuda()
-    use_cuda = backend == "cuda" or (
-        backend == "auto" and duration_ms >= 120_000 and acceleration_status()["ready"]
-        and time.monotonic() >= _worker.failed_until)
-    if use_cuda:
+    if uses_cuda(backend, duration_ms):
         if progress:
             progress(0, "正在使用 CUDA 提取 PPT", "preparing")
         try:

@@ -191,6 +191,9 @@
 .library-selection-count, .library-processing-blocked { color: var(--ui-muted); }
 .library-selection-toolbar .icon-button { min-width: 28px; min-height: 28px; width: 28px; height: 28px; padding: 4px; }
 .library-selection-process { margin-left: auto; }
+.library-selection-delete.text-button { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-red); min-height: 32px; white-space: nowrap; }
+.library-selection-delete.text-button:hover:not(:disabled) { background: var(--ui-danger-soft); color: var(--ui-red); }
+.library-selection-dock .library-selection-delete { border-radius: 6px; padding-inline: 8px; }
 .library-processing-blocked { flex-basis: 100%; }
 .library-selection-dock {
   position: fixed; z-index: 16; left: 50%; bottom: 20px; translate: -50% 0;
@@ -221,6 +224,17 @@
 .library-processing-heading { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
 .library-processing-heading h3 { flex: 0 0 auto; font-size: 15px; }
 .library-processing-heading > span { flex: 1; min-width: 0; color: var(--ui-muted); font-size: 12px; overflow-wrap: anywhere; }
+.library-processing-steps { min-inline-size: 0; display: flex; flex-wrap: wrap; gap: 0 28px; margin: 0 0 18px; padding: 5px 0 12px; border: 0; border-bottom: 1px solid var(--ui-border); }
+.library-processing-steps legend { padding: 0; font-size: 13px; font-weight: 650; }
+.library-processing-steps .check-option { flex: 0 1 280px; align-items: flex-start; min-height: 48px; padding-block: 6px; cursor: pointer; }
+.library-processing-steps .check-option > input { flex: none; margin-top: 3px; accent-color: var(--ui-accent-strong); }
+.library-processing-steps .settings-hint { display: block; margin: 3px 0 0; }
+.recycle-confirm-video-list { max-height: 128px; overflow: auto; margin: 6px 0 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .library-selection-dock { max-width: calc(100% - 24px); padding-inline: 12px; gap: 6px 10px; }
+  .library-inner:has(> .library-selection-dock) { padding-bottom: 144px; }
+  .folder-window:has(> .library-selection-dock) .folder-window-content { padding-bottom: 148px; }
+}
 .library-processing-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 16px 32px; margin: 16px 0; }
 .library-processing-fields .settings-field { width: 180px; }
 .library-processing-fields .check-option { min-height: 36px; }

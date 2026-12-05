@@ -1,5 +1,5 @@
-"""Advance persistent video batches through import, transcription, and analysis.
-推进持久保存的视频批次，依次处理导入、转写与分析。
+"""Advance persistent batches through import, slide extraction, and transcript processing.
+推进持久保存的视频批次，处理导入、PPT 提取、字幕转写与分析。
 """
 
 from __future__ import annotations
@@ -164,6 +164,7 @@ def batch_pending_entries(
 ) -> list[tuple[dict, str]]:
     """Reconcile and list unfinished entries with any reason they cannot run."""
     options = state.get("options", {})
+    process_transcript = state.get("process_transcript", True)
     modes = options.get("analysis_modes") or ([options["analysis_mode"]] if options.get("analysis_mode") else [])
     force_retranscribe = options.get("force_retranscribe", False)
     origin = state.get("retranscription_origin") or source_job_id
@@ -185,11 +186,13 @@ def batch_pending_entries(
                 pending.append((entry, error))
                 continue
             if published is not None and not entry.get("retranscribed"):
-                entry.update(retranscribed=True, status="pending_ai", error="")
+                entry["retranscribed"] = True
+                if entry["status"] != "pending_ppt":
+                    entry.update(status="pending_ai", error="")
         if batch_entry_needs_retranscription(entry, force_retranscribe):
             if entry["status"] == "pending_ai":
                 entry["status"] = "pending_asr"
-        elif video is not None:
+        elif process_transcript and video is not None and not (state.get("extract_slides") and not entry.get("ppt_result")):
             _reconcile_entry_status(entry, store, video, modes, options.get("analysis_schemes"))
         if entry["status"] not in DONE:
             pending.append((entry, _entry_retry_error(store, entry, video) if store is not None else ""))
@@ -227,6 +230,7 @@ def batch_summary(state: dict, store: VideoStore | None = None, *, source_job_id
         "total": len(state.get("entries", [])),
         "completed": counts["completed"], "skipped": counts["skipped"],
         "failed": counts["failed"], "awaiting_ai": counts["pending_ai"],
+        **({"pending_ppt": counts["pending_ppt"]} if state.get("extract_slides") else {}),
         "pending_asr": counts["pending_asr"] + counts["pending_import"],
         "retryable": sum(not error for _, error in pending),
     }
@@ -258,9 +262,10 @@ def normalize_batch(request: dict, store: VideoStore, *, restore_completed: bool
 
 def run_web_batch(
     store: VideoStore, state: dict, options, *,
-    save: Callable[[], None], update, should_cancel, import_video, judge_factory,
+    save: Callable[[], None], update, should_cancel, import_video, judge_factory, slide_step=None,
 ) -> dict:
     entries = state["entries"]
+    process_transcript = state.get("process_transcript", True)
 
     def checkpoint():
         state["items"] = [
@@ -348,7 +353,7 @@ def run_web_batch(
             def registered(video_id):
                 if existing is None:
                     store.set_video_folder(video_id, folder_id)
-                entry.update(video_id=video_id, status="pending_asr")
+                entry.update(video_id=video_id, status="pending_ppt" if slide_step else "pending_asr")
                 entry["video_path"] = store.get_video(video_id)["video_path"]
                 if options.force_retranscribe and state.get("retranscription_origin"):
                     snapshot = store.transcript_input(video_id, replacing=True)
@@ -412,7 +417,35 @@ def run_web_batch(
                 entry["video_path"] = video["video_path"]
 
             def report(value, message):
+                if slide_step and process_transcript:
+                    value = value / 3
                 update((index + min(1, max(0, value))) / max(1, len(entries)), f"{label}：{message}", None)
+
+            def extract_ppt():
+                if not slide_step or entry.get("ppt_result"):
+                    return ""
+                entry.update(status="pending_ppt", error="")
+                checkpoint()
+
+                def report_ppt(value, message, stage=None):
+                    fraction = min(1, max(0, value))
+                    if process_transcript:
+                        fraction = (1 + fraction) / 3
+                    update((index + fraction) / len(entries), f"{label}：{message}", stage or "slide_extract")
+
+                try:
+                    report_ppt(0, "正在提取 PPT")
+                    result = slide_step(video_id, report_ppt, should_cancel)
+                except (ProcessingCancelled, ResourcePaused):
+                    raise
+                except Exception as exc:
+                    return f"PPT 提取失败：{redact_text(getattr(exc, 'detail', exc))}"
+                entry["ppt_result"] = {
+                    "name": "slides", "status": "skipped" if result.get("status") == "cached" else "completed",
+                    "count": result.get("count", 0),
+                }
+                checkpoint()
+                return ""
 
             ai_stage = False
             early_scope = ExitStack()
@@ -432,6 +465,20 @@ def run_web_batch(
                 needs_retranscription = batch_entry_needs_retranscription(entry, options.force_retranscribe)
                 if needs_retranscription and origin and "retranscription_input" not in entry:
                     entry["retranscription_input"] = store.transcript_input(video_id, replacing=True)
+                    checkpoint()
+                completed_modes = entry.setdefault("completed_modes", [])
+                if not process_transcript or (slide_step and all(mode in completed_modes for mode in modes)):
+                    ppt_error = extract_ppt()
+                    entry.update(status="failed" if ppt_error else
+                                 "completed" if process_transcript else entry["ppt_result"]["status"], error=ppt_error)
+                    checkpoint()
+                    continue
+                if slide_step:
+                    needs_asr = needs_retranscription or not store.has_transcript(video_id)
+                    if needs_asr:
+                        from classcue.slides.runtime import release_idle_worker
+                        release_idle_worker("video_transcribe")
+                    entry.update(status="pending_asr" if needs_asr else "pending_ai", error="")
                     checkpoint()
                 groups = {"custom": {"用户关键词": options.keywords}} if options.keywords else None
                 early_error = None
@@ -468,6 +515,9 @@ def run_web_batch(
                     asr_model_id=options.asr_model_id, should_stop=should_cancel,
                     qwen_options=options.qwen_options.model_dump(), skip_completed=False,
                 )
+                # PPT can write question visuals that are part of the old transcript's
+                # replacement guard. Publish the transcript before updating those visuals.
+                ppt_error = extract_ppt()
                 entry.update(status="pending_ai", error="")
                 ai_stage = True
                 checkpoint()
@@ -475,9 +525,8 @@ def run_web_batch(
                     raise early_error
                 if state["api_error"]:
                     store.set_status(video_id, "review_ready" if video["status"] == "review_ready" else "transcribed")
-                    report(1, "字幕已保存，API 暂不可用；继续剩余 ASR")
+                    update((index + 1) / len(entries), f"{label}：字幕已保存，API 暂不可用；继续剩余 ASR", None)
                     continue
-                completed_modes = entry.setdefault("completed_modes", [])
                 outcomes = []
                 for mode_index, mode in enumerate(modes):
                     stop()
@@ -487,7 +536,11 @@ def run_web_batch(
                         judges[mode] = judge_factory(mode)
                     outcome, _count = analyze_prepared_video_once(
                         store, video_id, judges[mode],
-                        progress=lambda value, message: report((mode_index + value) / len(modes), message),
+                        progress=lambda value, message: update(
+                            (index + ((2 + (mode_index + value) / len(modes)) / 3
+                                      if slide_step else (mode_index + value) / len(modes))) / len(entries),
+                            f"{label}：{message}", None,
+                        ),
                         use_keyword_prefilter=options.use_keyword_prefilter, trigger_groups=groups,
                         analysis_mode=mode, filter_formula_noise=options.filter_formula_noise,
                         filter_formula=options.filter_formula, should_stop=should_cancel,
@@ -495,7 +548,12 @@ def run_web_batch(
                     outcomes.append(outcome)
                     completed_modes.append(mode)
                     checkpoint()
-                entry["status"] = "skipped" if outcomes and all(value == "skipped" for value in outcomes) else "completed"
+                if ppt_error:
+                    entry.update(status="failed", error=ppt_error)
+                else:
+                    entry["status"] = "skipped" if outcomes and all(value == "skipped" for value in outcomes) and (
+                        not slide_step or entry["ppt_result"]["status"] == "skipped"
+                    ) else "completed"
                 checkpoint()
             except ResourcePaused as exc:
                 if video and video["status"] != "resource_paused":
@@ -515,8 +573,10 @@ def run_web_batch(
                     store.set_status(video_id, "review_ready" if video["status"] == "review_ready" else "transcribed")
                     report(1, "API 暂不可用，字幕已保存；继续剩余 ASR")
                 else:
-                    entry.update(status="failed", error=redact_text(exc))
-                    if video_id:
+                    ppt_failed = entry["status"] == "pending_ppt"
+                    error = redact_text(getattr(exc, "detail", exc))
+                    entry.update(status="failed", error=f"PPT 提取失败：{error}" if ppt_failed else error)
+                    if video_id and not ppt_failed:
                         store.mark_interrupted_video_failed(video_id)
                     report(1, f"处理失败，继续下一个（{entry['error']}）")
                 checkpoint()

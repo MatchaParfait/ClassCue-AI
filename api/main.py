@@ -518,6 +518,8 @@ class BatchProcessPayload(VideoProcessPayload):
     folder_ids: list[int] = Field(default_factory=list)
     video_ids: list[Annotated[int, Field(gt=0, strict=True)]] = Field(default_factory=list)
     import_only: bool = False
+    process_transcript: bool = True
+    extract_slides: bool = False
 
     @model_validator(mode="after")
     def resolve_folders(self) -> "BatchProcessPayload":
@@ -527,7 +529,15 @@ class BatchProcessPayload(VideoProcessPayload):
         self.video_ids = list(dict.fromkeys(self.video_ids))
         if not self.folders and not self.folder_ids and not self.video_ids:
             raise ValueError("请至少选择一个视频或视频文件夹")
+        if not self.import_only and not (self.process_transcript or self.extract_slides):
+            raise ValueError("请至少开启一项视频处理")
+        if not self.process_transcript and self.force_retranscribe:
+            raise ValueError("开启字幕转录后才能重新转写")
         return self
+
+
+class BatchTrashPayload(BaseModel):
+    video_ids: list[Annotated[int, Field(gt=0, strict=True)]] = Field(min_length=1)
 
 
 class BatchPreviewPayload(BaseModel):
@@ -694,7 +704,10 @@ class JobManager:
                if store is not None else {}),
             "import_only": bool(state.get("import_only", False)),
             "batch_entries": [
-                {key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")}
+                {
+                    **{key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")},
+                    **({"steps": [entry["ppt_result"]]} if entry.get("ppt_result") else {}),
+                }
                 for entry in state.get("entries", [])
             ],
             "folders": state.get("folders", []),
@@ -2572,6 +2585,20 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"id": video_id, "deleted": True, **result, "message": "已移入 Windows 回收站，本次使用期间可按 Ctrl+Z 撤销"}
 
+    @api.post("/api/library/trash")
+    def trash_selected_videos(payload: BatchTrashPayload) -> dict[str, object]:
+        with jobs._lock:
+            ensure_file_changes_allowed()
+            try:
+                result = provider.get().trash_videos(
+                    payload.video_ids,
+                    asr_storage.video_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()) / ".recycle_bin",
+                    asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                )
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"deleted": True, **result}
+
     @api.post("/api/recycle-bin/undo")
     def undo_recycle_bin() -> dict[str, object]:
         with jobs._lock:
@@ -3197,14 +3224,34 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         return operation
 
     def batch_operation(state: dict, options: VideoProcessPayload, job_id: str):
-        settings = load_provider_settings()
-        profile = settings.active_profile.model_copy(deep=True)
-        key = resolve_interface_key(profile, settings)
+        process_transcript = state.get("process_transcript", True)
+        if process_transcript:
+            settings = load_provider_settings()
+            profile = settings.active_profile.model_copy(deep=True)
+            key = resolve_interface_key(profile, settings)
+        else:
+            profile = key = None
+        slide_backend = state.get("slide_backend")
         @asr_session()
         @qwen_queue()
         @firered_queue()
         def operation(update, should_cancel):
             store = provider.get()
+
+            def extract_slides(video_id, progress, stop):
+                saved = store.list_slides(video_id, include_auxiliary=True)
+                layout = slide_metadata(saved[0]) if saved else {}
+                if process_transcript:
+                    from classcue.slides.runtime import uses_cuda
+                    from classcue.video_transcription.transcriber import unload_model
+                    video = store.get_video(video_id)
+                    if video and uses_cuda(slide_backend, video["duration_ms"] or 0):
+                        unload_model(options.asr_model_id)
+                _, extract = prepare_slide_task(video_id, SlideExtractionPayload(
+                    backend=slide_backend, roi=layout.get("roi") or None,
+                    ignore_regions=layout.get("ignore_regions") or [],
+                ), store=store)
+                return extract(progress, stop)
 
             def judge_factory(mode):
                 try:
@@ -3213,13 +3260,18 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     raise ApiUnavailable(str(exc)) from None
                 return create_processing_judge(profile, key, mode, options)
 
-            with frozen_selection(state["asr_selection"], allow_preparation=state["allow_asr_preparation"]):
+            def run():
                 return run_web_batch(
                     store, state, options,
                     save=lambda: store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False)),
                     update=update, should_cancel=should_cancel, import_video=import_video,
                     judge_factory=judge_factory,
+                    slide_step=extract_slides if state.get("extract_slides") else None,
                 )
+            if process_transcript:
+                with frozen_selection(state["asr_selection"], allow_preparation=state["allow_asr_preparation"]):
+                    return run()
+            return run()
 
         return operation
 
@@ -3232,9 +3284,15 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def submit_batch_state(state: dict, options: VideoProcessPayload, *, restore=False,
                            resume_from: str | None = None, mcp_request: dict | None = None,
                            asr_confirmation: str | None = None, source_job_id: str | None = None) -> str:
-        options = freeze_processing_options(options, restore=restore)
-        selection = state.get("asr_selection") or selection_snapshot(options.asr_model_id or selected_model_id())
-        options = options.model_copy(update={"asr_model_id": selection["model_id"]})
+        process_transcript = state.get("process_transcript", True)
+        if state.get("extract_slides") and "slide_backend" not in state:
+            from classcue.slides.runtime import selected_backend
+            state["slide_backend"] = selected_backend(DIRECTORY_PROJECT_ROOT)
+        selection = None
+        if process_transcript:
+            options = freeze_processing_options(options, restore=restore)
+            selection = state.get("asr_selection") or selection_snapshot(options.asr_model_id or selected_model_id())
+            options = options.model_copy(update={"asr_model_id": selection["model_id"]})
         restricted = mcp_request is not None or state.get("asr_preparation_requires_consent", False)
         allow_preparation = restricted and (
             state.get("asr_preparation_requires_consent", False) and state.get("allow_asr_preparation", False)
@@ -3242,7 +3300,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         if not state["entries"]:
             raise HTTPException(status_code=400, detail="所选文件夹中没有可处理的视频")
         store = provider.get()
-        if not state.get("import_only") and any(
+        if selection is not None and not state.get("import_only") and any(
             batch_entry_needs_transcription(store, entry, options.force_retranscribe)
             for entry in state["entries"] if entry["status"] not in {"completed", "skipped", "failed"}
         ):
@@ -3330,6 +3388,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     known.add(video_id)
             state = make_batch(preview, payload.model_dump(), registered)
             state["import_only"] = payload.import_only
+            if payload.extract_slides and not payload.import_only:
+                state.update(extract_slides=True, process_transcript=payload.process_transcript)
+                for entry in state["entries"]:
+                    if entry.get("video_id"):
+                        entry["status"] = "pending_ppt"
             job_id = submit_batch_state(state, payload, mcp_request=mcp_request, asr_confirmation=asr_confirmation)
             return {
                 "job_id": job_id, "status": "queued", "job_type": "batch_video_process",

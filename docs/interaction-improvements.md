@@ -220,6 +220,11 @@ CUDA 环境单独准备，可停止或失败后重试；读取进度失败时可
 
 ### 删除视频进入 Windows 回收站
 
+2026-12-05 补充。以前多选后只能提交处理，删除视频需要逐条确认。现在选择栏中的
+「删除视频」会列出本次直接选中的视频，确认后一次移入 Windows 回收站。按一次
+`Ctrl+Z` 恢复整组及其学习资料。文件夹仍通过自己的删除入口操作。
+[选择栏](../frontend/src/components/LibraryProcessing.tsx) · [删除确认框](../frontend/src/components/RecycleConfirmDialog.tsx)
+
 2026-11-10、2026-11-17、2026-11-23 · 关联源码：[视频库删除与恢复](../classcue/library_edit/README.md)、
 [Windows 回收](../classcue/library_edit/windows_recycle.py)、
 [删除确认框](../frontend/src/components/RecycleConfirmDialog.tsx)
@@ -431,6 +436,11 @@ AI 服务的并发数不在 1–16 时，原本只会禁用保存按钮。现在
 2026-11-24 补充。批处理页与任务中心曾对同一个部分失败的批次显示不同操作。现在两处按后端返回的结果显示「重试未完成视频」。提交时重新确认剩余工作，避免其他任务已经补齐结果后再创建空任务。 [视频处理任务](../classcue/video_processing/README.md)
 
 2026-12-01 补充。以前要在「队列状态」查看暂停或失败，再到「处理选项」找恢复操作。现在可以在同一处查看进度，继续队列、跳过当前文件、重试或停止。逐文件提示先显示视频名，再显示具体问题，方便核对受影响的视频。 [批处理页](../frontend/src/pages/BatchProcessPage.tsx)
+
+2026-12-05 补充。主页多选处理原先只提供转录和考点相关选项，PPT 截图需要逐个提取。
+现在可以独立勾选「ASR 字幕转录」和「PPT 提取」。仅提取 PPT 时不需要 ASR 模型
+或 AI 服务。任务中心显示每个视频的提取结果，重试时保留本批次已完成的截图。
+[主页处理选项](../frontend/src/components/LibraryProcessing.tsx) · [批次执行](../classcue/video_processing/batch.py)
 
 2026-11-09 起，APP 与 MCP 共用视频库内保存的召回选择，预览可核对来源与版本；
 “ASR 后提取 PPT”可一次提交为本地顺序任务，失败或取消时停止后续步骤，

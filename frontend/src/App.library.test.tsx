@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { createLibraryFolder, deleteLibraryFolder, deleteVideo, getLatestLibraryUndo, getLatestLibraryRedo, undoLibraryEdit, redoLibraryEdit, getLibrary, getVideos, moveLibraryFolder, moveVideoToFolder, renameVideoFile, reorderLibrary, processVideo, processSelectedVideos, getAsrSelection, getAiSettings, getJob, getPausedJobs, getLatestBatch, getRecentJobs, getLibraryStatus, type LibraryResponse } from "./api/client";
 import type { Job, Video } from "./types";
-import type { LibraryUndoEntry } from "./api/client";
+import { deleteSelectedVideos, type LibraryUndoEntry } from "./api/client";
 import { saveDragTextHints } from "./libraryPreferences";
 
 vi.mock("./api/client", async (importOriginal) => ({
@@ -31,6 +31,7 @@ vi.mock("./api/client", async (importOriginal) => ({
   getRecentJobs: vi.fn(async () => []),
   getPausedJobs: vi.fn(async () => []),
   deleteLibraryFolder: vi.fn(),
+  deleteSelectedVideos: vi.fn(),
   deleteVideo: vi.fn(),
   getLatestLibraryUndo: vi.fn(async () => null),
   undoLibraryEdit: vi.fn(),
@@ -87,6 +88,7 @@ beforeEach(async () => {
   vi.mocked(moveLibraryFolder).mockReset();
   vi.mocked(deleteVideo).mockReset().mockResolvedValue({ operation_id: "trash-video", kind: "video", videos: 1, folders: 0 });
   vi.mocked(deleteLibraryFolder).mockReset().mockResolvedValue({ operation_id: "trash-folder", kind: "folder", videos: 0, folders: 1 });
+  vi.mocked(deleteSelectedVideos).mockReset().mockResolvedValue({ operation_id: "trash-batch", kind: "video", videos: 2, folders: 0 });
   vi.mocked(getLatestLibraryUndo).mockReset().mockResolvedValue(null);
   vi.mocked(undoLibraryEdit).mockReset().mockResolvedValue({ operation_id: "undo", kind: "video", videos: 1, folders: 0 });
   vi.mocked(getLatestLibraryRedo).mockReset().mockResolvedValue(null);
@@ -547,6 +549,31 @@ describe("in-app recycle confirmation", () => {
     await act(async () => button("重试移入").click());
     expect(deleteVideo).toHaveBeenCalledTimes(2);
     expect(dialog()).toBeNull();
+  });
+
+  it("undoes the latest batch delete while history is still refreshing", async () => {
+    vi.mocked(getLatestLibraryUndo).mockResolvedValue({ operation_id: "previous", kind: "video" });
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(<App />));
+    await vi.waitFor(async () => {
+      await flushUpdates();
+      expect(container.querySelector<HTMLButtonElement>('[aria-label="撤销删除"]')?.disabled).toBe(false);
+    });
+    act(() => {
+      card("video-1").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      card("video-2").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    });
+    act(() => container.querySelector<HTMLButtonElement>(".library-selection-dock .library-selection-delete")!.click());
+    expect(dialog().textContent).toContain("2 个所选视频");
+    let refresh!: (entry: LibraryUndoEntry | null) => void;
+    vi.mocked(getLatestLibraryUndo).mockImplementation(() => new Promise(resolve => { refresh = resolve; }));
+    await act(async () => button("移入回收站").click());
+    expect(dialog()).toBeNull();
+    expect(vi.mocked(deleteSelectedVideos).mock.calls[0][0].sort()).toEqual([1, 2]);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(undoLibraryEdit).toHaveBeenCalledWith("trash-batch"));
+    await act(async () => refresh(null));
   });
 
   it("confirms folders without opening them and preserves an open folder when a nested delete is canceled", async () => {
