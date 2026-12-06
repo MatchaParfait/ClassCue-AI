@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Literal
 
 from classcue.diagnostics import get_logger, log_exception
@@ -122,4 +123,15 @@ def discard_path_picker(state: dict[str, object]) -> None:
         cleanup("Unable to wait for path picker", lambda: process.wait(timeout=15))
     result_path = state.get("result_path")
     if result_path:
-        cleanup("Unable to remove path picker result", lambda: Path(result_path).unlink(missing_ok=True))
+        def remove_result():
+            for attempt in range(5):
+                try:
+                    Path(result_path).unlink(missing_ok=True)
+                    return
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) not in {32, 33} or attempt == 4:
+                        raise
+                    # Windows can hold the file briefly after the picker has exited.
+                    time.sleep(0.05 * 2**attempt)
+
+        cleanup("Unable to remove path picker result", remove_result)

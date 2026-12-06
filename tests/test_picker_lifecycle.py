@@ -148,6 +148,28 @@ def test_cleanup_failure_does_not_skip_kill_wait_or_result_file(tmp_path):
     assert "job" not in state
 
 
+def test_cleanup_retries_a_transient_windows_sharing_violation(tmp_path, monkeypatch):
+    result_path = tmp_path / "result.json"
+    result_path.write_text("{}", encoding="utf-8")
+    original_unlink = Path.unlink
+    attempts = 0
+
+    def unlink(path, *args, **kwargs):
+        nonlocal attempts
+        if path == result_path:
+            attempts += 1
+            if attempts == 1:
+                error = PermissionError("fixture sharing violation")
+                error.winerror = 32
+                raise error
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    path_picker.discard_path_picker({"process": fake_process(), "result_path": result_path})
+    assert attempts == 2
+    assert not result_path.exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows owned process-tree validation")
 def test_hidden_picker_launcher_reaps_child_and_result(tmp_path, monkeypatch):
     script = tmp_path / "hidden_picker.py"
@@ -156,7 +178,8 @@ def test_hidden_picker_launcher_reaps_child_and_result(tmp_path, monkeypatch):
         "from pathlib import Path\n"
         "p=argparse.ArgumentParser();p.add_argument('--kind');p.add_argument('--result');a=p.parse_args()\n"
         "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\n"
-        "Path(a.result+'.child').write_text(str(child.pid))\n"
+        "ready=Path(a.result+'.child.pending');ready.write_text(str(child.pid))\n"
+        "ready.replace(a.result+'.child')\n"
         "Path(a.result).write_text(json.dumps({'path':''}))\n"
         "time.sleep(60)\n",
         encoding="utf-8",
