@@ -13,12 +13,16 @@ import time
 import numpy as np
 
 from . import rules
-from .features import FeatureStore
-from .models import ProgressCallback, SlideCandidate, SlideDraft, SlideExtractionResult, SlideRoi, check_stop
+from .features import FeatureStore, feature_bytes
+from .models import (
+    DEFAULT_MIN_STABLE_SECONDS, ProgressCallback, SlideCandidate, SlideDraft, SlideExtractionResult, SlideRoi,
+    check_stop, valid_min_stable_seconds,
+)
 
 
-SAMPLE_INTERVAL_MS = 500
+SAMPLE_INTERVAL_MS = 1000
 MAX_IMAGE_EDGE = 2560
+DEFAULT_CANDIDATE_FEATURE_BUDGET_BYTES = 960 * 2**20
 
 
 def video_metadata(source: Path, roi: SlideRoi | None, ignore_regions: tuple[SlideRoi, ...]):
@@ -65,7 +69,8 @@ def _encode_jpeg(rgb: np.ndarray) -> bytes:
 
 class _PageCollector:
     def __init__(self, directory: Path, roi: SlideRoi, ignored: tuple[SlideRoi, ...], *,
-                 compare=None, should_stop=None, on_select=None):
+                 compare=None, should_stop=None, on_select=None,
+                 feature_budget_bytes=DEFAULT_CANDIDATE_FEATURE_BUDGET_BYTES):
         self.directory, self.roi, self.ignored = directory, roi, ignored
         self.candidates: list[SlideCandidate] = []
         self.slides: list[SlideDraft] = []
@@ -74,12 +79,38 @@ class _PageCollector:
         self.published_paths: set[Path] = set()
         self.compare = compare
         self.feature_store = None
+        self.feature_budget_bytes = feature_budget_bytes
+        self.candidate_feature_bytes = 0
         self.should_stop = should_stop
         self.on_select = on_select
 
-    def close(self):
+    def _reset_page(self):
+        self.candidates.clear()
+        self.previous = None
+        self.candidate_feature_bytes = 0
         if self.feature_store is not None:
             self.feature_store.close()
+            self.feature_store = None
+
+    def close(self):
+        self._reset_page()
+
+    def _retain_feature(self, feature):
+        if self.feature_store is None:
+            size = feature_bytes(feature)
+            if self.candidate_feature_bytes + size <= self.feature_budget_bytes:
+                self.candidate_feature_bytes += size
+                return feature
+            self.feature_store = FeatureStore(
+                self.directory, memory_budget_bytes=self.feature_budget_bytes)
+            # Move the existing arrays into the scratch cache without copying
+            # them, checking for cancellation between file writes.
+            for candidate in self.candidates:
+                check_stop(self.should_stop)
+                candidate.feature = self.feature_store.store(candidate.feature)
+            self.candidate_feature_bytes = 0
+        check_stop(self.should_stop)
+        return self.feature_store.store(feature)
 
     def accept(self, start: int, end: int, representative: int, rgb: np.ndarray) -> None:
         check_stop(self.should_stop)
@@ -100,14 +131,9 @@ class _PageCollector:
             # A short overlay or cursor excursion can return to the exact same
             # stable image; keep one detailed state instead of duplicating it.
             self.candidates[-1].visible_until_ms = end
-            self.previous = feature
             return
         score = rules.information_score(feature)
-        if len(self.candidates) >= 16 and self.feature_store is None:
-            self.feature_store = FeatureStore(self.directory)
-            for candidate in self.candidates:
-                candidate.feature = self.feature_store.store(candidate.feature)
-        stored_feature = self.feature_store.store(feature) if self.feature_store is not None else feature
+        stored_feature = self._retain_feature(feature)
         self.candidates.append(SlideCandidate(
             start, start, end, representative, stored_feature, path, image_hash, score))
 
@@ -134,10 +160,7 @@ class _PageCollector:
                 information_score=candidate.information_score,
             ))
             self.published_paths.add(candidate.path)
-        self.candidates.clear()
-        self.previous = None
-        if self.feature_store is not None:
-            self.feature_store.clear()
+        self._reset_page()
 
 
 def _sample_frames(source, region, ignored, clock, should_stop, prefetch):
@@ -158,17 +181,26 @@ def _sample_frames(source, region, ignored, clock, should_stop, prefetch):
             stream.thread_type = "AUTO"
             stream.codec_context.thread_count = min(8, os.cpu_count() or 1)
             reformatter = VideoReformatter()
+            frame = None
+            previous_ms = 0
             for frame in container.decode(stream):
                 check_stop(cancelled)
                 timestamp = _frame_time_ms(frame, stream, clock["last_ms"] + 1)
-                clock["last_ms"] = timestamp
+                previous_ms, clock["last_ms"] = clock["last_ms"], timestamp
                 if timestamp < next_ms:
                     continue
-                next_ms = timestamp + SAMPLE_INTERVAL_MS
+                # A late frame fills the current slot without shifting later slots.
+                next_ms = (timestamp // SAMPLE_INTERVAL_MS + 1) * SAMPLE_INTERVAL_MS
                 rgb = reformatter.reformat(frame, format="rgb24").to_ndarray()
                 rgb = np.ascontiguousarray(rgb[region.y:region.y + int(region.height),
                                                region.x:region.x + int(region.width)])
                 yield timestamp, rgb, rules.frame_feature(rgb, region, ignored, rules.FEATURE_WIDTH, include_edges=False)
+            if frame is not None:
+                # The container duration can include an audio-only tail.
+                # Finish at the last video frame's display end instead.
+                frame_duration = (round(frame.duration * frame.time_base * 1000)
+                                  if frame.duration and frame.time_base else clock["last_ms"] - previous_ms)
+                clock["end_ms"] = clock["last_ms"] + max(1, frame_duration)
 
     if not prefetch:
         yield from prepare()
@@ -215,8 +247,12 @@ def extract_slides(
     source: Path, staging_directory: Path, source_content_hash: str, *,
     roi: SlideRoi | None = None, ignore_regions: tuple[SlideRoi, ...] = (),
     progress: ProgressCallback | None = None, should_stop: Callable[[], bool] | None = None,
+    min_stable_seconds: int = DEFAULT_MIN_STABLE_SECONDS,
     compare=None, prefetch: bool = False,
 ) -> SlideExtractionResult:
+    if not valid_min_stable_seconds(min_stable_seconds):
+        raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
+    min_stable_ms = min_stable_seconds * 1000
     source = source.expanduser().resolve()
     staging_directory.mkdir(parents=True, exist_ok=True)
     _, _, duration, region, ignored = video_metadata(source, roi, ignore_regions)
@@ -230,13 +266,13 @@ def extract_slides(
     anchor_rgb = None
     refined_anchor = None
     run_start = 0
-    clock = {"last_ms": 0}
+    clock = {"last_ms": 0, "end_ms": 0}
     last_progress = -float("inf")
     tail_rgb = latest_rgb = None
     tail_ms = latest_ms = 0
 
     def finish_run(end: int) -> None:
-        if latest_rgb is not None and rules.is_stable_run(end - run_start):
+        if latest_rgb is not None and end - run_start >= min_stable_ms:
             collector.accept(run_start, end, tail_ms, tail_rgb)
 
     samples = _sample_frames(source, region, ignored, clock, should_stop, prefetch)
@@ -264,14 +300,8 @@ def extract_slides(
                 last_progress = now
                 progress(min(0.98, timestamp / duration),
                          f"正在筛选完整 PPT 画面（已读取 {timestamp // 1000} 秒）", "detecting")
-    except BaseException:
-        collector.close()
-        raise
-    finally:
-        samples.close()
-    try:
         check_stop(should_stop)
-        end = duration or max(clock["last_ms"] + 1, latest_ms + SAMPLE_INTERVAL_MS)
+        end = clock["end_ms"]
         finish_run(end)
         collector.flush(end)
         used = {slide.image_path for slide in collector.slides}
@@ -280,4 +310,12 @@ def extract_slides(
                 path.unlink()
         return SlideExtractionResult(source_content_hash, end, region, collector.slides, ignored)
     finally:
-        collector.close()
+        try:
+            samples.close()
+        finally:
+            try:
+                collector.close()
+            except OSError:
+                # A successful flush has already cleaned its scratch files.
+                # Preserve the failure or cancellation so the caller discards the generation.
+                pass

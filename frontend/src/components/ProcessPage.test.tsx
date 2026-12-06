@@ -29,7 +29,7 @@ vi.mock("../api/client", () => ({
 vi.mock("../api/slides", () => ({
   getSlideAcceleration: async () => ({ ready: false, gpu_name: null, message: "",
     runtime_ready: false, gpu_detected: false, gpu_prepare_available: false, gpu_unavailable_reason: "" }),
-  getSlideSelection: async () => ({ backend: "auto" }),
+  getSlideSelection: async () => ({ backend: "auto", min_stable_seconds: 3 }),
   saveSlideSelection: vi.fn(),
   prepareSlideAcceleration: vi.fn(),
 }));

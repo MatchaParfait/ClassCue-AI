@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import cv2
 import numpy as np
 import pytest
@@ -34,11 +36,40 @@ def test_sample_decode_reuses_converter_and_matches_original_rgb(tmp_path, monke
     actual = list(extractor._sample_frames(
         source, extractor.SlideRoi(0, 0, 320, 180), (), {"last_ms": 0}, None, prefetch,
     ))
+    assert [timestamp for timestamp, _, _ in actual] == [0, 1000, 2000, 3000]
     assert len(created) == 1
     assert len(actual) == len(expected)
     for (timestamp, rgb, _feature), (expected_ms, expected_rgb) in zip(actual, expected):
         assert timestamp == expected_ms
         np.testing.assert_array_equal(rgb, expected_rgb)
+
+
+def test_variable_frame_times_and_unknown_duration_use_decoded_video_timing(tmp_path, monkeypatch):
+    import av
+
+    source = tmp_path / "vfr.mkv"
+    timestamps = [0, 590, 1020, 2150, 2800, 3230, 4280, 5290, 6060]
+    with av.open(str(source), "w") as container:
+        stream = container.add_stream("ffv1", rate=10)
+        stream.width, stream.height, stream.pix_fmt = 320, 180, "bgr0"
+        stream.codec_context.time_base = Fraction(1, 1000)
+        for timestamp in timestamps:
+            color = (30, 40, 220) if timestamp < 3230 else (225, 80, 30)
+            pixels = np.full((180, 320, 3), color, np.uint8)
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+            frame.pts, frame.time_base = timestamp, Fraction(1, 1000)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    width, height, duration, roi, ignored = extractor.video_metadata(source, None, ())
+    assert duration == 6160
+    monkeypatch.setattr(extractor, "video_metadata", lambda *_: (width, height, 0, roi, ignored))
+    result = extractor.extract_slides(source, tmp_path / "staging", "d" * 64, min_stable_seconds=3, prefetch=True)
+    # The first state is visible for 3230 ms. The last lasts 2930 ms, even
+    # though extending the last sampled timestamp by one tick would make it qualify.
+    assert result.duration_ms == 6160
+    assert [(slide.visible_from_ms, slide.visible_until_ms) for slide in result.slides] == [(0, 3230)]
 
 
 @pytest.mark.parametrize("threshold", [0, 18, 28, 40, 48, 255])

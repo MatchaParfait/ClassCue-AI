@@ -4,6 +4,11 @@
   gap: 12px;
 }
 .ppt-default-device { flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+.ppt-stable-duration { margin-top: 18px; }
+.ppt-stable-duration-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; }
+.ppt-stable-duration-row > .settings-hint:empty { position: absolute; }
+.ppt-stable-duration > .settings-hint { margin: 8px 0 0; }
+.ppt-device-selector label:has(input:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
 .slide-settings .settings-section-heading { flex-direction: row; align-items: center; }
 .slide-settings .model-preparation-heading > span { flex-shrink: 0; white-space: nowrap; }
 .ppt-device-selector .firered-device-modes label { min-height: 38px; font-size: 14px; }

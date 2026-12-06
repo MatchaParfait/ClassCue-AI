@@ -25,6 +25,8 @@ from classcue.desktop.runtime import atomic_json, read_json
 from classcue.paths import PROJECT_ROOT
 from classcue.video_processing.control import ProcessingCancelled
 
+from .models import DEFAULT_MIN_STABLE_SECONDS, SlideSelection, valid_min_stable_seconds
+
 
 RUNTIME_VERSION = "slides-torch-2.10.0-cu128-shared"
 _TORCH_VERSION = "2.10.0+cu128"
@@ -183,23 +185,47 @@ def selection_path(project_root=None):
     return application_config_directory(project_root or PROJECT_ROOT) / "slide_settings.json"
 
 
-def selected_backend(project_root=None):
+def load_selection(project_root=None) -> SlideSelection:
     value = read_json(selection_path(project_root), {})
-    backend = value.get("backend") if isinstance(value, dict) else None
-    return backend if backend in ("auto", "cpu", "cuda") else "auto"
+    if not isinstance(value, dict):
+        return SlideSelection()
+    backend = value.get("backend")
+    seconds = value.get("min_stable_seconds")
+    return SlideSelection(
+        backend=backend if backend in ("auto", "cpu", "cuda") else "auto",
+        min_stable_seconds=seconds if valid_min_stable_seconds(seconds) else DEFAULT_MIN_STABLE_SECONDS,
+    )
 
 
-def select_backend(backend, project_root=None):
+def selected_backend(project_root=None):
+    return load_selection(project_root).backend
+
+
+def save_selection(project_root=None, *, backend=None, min_stable_seconds=None) -> SlideSelection:
     from filelock import FileLock
 
-    if backend not in ("auto", "cpu", "cuda"):
+    if backend is not None and backend not in ("auto", "cpu", "cuda"):
         raise ValueError("无效的 PPT 处理设备")
+    if min_stable_seconds is not None and not valid_min_stable_seconds(min_stable_seconds):
+        raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
     if backend == "cuda":
         require_cuda(refresh=True)
     path = selection_path(project_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _SELECTION_LOCK, FileLock(str(path.with_suffix(".lock")), timeout=10):
-        atomic_json(path, {"backend": backend})
+        current = load_selection(project_root)
+        selection = SlideSelection(
+            backend=backend if backend is not None else current.backend,
+            min_stable_seconds=min_stable_seconds if min_stable_seconds is not None else current.min_stable_seconds,
+        )
+        atomic_json(path, asdict(selection))
+        return selection
+
+
+def select_backend(backend, project_root=None):
+    if backend is None:
+        raise ValueError("无效的 PPT 处理设备")
+    save_selection(project_root, backend=backend)
 
 
 def _runtime_record():
@@ -456,7 +482,7 @@ class SlideWorker:
         self.process.stdin.write(json.dumps(value, ensure_ascii=False) + "\n")
         self.process.stdin.flush()
 
-    def extract(self, source, staging, source_hash, *, roi, ignore_regions, progress, should_stop):
+    def extract(self, source, staging, source_hash, *, roi, ignore_regions, min_stable_seconds, progress, should_stop):
         from .models import SlideDraft, SlideExtractionResult, SlideRoi
 
         with self.lock:
@@ -470,6 +496,7 @@ class SlideWorker:
                 self._start()
                 self._send({"action": "extract", "source": str(source), "staging": str(staging),
                             "source_hash": source_hash, "roi": asdict(roi),
+                            "min_stable_seconds": min_stable_seconds,
                             "ignore_regions": [asdict(region) for region in ignore_regions]})
                 last_message = time.monotonic()
                 stopped = None
@@ -594,7 +621,7 @@ def uses_cuda(backend, duration_ms):
 
 
 def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
-                         roi, ignore_regions, progress, should_stop):
+                         roi, ignore_regions, min_stable_seconds, progress, should_stop):
     from .extractor import extract_slides
 
     if should_stop and should_stop():
@@ -606,7 +633,7 @@ def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
             progress(0, "正在使用 CUDA 提取 PPT", "preparing")
         try:
             return _worker.extract(source, staging, source_hash, roi=roi, ignore_regions=ignore_regions,
-                                   progress=progress, should_stop=should_stop)
+                                   min_stable_seconds=min_stable_seconds, progress=progress, should_stop=should_stop)
         except SlideCudaError:
             _worker.failed_until = time.monotonic() + 300
             if backend == "cuda":
@@ -625,4 +652,4 @@ def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
             if progress:
                 progress(0, "CUDA 暂不可用，改用 CPU 提取 PPT", "detecting")
     return extract_slides(source, staging, source_hash, roi=roi, ignore_regions=ignore_regions,
-                          progress=progress, should_stop=should_stop, prefetch=True)
+                          min_stable_seconds=min_stable_seconds, progress=progress, should_stop=should_stop, prefetch=True)

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircuitBoard, Download, Presentation, RefreshCw, Square, Trash2 } from "lucide-react";
 import { cancelJob } from "../api/client";
 import {
   clearSlideResources, getSlideResources, getSlideSelection, prepareSlideAcceleration,
-  saveSlideSelection, type SlideBackend,
+  saveSlideSelection, type SlideBackend, type SlideStableDuration,
 } from "../api/slides";
 import { isTaskTerminal, useTaskStatus } from "../hooks/useTaskStatus";
 import { ModelPreparationProgress } from "./ModelPreparationProgress";
@@ -24,12 +24,15 @@ const deviceOptions: { value: SlideBackend; label: string }[] = [
   { value: "cpu", label: "CPU" },
   { value: "cuda", label: "GPU" },
 ];
+const stableDurations: SlideStableDuration[] = [2, 3, 4];
+type SelectionChange = Parameters<typeof saveSlideSelection>[0];
 
 export function SlideSettings({ active, onJob }: {
   active: boolean; onJob?: (id: string | number) => void;
 }) {
   const client = useQueryClient();
-  const [deviceDraft, setDeviceDraft] = useState<SlideBackend | null>(null);
+  const durationHintId = useId();
+  const [selectionDraft, setSelectionDraft] = useState<SelectionChange | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobKind, setJobKind] = useState<"slide_prepare" | "slide_cache_cleanup">("slide_prepare");
   const finished = useRef<string | null>(null);
@@ -53,8 +56,13 @@ export function SlideSettings({ active, onJob }: {
   const save = useMutation({
     mutationFn: saveSlideSelection,
     onSuccess: result => client.setQueryData(["slides", "selection"], result),
-    onSettled: () => setDeviceDraft(null),
+    onSettled: () => setSelectionDraft(null),
   });
+  const updateSelection = (changes: SelectionChange) => {
+    if (selectionDraft !== null || save.isPending) return;
+    setSelectionDraft(changes);
+    save.mutate(changes);
+  };
   const command = useMutation({
     mutationFn: (action: "prepare" | "all" | "downloads") => action === "prepare"
       ? prepareSlideAcceleration() : clearSlideResources(action),
@@ -77,11 +85,27 @@ export function SlideSettings({ active, onJob }: {
     void client.invalidateQueries({ queryKey: ["slides", "acceleration"] });
     void client.invalidateQueries({ queryKey: ["recent-jobs"] });
   }, [client, job.data, trackedId]);
-  const value = deviceDraft ?? selection.data?.backend ?? "auto";
-  const busy = deviceDraft !== null || command.isPending || save.isPending || running || Boolean(resources.data?.busy);
+  const savingSelection = selectionDraft !== null || save.isPending;
+  const changedSelection = selectionDraft ?? save.variables;
+  const savingDevice = changedSelection?.backend !== undefined;
+  const savingDuration = changedSelection?.min_stable_seconds !== undefined;
+  const value = selectionDraft?.backend ?? selection.data?.backend ?? "auto";
+  const duration = selectionDraft?.min_stable_seconds ?? selection.data?.min_stable_seconds ?? 3;
+  const selectionUnavailable = !selection.data || selection.isError;
+  const resourcesBusy = command.isPending || running || Boolean(resources.data?.busy);
+  const busy = savingSelection || resourcesBusy;
+  // Keep native radio focus during a save; block activation until the response arrives.
+  const blockPendingClick = (event: MouseEvent) => {
+    if (savingSelection) event.preventDefault();
+  };
+  const blockPendingKeys = (event: KeyboardEvent) => {
+    if (savingSelection && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) {
+      event.preventDefault();
+    }
+  };
   const unavailable = !resources.data || resources.isError;
   const canTrimRuntime = resources.data?.ready && resources.data.runtime_trim_available;
-  const error = save.error ?? command.error ?? stop.error;
+  const error = command.error ?? stop.error;
   const gpuStatus = unavailable ? null : resources.data?.ready ? "环境已准备"
     : running && trackedKind === "slide_prepare" ? "准备中"
     : resources.data?.gpu_prepare_available ? "待准备" : "暂不可用";
@@ -105,23 +129,50 @@ export function SlideSettings({ active, onJob }: {
         <legend>默认处理设备</legend>
         <div className="firered-device-modes">
           {deviceOptions.map(option => {
-            const disabled = busy || !selection.data || selection.isError
+            const disabled = resourcesBusy || selectionUnavailable
               || (option.value === "cuda" && (unavailable || !resources.data?.ready));
             return <label key={option.value}
-              className={`${value === option.value ? "selected " : ""}${disabled ? "unavailable" : ""}`}>
+              className={`${value === option.value ? "selected " : ""}${disabled || savingSelection ? "unavailable" : ""}`}
+              onClick={blockPendingClick} onKeyDown={blockPendingKeys}>
               <input type="radio" name="ppt-default-device" value={option.value}
                 checked={value === option.value} disabled={disabled}
-                onChange={() => { setDeviceDraft(option.value); save.mutate(option.value); }} />
+                aria-disabled={savingSelection || undefined}
+                onChange={() => updateSelection({ backend: option.value })} />
               <span>{option.label}</span>
             </label>;
           })}
         </div>
       </fieldset>
       <span className="settings-hint" role="status">
-        {save.isPending ? "正在保存…" : save.isSuccess ? "默认设备已保存" : "后续 PPT 任务沿用此选择"}
+        {savingDevice && savingSelection ? "正在保存…" : savingDevice && save.isSuccess ? "默认设备已保存" : "后续 PPT 任务沿用此选择"}
       </span>
     </div>
     {value === "auto" && <p className="settings-hint">至少 2 分钟的视频优先使用已准备的 GPU；暂不可用时使用 CPU。</p>}
+    <div className="ppt-stable-duration">
+      <div className="ppt-stable-duration-row">
+        <fieldset className="firered-device-selector ppt-device-selector" aria-describedby={durationHintId}>
+          <legend>最短稳定时长</legend>
+          <div className="firered-device-modes">
+            {stableDurations.map(seconds => <label key={seconds}
+              className={`${duration === seconds ? "selected " : ""}${selectionUnavailable || savingSelection ? "unavailable" : ""}`}
+              onClick={blockPendingClick} onKeyDown={blockPendingKeys}>
+              <input type="radio" name="ppt-stable-duration" value={seconds}
+                checked={duration === seconds} disabled={selectionUnavailable}
+                aria-disabled={savingSelection || undefined}
+                onChange={() => updateSelection({ min_stable_seconds: seconds })} />
+              <span>{seconds} 秒{seconds === 3 ? "（默认）" : ""}</span>
+            </label>)}
+          </div>
+        </fieldset>
+        <span className="settings-hint" role="status">
+          {savingDuration && savingSelection ? "正在保存…" : savingDuration && save.isSuccess ? "最短稳定时长已保存" : ""}
+        </span>
+      </div>
+      <p className="settings-hint" id={durationHintId}>画面连续稳定达到所选时长才会保留。时长越短，越容易留下短暂的书写步骤。</p>
+    </div>
+    {save.isError && <p className="field-error" role="alert">
+      {savingDevice ? "默认设备" : "最短稳定时长"}保存失败：{save.error.message}
+    </p>}
     {running && <div className="ppt-resource-task">
       <div className="ppt-resource-task-heading">
         <h3>{cleaning ? "正在清理 PPT 资源" : "正在准备 GPU 环境"}</h3>
@@ -183,8 +234,8 @@ export function SlideSettings({ active, onJob }: {
     {resources.isError && <p className="field-error" role="alert">PPT 设备与占用读取失败。
       <button type="button" className="text-button" onClick={refresh}>重试</button>
     </p>}
-    {selection.isError && <p className="field-error" role="alert">默认设备读取失败。
-      <button type="button" className="text-button" onClick={() => void selection.refetch()}>重新读取默认设备</button>
+    {selection.isError && <p className="field-error" role="alert">PPT 提取设置读取失败。
+      <button type="button" className="text-button" onClick={() => void selection.refetch()}>重新读取设置</button>
     </p>}
     {resources.data?.busy && !running && <p className="settings-hint" role="status">后台有任务正在运行，完成或停止后可管理 PPT 环境。</p>}
     {error && <p className="field-error" role="alert">{error.message}</p>}

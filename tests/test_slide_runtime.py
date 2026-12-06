@@ -1,6 +1,9 @@
 import json
 from contextlib import contextmanager
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
+import sys
 import time
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -21,11 +24,11 @@ def isolate_device_state(tmp_path, monkeypatch):
     runtime.invalidate_status()
 
 
-def arguments(tmp_path, backend="auto", duration=3_600_000):
+def arguments(tmp_path, backend="auto", duration=3_600_000, min_stable_seconds=3):
     return dict(source=tmp_path / "source.mp4", staging=tmp_path / "generation",
                 source_hash="a" * 64, duration_ms=duration, backend=backend,
                 roi=extractor.SlideRoi(0, 0, 320, 180), ignore_regions=(),
-                progress=None, should_stop=None)
+                min_stable_seconds=min_stable_seconds, progress=None, should_stop=None)
 
 
 @pytest.fixture
@@ -445,15 +448,17 @@ def test_auto_preserves_cpu_without_preparing_or_downloading(tmp_path, selection
     assert calls == ["cpu"]
 
 
-def test_cuda_failure_falls_back_once_and_auto_observes_cooldown(tmp_path, selection):
+def test_cuda_failure_falls_back_once_and_auto_observes_cooldown(tmp_path, selection, monkeypatch):
     worker, calls, _ = selection
-    def fail(*a, **kw):
-        calls.append("cuda")
+    def fail(*_args, min_stable_seconds, **_kwargs):
+        calls.append(("cuda", min_stable_seconds))
         raise runtime.SlideCudaError("synthetic CUDA failure")
     worker.extract = fail
-    runtime.extract_with_backend(**arguments(tmp_path))
-    runtime.extract_with_backend(**arguments(tmp_path))
-    assert calls == ["cuda", "cpu", "cpu"]
+    monkeypatch.setattr(extractor, "extract_slides",
+                        lambda *_args, min_stable_seconds, **_kwargs: calls.append(("cpu", min_stable_seconds)))
+    runtime.extract_with_backend(**arguments(tmp_path, min_stable_seconds=4))
+    runtime.extract_with_backend(**arguments(tmp_path, min_stable_seconds=2))
+    assert calls == [("cuda", 4), ("cpu", 4), ("cpu", 2)]
     with pytest.raises(runtime.SlideCudaError):
         runtime.extract_with_backend(**arguments(tmp_path, backend="cuda"))
 
@@ -530,7 +535,7 @@ def test_invalid_saved_selection_uses_auto_without_changing_files(tmp_path, save
 def test_selection_persists_without_installing_dependencies(monkeypatch):
     monkeypatch.setattr(runtime, "install_runtime", lambda *_: pytest.fail("selection must not install"))
     runtime.select_backend("cpu")
-    assert json.loads(runtime.selection_path().read_text()) == {"backend": "cpu"}
+    assert json.loads(runtime.selection_path().read_text()) == {"backend": "cpu", "min_stable_seconds": 3}
     assert runtime.selected_backend() == "cpu"
     runtime.select_backend("auto")
     assert runtime.selected_backend() == "auto"
@@ -649,7 +654,8 @@ def test_cancelled_worker_is_closed_before_result_can_be_published(tmp_path, mon
     values = arguments(tmp_path)
     with pytest.raises(ProcessingCancelled):
         worker.extract(values["source"], values["staging"], values["source_hash"],
-                       roi=values["roi"], ignore_regions=(), progress=None, should_stop=lambda: True)
+                       roi=values["roi"], ignore_regions=(), min_stable_seconds=3,
+                       progress=None, should_stop=lambda: True)
     assert closed == [True]
 
 
@@ -701,49 +707,130 @@ def test_exited_worker_is_reaped_before_starting_a_replacement(monkeypatch):
     assert closed == [True]
 
 
-def test_long_page_offloads_features_and_preserves_every_timed_state(tmp_path):
+def test_page_feature_budget_preserves_timed_states_and_resets_on_page_change(tmp_path):
     import cv2
     import numpy as np
     from classcue.slides.features import FeatureReference
 
-    collector = extractor._PageCollector(tmp_path, extractor.SlideRoi(0, 0, 320, 180), ())
+    samples = tmp_path / "memory", tmp_path / "scratch"
+    for path in samples:
+        path.mkdir()
+    roi = extractor.SlideRoi(0, 0, 320, 180)
+    exact_twenty_features = 20 * 320 * 180 * 6
+    memory = extractor._PageCollector(samples[0], roi, ())
+    scratch = extractor._PageCollector(samples[1], roi, (), feature_budget_bytes=exact_twenty_features)
     try:
-        for index in range(40):
+        for index in range(24):
             image = np.full((180, 320, 3), 245, np.uint8)
             cv2.putText(image, f"Formula {index}", (20, 90), cv2.FONT_HERSHEY_SIMPLEX, .7, (20, 20, 20), 2)
-            collector.accept(index * 3000, (index + 1) * 3000, index * 3000 + 2500, image)
-        assert collector.feature_store is not None
-        assert len(collector.feature_store.recent) <= 16
-        assert all(isinstance(item.feature, FeatureReference) for item in collector.candidates)
-        collector.flush(120_000)
-        assert len(collector.slides) == 40
-        assert collector.slides[-1].end_ms == 120_000
+            for collector in (memory, scratch):
+                start = index * 3000
+                collector.accept(start, start + 2500, start + 2000, image)
+                collector.accept(start + 2500, start + 3000, start + 2750, image)
+            if index < 20:
+                assert not list(samples[1].glob("features-*"))
+        assert not list(samples[0].glob("features-*"))
+        store = scratch.feature_store
+        assert store is not None
+        assert store.recent_bytes <= exact_twenty_features
+        assert all(isinstance(item.feature, FeatureReference) for item in scratch.candidates)
+        assert len(list(store.directory.glob("*.npz"))) == 24
+
+        next_page = np.full((180, 320, 3), (235, 30, 45), np.uint8)
+        for collector in (memory, scratch):
+            collector.accept(72_000, 75_000, 74_500, next_page)
+            assert len(collector.candidates) == 1
+            assert not isinstance(collector.candidates[0].feature, FeatureReference)
+            collector.flush(75_000)
+            assert [slide.start_ms for slide in collector.slides] == list(range(0, 75_000, 3000))
+            assert [slide.visible_until_ms for slide in collector.slides] == list(range(3000, 75_001, 3000))
+        assert [replace(slide, image_path=Path(slide.image_path.name)) for slide in memory.slides] == [
+            replace(slide, image_path=Path(slide.image_path.name)) for slide in scratch.slides
+        ]
+        assert not store.directory.exists()
+        assert not store.recent
     finally:
-        collector.close()
-    assert not list(tmp_path.glob("features-*"))
+        memory.close()
+        scratch.close()
 
 
 def test_scratch_feature_eviction_is_lossless(tmp_path):
     import numpy as np
     from classcue.slides.features import FeatureStore
 
-    store = FeatureStore(tmp_path)
-    values = []
+    def build(index, width=8):
+        return {
+            "rgb": np.full((8, width, 3), index, np.uint8),
+            "gray": np.full((8, width), index, np.uint8),
+            "edges": np.full((8, width), index % 2, bool),
+            "valid": np.ones((8, width), bool),
+        }
+
+    store = FeatureStore(tmp_path, memory_budget_bytes=2 * 8 * 8 * 6)
     try:
-        for index in range(20):
-            feature = {
-                "rgb": np.full((8, 8, 3), index, np.uint8),
-                "gray": np.full((8, 8), index, np.uint8),
-                "edges": np.full((8, 8), index % 2, bool),
-                "valid": np.ones((8, 8), bool),
-            }
-            values.append((store.store(feature), feature))
-        assert len(store.recent) == 16
-        for reference, expected in values:
+        inputs = [build(0), build(1, width=12), build(2, width=20)]
+        references = [store.store(item) for item in inputs]
+        assert references[0].key not in store.recent
+        assert references[1].key in store.recent
+        assert references[2].key not in store.recent
+        assert store.store(build(0)) is references[0]
+        assert len(list(store.directory.glob("*.npz"))) == len(references)
+        for reference, expected in zip(references, inputs):
             for name in expected:
                 np.testing.assert_array_equal(reference[name], expected[name])
+                assert reference[name].dtype == expected[name].dtype
+        assert references[2].key not in store.recent
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("failure", [ProcessingCancelled, OSError])
+def test_partial_feature_spill_is_cleaned_if_extraction_stops(tmp_path, monkeypatch, failure):
+    from classcue.slides.features import FeatureStore
+
+    source = tmp_path / "source.mkv"
+    make_slide_video(source, [(color, 3) for color in ((15, 25, 240), (50, 220, 10), (230, 60, 25))],
+                     width=16, height=16, rate=2)
+    monkeypatch.setattr(extractor.rules, "same_page", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(extractor, "_PageCollector",
+                        partial(extractor._PageCollector, feature_budget_bytes=2 * 16 * 16 * 6))
+    write = FeatureStore.store
+    written = []
+    stopped = Event()
+
+    def store_feature(store, feature):
+        if failure is OSError:
+            (store.directory / "partial.npz").write_bytes(b"interrupted write")
+            raise OSError("synthetic scratch write failure")
+        reference = write(store, feature)
+        written.append(reference.key)
+        stopped.set()
+        return reference
+
+    monkeypatch.setattr(FeatureStore, "store", store_feature)
+    staging = tmp_path / "generation"
+    with pytest.raises(failure):
+        extractor.extract_slides(source, staging, "a" * 64, should_stop=stopped.is_set, prefetch=True)
+    assert len(written) == (1 if failure is ProcessingCancelled else 0)
+    assert not list(staging.glob("features-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows prevents deletion without file share")
+def test_locked_scratch_cannot_be_published_and_cleanup_can_be_retried(tmp_path):
+    import numpy as np
+
+    roi = extractor.SlideRoi(0, 0, 16, 16)
+    collector = extractor._PageCollector(tmp_path, roi, (), feature_budget_bytes=0)
+    try:
+        collector.accept(0, 3000, 2000, np.full((16, 16, 3), 245, np.uint8))
+        scratch = collector.feature_store.directory
+        with next(scratch.glob("*.npz")).open("rb"):
+            with pytest.raises(PermissionError):
+                collector.flush(3000)
+        assert scratch.exists()
+    finally:
+        collector.close()
+    assert not scratch.exists()
 
 
 @pytest.mark.parametrize("event", [
@@ -762,7 +849,8 @@ def test_malformed_worker_results_close_worker_and_allow_auto_fallback(tmp_path,
     values = arguments(tmp_path)
     with pytest.raises(runtime.SlideCudaError):
         worker.extract(values["source"], values["staging"], values["source_hash"],
-                       roi=values["roi"], ignore_regions=(), progress=lambda *_: None, should_stop=None)
+                       roi=values["roi"], ignore_regions=(), min_stable_seconds=3,
+                       progress=lambda *_: None, should_stop=None)
     assert closed == [True]
 
 
@@ -1027,12 +1115,21 @@ def test_selection_api_survives_app_recreation_and_blocks_unavailable_gpu(tmp_pa
     monkeypatch.setattr(api_main.asr_storage, "slide_directory", lambda *_: root)
     selected = []
     def extract(*args, **kwargs):
-        selected.append(kwargs["backend"])
+        selected.append((kwargs["backend"], kwargs["min_stable_seconds"]))
         return {"committed": True}
     monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
     with TestClient(api_main.create_app(store)) as client:
-        assert client.get("/api/slides/selection").json() == {"backend": "auto"}
-        assert client.put("/api/slides/selection", json={"backend": "cpu"}).json() == {"backend": "cpu"}
+        path = "/api/slides/selection"
+        assert client.get(path).json() == {"backend": "auto", "min_stable_seconds": 3}
+        runtime.selection_path().write_text('{"backend":"cpu"}', encoding="utf-8")
+        assert client.get(path).json() == {"backend": "cpu", "min_stable_seconds": 3}
+        assert client.put(path, json={"min_stable_seconds": 4}).json() == {"backend": "cpu", "min_stable_seconds": 4}
+        assert client.put(path, json={"backend": "auto"}).json() == {"backend": "auto", "min_stable_seconds": 4}
+        assert client.put(path, json={"backend": "cpu"}).json() == {"backend": "cpu", "min_stable_seconds": 4}
+        for invalid in (1, 5, 2.0, 2.5, "3", True, None):
+            assert client.put(path, json={"min_stable_seconds": invalid}).status_code == 422
+        for invalid in ({}, {"backend": None}, {"sample_interval_ms": 500}):
+            assert client.put(path, json=invalid).status_code == 422
         assert client.put("/api/slides/selection", json={"backend": "invalid"}).status_code == 422
         assert client.put("/api/slides/selection", json={"backend": "cuda"}).status_code == 400
         assert client.post("/api/slides/acceleration/prepare").status_code == 400
@@ -1040,25 +1137,45 @@ def test_selection_api_survives_app_recreation_and_blocks_unavailable_gpu(tmp_pa
                            json={"backend": "cuda"}).status_code == 400
     application = api_main.create_app(store)
     with TestClient(application) as client:
-        assert client.get("/api/slides/selection").json() == {"backend": "cpu"}
+        assert client.get("/api/slides/selection").json() == {"backend": "cpu", "min_stable_seconds": 4}
         response = client.post(f"/api/videos/{video_id}/slides/extract", json={})
         assert response.status_code == 202
-        for _ in range(100):
-            job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
-            if job["status"] in {"completed", "failed"}:
-                assert job["status"] == "completed", job
-                break
-            time.sleep(.02)
-        assert selected == ["cpu"]
-        application.state.course_batch_tools["slides"](video_id, lambda *_: None, lambda: False)
-        assert selected == ["cpu", "cpu"]
+        assert wait_slide_job(client, response.json()["job_id"])["status"] == "completed"
+        assert selected == [("cpu", 4)]
         response = client.post(f"/api/videos/{video_id}/slides/extract", json={"backend": "auto"})
         assert response.status_code == 202
-        for _ in range(100):
-            job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
-            if job["status"] in {"completed", "failed"}:
-                assert job["status"] == "completed", job
-                break
-            time.sleep(.02)
-        assert selected == ["cpu", "cpu", "auto"]
-        assert client.get("/api/slides/selection").json() == {"backend": "cpu"}
+        assert wait_slide_job(client, response.json()["job_id"])["status"] == "completed"
+        assert selected == [("cpu", 4), ("auto", 4)]
+        assert client.get("/api/slides/selection").json() == {"backend": "cpu", "min_stable_seconds": 4}
+
+
+def test_single_task_keeps_settings_submitted_before_operation_runs(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+
+    _, store, video_id, root = registered_video(tmp_path)
+    monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(api_main.asr_storage, "slide_directory", lambda *_: root)
+    app = api_main.create_app(store)
+    submitted, extracted = [], []
+
+    def hold(kind, target_id, operation, *, request):
+        assert (kind, target_id) == ("slide_extract", video_id)
+        submitted.append((operation, request["options"]))
+        return "held"
+
+    def extract(*_args, backend, min_stable_seconds, **_kwargs):
+        extracted.append((backend, min_stable_seconds))
+        return {"committed": True}
+
+    monkeypatch.setattr(app.state.jobs, "submit", hold)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
+    with TestClient(app) as client:
+        assert client.put("/api/slides/selection", json={"backend": "cpu", "min_stable_seconds": 2}).status_code == 200
+        assert client.post(f"/api/videos/{video_id}/slides/extract").status_code == 202
+        assert client.put("/api/slides/selection", json={"backend": "auto", "min_stable_seconds": 4}).status_code == 200
+        assert client.post(f"/api/videos/{video_id}/slides/extract").status_code == 202
+        for operation, options in submitted:
+            operation(lambda *_: None, lambda: False)
+            assert extracted[-1] == (options["backend"], options["min_stable_seconds"])
+    assert extracted == [("cpu", 2), ("auto", 4)]

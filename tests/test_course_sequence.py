@@ -313,6 +313,39 @@ def test_sequence_reports_reused_ppt_cache(sequence):
     assert step == {"name": "extract_slides", "status": "skipped", "count": 4}
 
 
+def test_course_batch_uses_one_slide_selection_for_all_videos(sequence, monkeypatch):
+    b = sequence
+    ids = register_library_videos(b, count=2)
+    entered, proceed = Event(), Event()
+    seen = []
+
+    def extract(_store, video_id, _root, *, backend, min_stable_seconds, **_kwargs):
+        seen.append((video_id, backend, min_stable_seconds))
+        if len(seen) == 1:
+            entered.set()
+            assert proceed.wait(5)
+        return {"status": "completed", "count": 3}
+
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
+    path = "/api/slides/selection"
+    assert b.client.put(path, json={"backend": "cpu", "min_stable_seconds": 2}).status_code == 200
+    args = {"video_ids": ids, "steps": ["extract_slides"], "request_id": "batch-stability-original"}
+    first = invoke(b, "start_processing_sequence", **args)
+    try:
+        assert entered.wait(5)
+        assert b.client.put(path, json={"backend": "auto", "min_stable_seconds": 4}).status_code == 200
+    finally:
+        proceed.set()
+    assert wait(b, first["job_id"])["status"] == "completed"
+    assert seen == [(video_id, "cpu", 2) for video_id in ids]
+    state = json.loads(b.store.get_job(first["job_id"])["request_json"])
+    assert state["slide_selection"] == {"backend": "cpu", "min_stable_seconds": 2}
+    assert invoke(b, "start_processing_sequence", **args)["reused"]
+    second = invoke(b, "start_processing_sequence", **{**args, "request_id": "batch-stability-changed"})
+    assert wait(b, second["job_id"])["status"] == "completed"
+    assert seen[2:] == [(video_id, "auto", 4) for video_id in ids]
+
+
 @pytest.mark.parametrize("arguments", [
     {"video_ids": [1], "steps": []},
     {"video_ids": [1], "steps": ["transcribe", "transcribe"]},

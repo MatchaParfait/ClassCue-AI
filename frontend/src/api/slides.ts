@@ -1,6 +1,12 @@
 import { request } from "./client";
 
 export type SlideBackend = "auto" | "cpu" | "cuda";
+export type SlideStableDuration = 2 | 3 | 4;
+
+interface SlideSelection {
+  backend: SlideBackend;
+  min_stable_seconds: SlideStableDuration;
+}
 
 export interface SlideAcceleration {
   ready: boolean;
@@ -40,12 +46,12 @@ export function getSlideAcceleration(refresh = false) {
 }
 
 export function getSlideSelection() {
-  return request<{ backend: SlideBackend }>("/api/slides/selection");
+  return request<SlideSelection>("/api/slides/selection");
 }
 
-export function saveSlideSelection(backend: SlideBackend) {
-  return request<{ backend: SlideBackend }>("/api/slides/selection", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ backend }),
+export function saveSlideSelection(changes: Partial<SlideSelection>) {
+  return request<SlideSelection>("/api/slides/selection", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes),
   });
 }
 

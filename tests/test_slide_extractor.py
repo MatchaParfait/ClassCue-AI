@@ -1,5 +1,6 @@
 import json
 import time
+from fractions import Fraction
 from threading import Event
 
 import pytest
@@ -67,6 +68,64 @@ def test_extract_slides_discards_unstable_short_transition(tmp_path):
     assert len(result.slides) == 2
     assert result.slides[0].retention_class == "primary"
     assert result.slides[1].retention_class == "auxiliary"
+
+
+@pytest.mark.parametrize(("seconds", "starts"), [
+    (2, [0, 2000, 5000]), (3, [2000, 5000]), (4, [5000]),
+])
+def test_stability_threshold_includes_exact_duration_and_rejects_short_tail(tmp_path, seconds, starts):
+    source = tmp_path / "stability.mkv"
+    make_slide_video(source, [
+        ((30, 40, 220), 2), ((40, 210, 50), 3), ((230, 50, 20), 4),
+        ((230, 230, 60), seconds - .1),
+    ])
+    result = extract_slides(source, tmp_path / "frames", "a" * 64, min_stable_seconds=seconds)
+    assert [slide.visible_from_ms for slide in result.slides] == starts
+    assert [slide.visible_until_ms for slide in result.slides] == [2000, 5000, 9000][-len(starts):]
+    assert result.duration_ms == 9000 + seconds * 1000 - 100
+
+
+def test_irregular_timestamps_keep_sampling_on_the_one_second_grid(tmp_path):
+    source = tmp_path / "irregular.mkv"
+    with av.open(str(source), "w") as container:
+        stream = container.add_stream("ffv1", rate=10, time_base=Fraction(1, 1000))
+        stream.width, stream.height, stream.pix_fmt = 320, 180, "bgr0"
+        for timestamp in (0, 900, 1100, 2000, 3100, 4000, 4900):
+            pixels = np.full((180, 320, 3), (30, 40, 220) if timestamp < 2000 else (220, 50, 30), np.uint8)
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+            frame.pts, frame.time_base = timestamp, Fraction(1, 1000)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    result = extract_slides(source, tmp_path / "frames", "a" * 64, min_stable_seconds=2)
+    assert [(slide.visible_from_ms, slide.visible_until_ms) for slide in result.slides] == [
+        (0, 2000), (2000, 5000),
+    ]
+
+
+def test_audio_tail_does_not_make_a_short_video_frame_appear_stable(tmp_path):
+    source = tmp_path / "audio-tail.mkv"
+    with av.open(str(source), "w") as container:
+        video = container.add_stream("ffv1", rate=10)
+        video.width, video.height, video.pix_fmt = 320, 180, "bgr0"
+        audio = container.add_stream("pcm_s16le", rate=48_000)
+        image = np.full((180, 320, 3), (30, 40, 220), np.uint8)
+        for _ in range(19):
+            for packet in video.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
+                container.mux(packet)
+        for packet in video.encode():
+            container.mux(packet)
+        for _ in range(4):
+            silence = av.AudioFrame.from_ndarray(np.zeros((1, 48_000), dtype=np.int16), format="s16", layout="mono")
+            silence.sample_rate = 48_000
+            for packet in audio.encode(silence):
+                container.mux(packet)
+        for packet in audio.encode():
+            container.mux(packet)
+    result = extract_slides(source, tmp_path / "frames", "a" * 64, min_stable_seconds=2)
+    assert result.slides == []
+    assert result.duration_ms == 1900
 
 
 def test_slide_api_extracts_queries_and_serves_visual_evidence(tmp_path, monkeypatch):
@@ -332,6 +391,24 @@ def test_cache_identity_invalidates_roi_parameters_and_ignore_regions(tmp_path, 
     assert extract_and_store_slides(store, video_id, root)["status"] == "completed"
 
 
+def test_cache_distinguishes_duration_and_old_sample_interval(tmp_path, monkeypatch):
+    _, store, video_id, root = registered_video(tmp_path)
+    options = {"backend": "cpu", "min_stable_seconds": 2}
+    with monkeypatch.context() as legacy:
+        legacy.setattr(extractor, "SAMPLE_INTERVAL_MS", 500)
+        old = extract_and_store_slides(store, video_id, root, **options)
+    assert store.list_slides(video_id, include_auxiliary=True)[0]["image_path"] == old["slides"][0]["image_path"]
+    assert (root / old["slides"][0]["image_path"]).is_file()
+    identities = {old["slides"][0]["cache_identity"]}
+    for seconds in (2, 3, 4):
+        options["min_stable_seconds"] = seconds
+        rebuilt = extract_and_store_slides(store, video_id, root, **options)
+        assert rebuilt["status"] == "completed"
+        identities.add(rebuilt["slides"][0]["cache_identity"])
+        assert extract_and_store_slides(store, video_id, root, **options)["status"] == "cached"
+    assert len(identities) == 4
+
+
 def test_cancel_and_publication_failure_preserve_old_files_and_rows(tmp_path, monkeypatch):
     _, store, video_id, root = registered_video(tmp_path)
     result = extract_and_store_slides(store, video_id, root)
@@ -544,13 +621,14 @@ def test_recycle_roundtrip_handles_shared_image_resource_and_temporal_metadata(t
     assert {path: (root / path).read_bytes() for path in files} == files
 
 
-def test_no_stable_results_does_not_erase_a_usable_previous_extraction(tmp_path):
+@pytest.mark.parametrize("seconds", [2, 3, 4])
+def test_no_stable_results_does_not_erase_a_usable_previous_extraction(tmp_path, seconds):
     source, store, video_id, root = registered_video(tmp_path)
     previous = [dict(row) for row in extract_and_store_slides(store, video_id, root)["slides"]]
     paths = set(root.rglob("*.jpg"))
     make_slide_video(source, [((20, 30, 40), 1), ((80, 120, 200), 1)])
-    with pytest.raises(ValueError, match="已有截图未替换"):
-        extract_and_store_slides(store, video_id, root, force=True)
+    with pytest.raises(ValueError, match=f"至少 {seconds} 秒.*已有截图未替换"):
+        extract_and_store_slides(store, video_id, root, force=True, min_stable_seconds=seconds)
     assert [dict(row) for row in store.list_slides(video_id, include_auxiliary=True)] == previous
     assert set(root.rglob("*.jpg")) == paths
 

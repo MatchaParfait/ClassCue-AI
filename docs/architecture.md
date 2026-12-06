@@ -91,7 +91,7 @@ flowchart LR
 | `prepare_video_for_analysis()`，见 `video_pipeline.py` | 视频 ID、ASR 选择及停止回调 → 状态与字幕数量 | 复用或生成字幕、落库并更新处理状态；不执行后续 AI 筛选 |
 | `analyze_prepared_video_once()`，见同文件 | 已存字幕、judge、召回选项 → 状态与考点数量 | 可能调用 AI，保存分析与复习结果；和 embedding 语义检索不同 |
 | `run_web_batch()`，见 `video_processing/batch.py` | 持久批次状态、存储及处理配置 → 批次推进结果 | 调度导入、转写和分析，保存逐条进度供暂停后继续和失败重试 |
-| `prepare_extraction()`，见 `slides/extraction.py` | 视频 ID、视频库及提取选项 → 已确定设备的提取任务 | 网页和 MCP 共用。先生成再保存图片与数据库记录，失败保留旧结果。成功后尝试给题目配图 |
+| `prepare_extraction()`，见 `slides/extraction.py` | 视频 ID、视频库及提取选项 → 已确定设备和最短稳定时长的提取任务 | 网页和 MCP 共用。先生成再保存图片与数据库记录，失败保留旧结果。成功后尝试给题目配图 |
 | `assign_question_image()`，见 `question_visuals.py` | 题目标记与已有 PPT → 配图状态 | 本地时间规则更新题图关联，尊重手动选择；不调用 LLM |
 | `prepare_model()`，见 `embedding_runtime.py` | CPU/GPU 选择、进度与停止回调 → 准备本地检索模型 | 可能下载权重、安装依赖与验证设备；不读取课程并建立索引 |
 | `build_index()`，见 `semantic_index.py` | 存储与视频 ID 列表 → 完成/复用/片段统计 | 调用本地 embedding，按视频提交索引；不修改原字幕 |

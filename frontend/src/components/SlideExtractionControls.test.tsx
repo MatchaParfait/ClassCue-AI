@@ -44,8 +44,10 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
   vi.mocked(slideApi.getSlideAcceleration).mockResolvedValue(acceleration);
-  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "auto" });
-  vi.mocked(slideApi.saveSlideSelection).mockImplementation(async backend => ({ backend }));
+  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "auto", min_stable_seconds: 3 });
+  vi.mocked(slideApi.saveSlideSelection).mockImplementation(async changes => (
+    { backend: "auto", min_stable_seconds: 3, ...changes }
+  ));
   vi.mocked(api.getStreamUrl).mockReturnValue("/fixture.mp4");
   vi.mocked(api.getVideoSlides).mockResolvedValue([]);
   vi.mocked(api.extractVideoSlides).mockResolvedValue({ id: "slide-job", status: "queued" });
@@ -120,7 +122,7 @@ it("refreshes slides and library counts after completion", async () => {
 });
 
 it("shows the saved device with a settings link and no installation or device editing controls", async () => {
-  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu" });
+  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu", min_stable_seconds: 3 });
   await mount();
   expect(container.textContent).toContain("默认设备：CPU");
   expect(container.querySelector('a[href="/settings?section=slides"]')).not.toBeNull();
@@ -137,7 +139,7 @@ it("blocks extraction when the saved GPU is no longer available and points to se
     ...acceleration, ready: false, gpu_detected: false, gpu_prepare_available: false,
     gpu_name: null, gpu_unavailable_reason: "未检测到可用的 NVIDIA 显卡及驱动，GPU 已禁用。",
   });
-  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cuda" });
+  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cuda", min_stable_seconds: 3 });
   await mount();
   await settle();
   expect(button("提取 PPT 页面").disabled).toBe(true);
@@ -149,7 +151,7 @@ it("blocks extraction until the saved preference is readable", async () => {
   vi.mocked(slideApi.getSlideSelection).mockRejectedValue(new Error("unavailable"));
   await mount();
   expect(button("提取 PPT 页面").disabled).toBe(true);
-  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu" });
+  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu", min_stable_seconds: 3 });
   act(() => button("重新读取设备选择").click());
   await settle();
   expect(button("提取 PPT 页面").disabled).toBe(false);
