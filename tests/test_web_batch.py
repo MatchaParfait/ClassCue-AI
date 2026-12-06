@@ -19,6 +19,7 @@ from classcue.ai_connection.failure import ApiUnavailable, api_failure
 from classcue.core import TranscriptSegment
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.question_evidence.captures import QuestionCaptures
+from classcue.slides import runtime as slide_runtime
 import classcue.video_processing.pipeline as video_pipeline
 from classcue.video_import.managed_library import register_managed_video
 from classcue.video_store import VideoStore
@@ -379,8 +380,7 @@ def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(bat
             calls.append((video_id, selection.backend, selection.min_stable_seconds))
             progress(.3, "正在检查画面")
             if len(calls) == 1:
-                from classcue.slides.runtime import save_selection
-                save_selection(api_main.DIRECTORY_PROJECT_ROOT, backend="auto", min_stable_seconds=4)
+                slide_runtime.save_selection(api_main.DIRECTORY_PROJECT_ROOT, backend="auto", min_stable_seconds=4)
                 raise ValueError("测试提取失败")
             return {"status": "completed", "count": 2}
         return selection, extract
@@ -396,22 +396,26 @@ def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(bat
         "video_ids": [first, second], "process_transcript": False, "extract_slides": False,
     })
     assert response.status_code == 422
-    response = batch.client.post("/api/batch/process", json={
-        "video_ids": [first, second], "process_transcript": False, "extract_slides": True,
-    })
+    payload = {"video_ids": [first, second], "process_transcript": False, "extract_slides": True}
+    response = batch.client.post("/api/batch/process", json=payload)
     assert response.status_code == 202, response.text
     job = wait(batch, response.json()["job_id"])
     assert job["batch_summary"]["failed"] == 1 and job["can_retry"]
     assert job["batch_entries"][1]["steps"] == [{"name": "slides", "status": "completed", "count": 2}]
+    checkpoint = json.loads(batch.store.get_job(job["id"])["request_json"])
+    assert checkpoint["slide_selection"] == {"backend": "cpu", "min_stable_seconds": 3}
     if legacy_retry:
-        checkpoint = json.loads(batch.store.get_job(job["id"])["request_json"])
         checkpoint["slide_backend"] = checkpoint.pop("slide_selection")["backend"]
         batch.store.update_job(job["id"], request_json=json.dumps(checkpoint))
     retry = batch.client.post(f"/api/jobs/{job['id']}/retry")
     assert retry.status_code == 202, retry.text
     assert wait(batch, retry.json()["id"])["batch_summary"]["completed"] == 2
     assert calls == [(first, "cpu", 3), (second, "cpu", 3), (first, "cpu", 2 if legacy_retry else 3)]
-    assert batch.client.get("/api/slides/selection").json() == {"backend": "auto", "min_stable_seconds": 4}
+    if not legacy_retry:
+        new_batch = batch.client.post("/api/batch/process", json=payload)
+        assert new_batch.status_code == 202, new_batch.text
+        assert wait(batch, new_batch.json()["job_id"])["batch_summary"]["completed"] == 2
+        assert calls[3:] == [(first, "auto", 4), (second, "auto", 4)]
     assert not batch.asr and not batch.ai
     assert not any(batch.store.has_transcript(id) for id in (first, second))
 
@@ -765,9 +769,17 @@ def test_semantic_error_is_local_and_successful_items_not_retried(batch):
     assert len(batch.ai) == 3 and len(batch.asr) == 2
 
 
-def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypatch):
+@pytest.mark.parametrize("extract_slides", [False, True], ids=["asr", "asr-and-ppt"])
+def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypatch, extract_slides):
     original = transcription_media.transcribe_video_audio
     calls = 0
+    slide_calls = []
+
+    def prepare(_store, video_id, *_args, selection, **_kwargs):
+        def extract(_progress, _stop):
+            slide_calls.append((video_id, selection.backend, selection.min_stable_seconds))
+            return {"status": "completed", "count": 1}
+        return selection, extract
 
     def pause(*args, **kwargs):
         nonlocal calls
@@ -777,17 +789,31 @@ def test_resource_pause_preserves_complete_queue_and_ai_waiting(batch, monkeypat
         return original(*args, **kwargs)
 
     monkeypatch.setattr(transcription_media, "transcribe_video_audio", pause)
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
     batch.outcomes.append(ConnectionError("offline"))
-    job = start(batch, folder(batch, count=3))
+    assert batch.client.put("/api/slides/selection", json={"backend": "cpu", "min_stable_seconds": 4}).is_success
+    response = batch.client.post("/api/batch/process", json={
+        "folders": [str(folder(batch, count=3))], "extract_slides": extract_slides,
+    })
+    assert response.status_code == 202, response.text
+    job = wait(batch, response.json()["job_id"])
     assert job["status"] == "resource_paused"
     request = json.loads(batch.store.get_job(job["id"])["request_json"])
     assert len(request["entries"]) == 3
     assert request["entries"][0]["status"] == "pending_ai"
+    assert batch.client.put("/api/slides/selection", json={"backend": "auto", "min_stable_seconds": 2}).is_success
     response = batch.client.post(f'/api/jobs/{job["id"]}/resume', json={"skip_current": True})
+    assert response.status_code == 202, response.text
     resumed = wait(batch, response.json()["job_id"])
     assert resumed["batch_summary"]["completed"] == 2
     assert resumed["batch_summary"]["skipped"] == 1
     assert len(batch.asr) == 2
+    if extract_slides:
+        assert slide_calls == [
+            (resumed["batch_entries"][index]["video_id"], "cpu", 4) for index in (0, 2)
+        ]
+    else:
+        assert not slide_calls
 
 
 def test_forced_batch_resume_retranscribes_only_entries_still_using_old_subtitles(batch, monkeypatch):
