@@ -369,18 +369,21 @@ def test_selected_video_ids_use_durable_batch_order_and_leave_unselected_videos_
     assert all(entry["source_path"] == "" and entry["status"] == "completed" for entry in state["entries"])
 
 
-def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(batch, monkeypatch):
+@pytest.mark.parametrize("legacy_retry", [False, True], ids=["current", "device-only-checkpoint"])
+def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(batch, monkeypatch, legacy_retry):
     first, second = register_library_videos(batch, count=2)
     calls = []
 
-    def prepare(_store, video_id, *_args, **_kwargs):
+    def prepare(_store, video_id, *_args, selection, **_kwargs):
         def extract(progress, _stop):
-            calls.append(video_id)
+            calls.append((video_id, selection.backend, selection.min_stable_seconds))
             progress(.3, "正在检查画面")
-            if video_id == first and calls.count(first) == 1:
+            if len(calls) == 1:
+                from classcue.slides.runtime import save_selection
+                save_selection(api_main.DIRECTORY_PROJECT_ROOT, backend="auto", min_stable_seconds=4)
                 raise ValueError("测试提取失败")
             return {"status": "completed", "count": 2}
-        return None, extract
+        return selection, extract
 
     def unexpected(*_args):
         pytest.fail("仅提取 PPT 时不应读取 ASR 或 AI 配置")
@@ -388,6 +391,7 @@ def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(bat
     monkeypatch.setattr(api_main, "prepare_extraction", prepare)
     monkeypatch.setattr(api_main, "require_prepared_asr_model", unexpected)
     monkeypatch.setattr(api_main, "load_provider_settings", unexpected)
+    assert batch.client.put("/api/slides/selection", json={"backend": "cpu", "min_stable_seconds": 3}).is_success
     response = batch.client.post("/api/batch/process", json={
         "video_ids": [first, second], "process_transcript": False, "extract_slides": False,
     })
@@ -399,10 +403,15 @@ def test_ppt_only_batch_skips_asr_and_ai_and_retries_only_failed_extractions(bat
     job = wait(batch, response.json()["job_id"])
     assert job["batch_summary"]["failed"] == 1 and job["can_retry"]
     assert job["batch_entries"][1]["steps"] == [{"name": "slides", "status": "completed", "count": 2}]
+    if legacy_retry:
+        checkpoint = json.loads(batch.store.get_job(job["id"])["request_json"])
+        checkpoint["slide_backend"] = checkpoint.pop("slide_selection")["backend"]
+        batch.store.update_job(job["id"], request_json=json.dumps(checkpoint))
     retry = batch.client.post(f"/api/jobs/{job['id']}/retry")
     assert retry.status_code == 202, retry.text
     assert wait(batch, retry.json()["id"])["batch_summary"]["completed"] == 2
-    assert calls == [first, second, first]
+    assert calls == [(first, "cpu", 3), (second, "cpu", 3), (first, "cpu", 2 if legacy_retry else 3)]
+    assert batch.client.get("/api/slides/selection").json() == {"backend": "auto", "min_stable_seconds": 4}
     assert not batch.asr and not batch.ai
     assert not any(batch.store.has_transcript(id) for id in (first, second))
 
@@ -411,11 +420,11 @@ def test_ppt_result_survives_an_ai_outage_and_is_reused_on_retry(batch, monkeypa
     ids = register_library_videos(batch, count=2)
     calls = []
 
-    def prepare(_store, video_id, *_args, **_kwargs):
+    def prepare(_store, video_id, *_args, selection, **_kwargs):
         def extract(_progress, _stop):
             calls.append(video_id)
             return {"status": "cached", "count": 1}
-        return None, extract
+        return selection, extract
 
     monkeypatch.setattr(api_main, "prepare_extraction", prepare)
     batch.outcomes.append(ApiUnavailable("测试 AI 不可用", status_code=503))
@@ -437,14 +446,14 @@ def test_combined_batch_publishes_replacement_before_ppt_and_retries_ppt_without
         batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "旧字幕")])
     calls = []
 
-    def prepare(store, video_id, *_args, **_kwargs):
+    def prepare(store, video_id, *_args, selection, **_kwargs):
         def extract(_progress, _stop):
             assert store.get_segments(video_id)[0].text == "会考，必须掌握"
             calls.append(video_id)
             if video_id == ids[0] and calls.count(video_id) == 1:
                 raise ValueError("没有稳定的 PPT 画面")
             return {"status": "completed", "count": 1}
-        return None, extract
+        return selection, extract
 
     monkeypatch.setattr(api_main, "prepare_extraction", prepare)
     response = batch.client.post("/api/batch/process", json={

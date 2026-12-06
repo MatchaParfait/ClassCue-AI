@@ -3246,7 +3246,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             key = resolve_interface_key(profile, settings)
         else:
             profile = key = None
-        slide_backend = state.get("slide_backend")
+        slide_selection = SlideSelection(**state["slide_selection"]) if state.get("extract_slides") else None
         @asr_session()
         @qwen_queue()
         @firered_queue()
@@ -3260,12 +3260,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     from classcue.slides.runtime import uses_cuda
                     from classcue.video_transcription.transcriber import unload_model
                     video = store.get_video(video_id)
-                    if video and uses_cuda(slide_backend, video["duration_ms"] or 0):
+                    if video and uses_cuda(slide_selection.backend, video["duration_ms"] or 0):
                         unload_model(options.asr_model_id)
                 _, extract = prepare_slide_task(video_id, SlideExtractionPayload(
-                    backend=slide_backend, roi=layout.get("roi") or None,
+                    roi=layout.get("roi") or None,
                     ignore_regions=layout.get("ignore_regions") or [],
-                ), store=store)
+                ), store=store, selection=slide_selection)
                 return extract(progress, stop)
 
             def judge_factory(mode):
@@ -3300,9 +3300,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                            resume_from: str | None = None, mcp_request: dict | None = None,
                            asr_confirmation: str | None = None, source_job_id: str | None = None) -> str:
         process_transcript = state.get("process_transcript", True)
-        if state.get("extract_slides") and "slide_backend" not in state:
-            from classcue.slides.runtime import selected_backend
-            state["slide_backend"] = selected_backend(DIRECTORY_PROJECT_ROOT)
+        if state.get("extract_slides") and "slide_selection" not in state:
+            if "slide_backend" in state:
+                # Batches saved before duration was configurable used a fixed two seconds.
+                state["slide_selection"] = asdict(SlideSelection(state["slide_backend"], 2))
+            else:
+                state["slide_selection"] = slide_selection_snapshot()
         selection = None
         if process_transcript:
             options = freeze_processing_options(options, restore=restore)
@@ -4020,7 +4023,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return {**options.model_dump(), **asdict(selection)}, operation
 
-    def course_slide_selection_snapshot():
+    def slide_selection_snapshot():
         from classcue.slides.runtime import load_selection
         return asdict(load_selection(DIRECTORY_PROJECT_ROOT))
 
@@ -4510,7 +4513,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         "frame_reader": course_frame_reader,
         "processing_status": course_processing_status,
         "slides": run_course_slide_step,
-        "slide_selection": course_slide_selection_snapshot,
+        "slide_selection": slide_selection_snapshot,
         "moves_sources": lambda: asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, provider.data_root()),
         "options": mcp_batch_options,
         "modes": lambda: [

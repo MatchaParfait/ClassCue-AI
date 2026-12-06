@@ -417,7 +417,8 @@ CPU 无需额外安装。GPU 环境优先共用同卷的 PyTorch 2.10.0 CUDA 包
 设备和时长保存在应用配置目录的 `slide_settings.json`，通过
 `GET/PUT /api/slides/selection` 读取和保存。PUT 可以分别更新 `backend` 或 `min_stable_seconds`，
 省略的字段保留原值，旧配置缺少时长时使用 3 秒。单视频在创建任务时读取偏好，
-课程顺序批次在创建批次时确定全部视频的设置。显式传入 `auto/cpu/cuda` 只覆盖这次单视频的设备。
+视频库批处理和课程顺序任务在创建批次时确定全部视频的设置，重试沿用原批次选项。
+升级前已创建的视频库批次重试时沿用原设备和当时固定的 2 秒门槛。显式传入 `auto/cpu/cuda` 只覆盖这次单视频的设备。
 自动回退时继续使用任务的稳定时长。
 `GET /api/slides/acceleration` 分别返回硬件检测、环境文件和实际 CUDA 运算状态，
 检查缓存 30 秒，`refresh=true` 可主动重查。无 NVIDIA 显卡及驱动时禁止准备 GPU；
