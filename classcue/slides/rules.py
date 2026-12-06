@@ -14,10 +14,8 @@ from skimage.metrics import structural_similarity
 from .features import MaskedFeature
 from .models import SlideCandidate, SlideRoi, check_stop
 
-STABLE_WINDOW_MS = 1500
 REPRESENTATIVE_TAIL_MS = 500
 PRIMARY_MIN_DURATION_MS = 10_000
-AUXILIARY_MIN_DURATION_MS = 2_000
 FEATURE_WIDTH = 320
 REFINE_WIDTH = 640
 PIXEL_THRESHOLD = 18
@@ -45,10 +43,6 @@ def extraction_parameters() -> dict[str, int | float]:
     """Include visual thresholds in the cache identity when they change."""
     return {key: value for key, value in globals().items()
             if key.isupper() and isinstance(value, (int, float))}
-
-
-def is_stable_run(duration_ms: int) -> bool:
-    return duration_ms >= max(STABLE_WINDOW_MS, AUXILIARY_MIN_DURATION_MS)
 
 
 def needs_refined_comparison(change: dict) -> bool:

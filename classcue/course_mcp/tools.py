@@ -967,6 +967,8 @@ class CourseTools:
                      "entries": [{"video_id": row["id"], "label": row["display_name"] or row["filename"],
                                   "status": "pending", "error": "", "steps": [
                                       {"name": step, "status": "pending"} for step in args.steps]} for row in rows]}
+            if "extract_slides" in args.steps:
+                state["slide_selection"] = self.batch["slide_selection"]()
             job_id = uuid4().hex
             self.jobs.submit(SEQUENCE_TYPE, None, self._sequence_operation(job_id, state),
                              request=state, job_id=job_id)
@@ -1000,7 +1002,7 @@ class CourseTools:
                                 )
                                 step["status"] = "completed" if transcript.newly_saved else "skipped"
                         else:
-                            result = self.batch["slides"](video_id, progress, should_cancel)
+                            result = self.batch["slides"](video_id, progress, should_cancel, state["slide_selection"])
                             step.update(status="skipped" if result.get("status") == "cached" else "completed",
                                         count=result.get("count", 0))
                         done += 1

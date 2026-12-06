@@ -17,6 +17,7 @@ import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, RLock
@@ -95,7 +96,7 @@ from classcue.storage.app_storage import load_data_root
 from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
 from classcue.slides.export import write_slide_pdf
-from classcue.slides.models import SlideRoi
+from classcue.slides.models import SlideRoi, SlideSelection, valid_min_stable_seconds
 from classcue.slides.read import (
     InvalidSlideRange, SlideImageNotFound, list_saved_slides, locate_slide_image, slide_metadata,
 )
@@ -486,7 +487,21 @@ class SlideExtractionPayload(BaseModel):
 
 class SlideSelectionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    backend: Literal["auto", "cpu", "cuda"]
+    backend: Literal["auto", "cpu", "cuda"] | None = None
+    min_stable_seconds: Literal[2, 3, 4] | None = None
+
+    @field_validator("min_stable_seconds", mode="before")
+    @classmethod
+    def validate_stable_duration(cls, value):
+        if not valid_min_stable_seconds(value):
+            raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
+        return value
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        if not self.model_fields_set or ("backend" in self.model_fields_set and self.backend is None):
+            raise ValueError("请选择有效的 PPT 处理设备或最短稳定时长")
+        return self
 
 
 class SlideCleanupPayload(BaseModel):
@@ -3905,12 +3920,12 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     @api.get("/api/slides/selection")
     def get_slide_selection():
-        from classcue.slides.runtime import selected_backend
-        return {"backend": selected_backend(DIRECTORY_PROJECT_ROOT)}
+        from classcue.slides.runtime import load_selection
+        return asdict(load_selection(DIRECTORY_PROJECT_ROOT))
 
     @api.put("/api/slides/selection")
     def put_slide_selection(payload: SlideSelectionPayload):
-        from classcue.slides.runtime import select_backend
+        from classcue.slides.runtime import save_selection
         with jobs._lock:
             if payload.backend == "cuda" and any(
                 row["job_type"] == "slide_cache_cleanup"
@@ -3918,10 +3933,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             ):
                 raise HTTPException(status_code=409, detail="PPT 资源正在清理，请等待完成后再选择 GPU。")
             try:
-                select_backend(payload.backend, DIRECTORY_PROJECT_ROOT)
+                selection = save_selection(DIRECTORY_PROJECT_ROOT, **payload.model_dump(exclude_unset=True))
             except (ValueError, RuntimeError, OSError) as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
-        return {"backend": payload.backend}
+        return asdict(selection)
 
     @api.post("/api/slides/acceleration/prepare", status_code=202)
     def prepare_slide_acceleration():
@@ -3983,30 +3998,34 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     request={
                         "kind": "slide_extract",
                         "video_id": video_id,
-                        "options": options.model_dump(),
+                        "options": options,
                     },
                 )
             except RuntimeError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {"job_id": job_id, "video_id": video_id, "status": "queued", "job_type": "slide_extract"}
 
-    def prepare_slide_task(video_id, options=None, *, store=None):
+    def prepare_slide_task(video_id, options=None, *, store=None, selection=None):
         options = options or SlideExtractionPayload()
         try:
-            backend, operation = prepare_extraction(
+            selection, operation = prepare_extraction(
                 store if store is not None else provider.get(),
                 video_id, DIRECTORY_PROJECT_ROOT, provider.data_root(),
                 roi=options.roi.to_roi() if options.roi is not None else None,
                 ignore_regions=tuple(region.to_roi() for region in options.ignore_regions),
-                force=options.force, backend=options.backend,
+                force=options.force, backend=options.backend, selection=selection,
                 invalidate_size_cache=lambda: status_cache.clear_sizes(slide_resource_key()),
             )
         except SlideCudaError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
-        return options.model_copy(update={"backend": backend}), operation
+        return {**options.model_dump(), **asdict(selection)}, operation
 
-    def run_course_slide_step(video_id, update, should_cancel):
-        _, operation = prepare_slide_task(video_id)
+    def course_slide_selection_snapshot():
+        from classcue.slides.runtime import load_selection
+        return asdict(load_selection(DIRECTORY_PROJECT_ROOT))
+
+    def run_course_slide_step(video_id, update, should_cancel, selection):
+        _, operation = prepare_slide_task(video_id, selection=SlideSelection(**selection))
         return operation(update, should_cancel)
 
     @api.get("/api/videos/{video_id}/slides")
@@ -4491,6 +4510,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         "frame_reader": course_frame_reader,
         "processing_status": course_processing_status,
         "slides": run_course_slide_step,
+        "slide_selection": course_slide_selection_snapshot,
         "moves_sources": lambda: asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, provider.data_root()),
         "options": mcp_batch_options,
         "modes": lambda: [

@@ -14,10 +14,13 @@ import numpy as np
 
 from . import rules
 from .features import FeatureStore
-from .models import ProgressCallback, SlideCandidate, SlideDraft, SlideExtractionResult, SlideRoi, check_stop
+from .models import (
+    DEFAULT_MIN_STABLE_SECONDS, ProgressCallback, SlideCandidate, SlideDraft, SlideExtractionResult, SlideRoi,
+    check_stop, valid_min_stable_seconds,
+)
 
 
-SAMPLE_INTERVAL_MS = 500
+SAMPLE_INTERVAL_MS = 1000
 MAX_IMAGE_EDGE = 2560
 
 
@@ -158,17 +161,26 @@ def _sample_frames(source, region, ignored, clock, should_stop, prefetch):
             stream.thread_type = "AUTO"
             stream.codec_context.thread_count = min(8, os.cpu_count() or 1)
             reformatter = VideoReformatter()
+            frame = None
+            previous_ms = 0
             for frame in container.decode(stream):
                 check_stop(cancelled)
                 timestamp = _frame_time_ms(frame, stream, clock["last_ms"] + 1)
-                clock["last_ms"] = timestamp
+                previous_ms, clock["last_ms"] = clock["last_ms"], timestamp
                 if timestamp < next_ms:
                     continue
-                next_ms = timestamp + SAMPLE_INTERVAL_MS
+                # A late frame fills the current slot without shifting later slots.
+                next_ms = (timestamp // SAMPLE_INTERVAL_MS + 1) * SAMPLE_INTERVAL_MS
                 rgb = reformatter.reformat(frame, format="rgb24").to_ndarray()
                 rgb = np.ascontiguousarray(rgb[region.y:region.y + int(region.height),
                                                region.x:region.x + int(region.width)])
                 yield timestamp, rgb, rules.frame_feature(rgb, region, ignored, rules.FEATURE_WIDTH, include_edges=False)
+            if frame is not None:
+                # The container duration can include an audio-only tail.
+                # Finish at the last video frame's display end instead.
+                frame_duration = (round(frame.duration * frame.time_base * 1000)
+                                  if frame.duration and frame.time_base else clock["last_ms"] - previous_ms)
+                clock["end_ms"] = clock["last_ms"] + max(1, frame_duration)
 
     if not prefetch:
         yield from prepare()
@@ -215,8 +227,12 @@ def extract_slides(
     source: Path, staging_directory: Path, source_content_hash: str, *,
     roi: SlideRoi | None = None, ignore_regions: tuple[SlideRoi, ...] = (),
     progress: ProgressCallback | None = None, should_stop: Callable[[], bool] | None = None,
+    min_stable_seconds: int = DEFAULT_MIN_STABLE_SECONDS,
     compare=None, prefetch: bool = False,
 ) -> SlideExtractionResult:
+    if not valid_min_stable_seconds(min_stable_seconds):
+        raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
+    min_stable_ms = min_stable_seconds * 1000
     source = source.expanduser().resolve()
     staging_directory.mkdir(parents=True, exist_ok=True)
     _, _, duration, region, ignored = video_metadata(source, roi, ignore_regions)
@@ -230,13 +246,13 @@ def extract_slides(
     anchor_rgb = None
     refined_anchor = None
     run_start = 0
-    clock = {"last_ms": 0}
+    clock = {"last_ms": 0, "end_ms": 0}
     last_progress = -float("inf")
     tail_rgb = latest_rgb = None
     tail_ms = latest_ms = 0
 
     def finish_run(end: int) -> None:
-        if latest_rgb is not None and rules.is_stable_run(end - run_start):
+        if latest_rgb is not None and end - run_start >= min_stable_ms:
             collector.accept(run_start, end, tail_ms, tail_rgb)
 
     samples = _sample_frames(source, region, ignored, clock, should_stop, prefetch)
@@ -271,7 +287,7 @@ def extract_slides(
         samples.close()
     try:
         check_stop(should_stop)
-        end = duration or max(clock["last_ms"] + 1, latest_ms + SAMPLE_INTERVAL_MS)
+        end = clock["end_ms"]
         finish_run(end)
         collector.flush(end)
         used = {slide.image_path for slide in collector.slides}

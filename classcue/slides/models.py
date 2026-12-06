@@ -11,8 +11,19 @@ from typing import Callable
 from classcue.video_processing.control import ProcessingCancelled
 
 
-SLIDE_EXTRACTION_VERSION = "slide-v4-overlay-aware-preferred"
+SLIDE_EXTRACTION_VERSION = "slide-v5-stable-duration"
+DEFAULT_MIN_STABLE_SECONDS = 3
 ProgressCallback = Callable[[float, str, str | None], None]
+
+
+def valid_min_stable_seconds(value: object) -> bool:
+    return type(value) is int and value in (2, 3, 4)
+
+
+@dataclass(frozen=True)
+class SlideSelection:
+    backend: str = "auto"
+    min_stable_seconds: int = DEFAULT_MIN_STABLE_SECONDS
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 import hashlib
 import json
@@ -16,7 +17,10 @@ from classcue.storage import directories as asr_storage
 from classcue.video_processing.control import ProcessingCancelled
 
 from . import extractor, models, rules, runtime
-from .models import ProgressCallback, SlideDraft, SlideExtractionResult, SlideRoi, check_stop
+from .models import (
+    DEFAULT_MIN_STABLE_SECONDS, ProgressCallback, SlideDraft, SlideExtractionResult, SlideRoi, SlideSelection,
+    check_stop, valid_min_stable_seconds,
+)
 
 
 def _slide_row_payload(result: SlideExtractionResult, slide: SlideDraft, image_path: str) -> dict:
@@ -36,10 +40,11 @@ def _slide_row_payload(result: SlideExtractionResult, slide: SlideDraft, image_p
     }
 
 
-def _parameters() -> dict:
+def _parameters(min_stable_seconds: int) -> dict:
     return {
         **rules.extraction_parameters(),
         "SAMPLE_INTERVAL_MS": extractor.SAMPLE_INTERVAL_MS,
+        "MIN_STABLE_SECONDS": min_stable_seconds,
         "MAX_IMAGE_EDGE": extractor.MAX_IMAGE_EDGE,
         "SLIDE_EXTRACTION_VERSION": models.SLIDE_EXTRACTION_VERSION,
     }
@@ -48,11 +53,12 @@ def _parameters() -> dict:
 def extraction_identity(
     source_content_hash: str, width: int, height: int, duration_ms: int, roi: SlideRoi,
     *, ignore_regions: tuple[SlideRoi, ...] = (), source_stat: tuple[int, int] = (0, 0),
+    min_stable_seconds: int = DEFAULT_MIN_STABLE_SECONDS,
 ) -> str:
     payload = dict(content_hash=source_content_hash, width=width, height=height,
                    duration_ms=duration_ms, roi=roi.as_dict(),
                    ignore_regions=[r.as_dict() for r in ignore_regions],
-                   source_stat=source_stat, parameters=_parameters())
+                   source_stat=source_stat, parameters=_parameters(min_stable_seconds))
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -60,12 +66,18 @@ def extract_and_store_slides(
     store, video_id: int, slide_root: Path, *, roi: SlideRoi | None = None,
     ignore_regions: tuple[SlideRoi, ...] = (), force: bool = False,
     progress: ProgressCallback | None = None, should_stop: Callable[[], bool] | None = None,
-    backend: str | None = None,
+    backend: str | None = None, min_stable_seconds: int | None = None,
 ) -> dict:
-    if backend is None:
-        backend = runtime.selected_backend()
+    if backend is None or min_stable_seconds is None:
+        selection = runtime.load_selection()
+        if backend is None:
+            backend = selection.backend
+        if min_stable_seconds is None:
+            min_stable_seconds = selection.min_stable_seconds
     if backend not in {"auto", "cpu", "cuda"}:
         raise ValueError("无效的 PPT 处理设备")
+    if not valid_min_stable_seconds(min_stable_seconds):
+        raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
     video = store.get_video(video_id)
     if video is None:
         raise ValueError("视频记录不存在")
@@ -76,7 +88,8 @@ def extract_and_store_slides(
     stat = source.stat()
     source_hash = str(video["content_hash"])
     identity = extraction_identity(source_hash, width, height, duration, region,
-                                   ignore_regions=ignored, source_stat=(stat.st_size, stat.st_mtime_ns))
+                                   ignore_regions=ignored, source_stat=(stat.st_size, stat.st_mtime_ns),
+                                   min_stable_seconds=min_stable_seconds)
     old_rows = store.list_slides(video_id, include_auxiliary=True)
     if not force and old_rows and all(
         row["cache_identity"] == identity and (slide_root / row["image_path"]).is_file()
@@ -92,11 +105,12 @@ def extract_and_store_slides(
     try:
         result = runtime.extract_with_backend(
             source, staging, source_hash, duration_ms=duration, backend=backend,
+            min_stable_seconds=min_stable_seconds,
             roi=region, ignore_regions=ignored, progress=progress, should_stop=should_stop,
         )
         check_stop(should_stop)
         if not result.slides:
-            raise ValueError("未找到持续至少 2 秒的稳定 PPT 画面，已有截图未替换")
+            raise ValueError(f"未找到持续至少 {min_stable_seconds} 秒的稳定 PPT 画面，已有截图未替换")
         after = source.stat()
         if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
             raise ValueError("视频文件在提取过程中发生变化，请重试")
@@ -132,29 +146,31 @@ def extract_and_store_slides(
 def prepare_extraction(
     store, video_id: int, project_root: Path, data_root: Path, *, roi: SlideRoi | None = None,
     ignore_regions: tuple[SlideRoi, ...] = (), force: bool = False, backend: str | None = None,
-    invalidate_size_cache: Callable[[], None],
+    selection: SlideSelection | None = None, invalidate_size_cache: Callable[[], None],
 ):
-    """Freeze the device and library for an extraction task before it runs."""
-    if backend is None:
-        backend = runtime.selected_backend(project_root)
-    if backend == "cuda":
+    """Freeze the device, minimum stable duration, and library for a task."""
+    selection = selection or runtime.load_selection(project_root)
+    if backend is not None:
+        selection = replace(selection, backend=backend)
+    if selection.backend == "cuda":
         runtime.require_cuda()
     slide_root = asr_storage.slide_directory(project_root, data_root)
-    return backend, partial(
+    return selection, partial(
         _run_extraction, store, video_id, slide_root, roi=roi, ignore_regions=ignore_regions,
-        force=force, backend=backend, invalidate_size_cache=invalidate_size_cache,
+        force=force, selection=selection, invalidate_size_cache=invalidate_size_cache,
     )
 
 
 def _run_extraction(
     store, video_id: int, slide_root: Path, progress: ProgressCallback, should_stop: Callable[[], bool], *,
-    roi: SlideRoi | None, ignore_regions: tuple[SlideRoi, ...], force: bool, backend: str,
+    roi: SlideRoi | None, ignore_regions: tuple[SlideRoi, ...], force: bool, selection: SlideSelection,
     invalidate_size_cache: Callable[[], None],
 ) -> dict:
     try:
         result = extract_and_store_slides(
             store, video_id, slide_root, roi=roi, ignore_regions=ignore_regions,
-            force=force, progress=progress, should_stop=should_stop, backend=backend,
+            force=force, progress=progress, should_stop=should_stop, backend=selection.backend,
+            min_stable_seconds=selection.min_stable_seconds,
         )
     finally:
         invalidate_size_cache()

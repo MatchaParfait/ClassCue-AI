@@ -26,13 +26,17 @@ const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("b
 const device = (value: api.SlideBackend) =>
   host.querySelector<HTMLInputElement>(`input[name="ppt-default-device"][value="${value}"]`)!;
 const chooseDevice = (value: api.SlideBackend) => act(() => device(value).click());
+const duration = (value: api.SlideStableDuration) =>
+  host.querySelector<HTMLInputElement>(`input[name="ppt-stable-duration"][value="${value}"]`)!;
 
 beforeEach(() => {
   vi.resetAllMocks();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.mocked(api.getSlideResources).mockResolvedValue(resources);
-  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "cpu" });
-  vi.mocked(api.saveSlideSelection).mockImplementation(async backend => ({ backend }));
+  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "cpu", min_stable_seconds: 3 });
+  vi.mocked(api.saveSlideSelection).mockImplementation(async changes => (
+    { backend: "cpu", min_stable_seconds: 3, ...changes }
+  ));
   vi.mocked(api.prepareSlideAcceleration).mockResolvedValue({ job_id: "prepare" });
   vi.mocked(api.clearSlideResources).mockResolvedValue({ job_id: "clear", job_type: "slide_cache_cleanup" });
   vi.mocked(getJob).mockResolvedValue({ id: "prepare", status: "running", job_type: "slide_prepare",
@@ -62,7 +66,7 @@ it("shows only GPU resources and caches while keeping the CPU device option", as
     .toEqual(["GPU（CUDA）", "PPT 下载与计算缓存"]);
   expect(host.textContent).not.toContain("无额外占用");
   expect(host.textContent).toContain("安装成功后自动清理安装包");
-  expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+  expect(host.querySelectorAll('input[name="ppt-default-device"]')).toHaveLength(3);
   expect(host.querySelector("select")).toBeNull();
   expect(device("cpu").checked).toBe(true);
   expect(api.prepareSlideAcceleration).not.toHaveBeenCalled();
@@ -74,9 +78,9 @@ it("persists device selection independently of preparation", async () => {
   await mount();
   chooseDevice("cuda");
   expect(device("cuda").checked).toBe(true);
-  expect(device("cpu").disabled).toBe(true);
+  expect(device("cpu").getAttribute("aria-disabled")).toBe("true");
   await settle();
-  expect(api.saveSlideSelection).toHaveBeenCalledWith("cuda", expect.anything());
+  expect(api.saveSlideSelection).toHaveBeenCalledWith({ backend: "cuda" }, expect.anything());
   expect(device("cuda").checked).toBe(true);
   expect(device("cpu").checked).toBe(false);
   expect(host.textContent).toContain("默认设备已保存");
@@ -85,9 +89,38 @@ it("persists device selection independently of preparation", async () => {
   expect(api.prepareSlideAcceleration).not.toHaveBeenCalled();
 });
 
+it("shows the duration options in order and saves only that preference while tasks are active", async () => {
+  vi.mocked(api.getSlideResources).mockResolvedValue({ ...resources, busy: true });
+  await mount();
+  expect([...host.querySelectorAll<HTMLInputElement>('input[name="ppt-stable-duration"]')].map(input => input.value))
+    .toEqual(["2", "3", "4"]);
+  expect(duration(3).checked).toBe(true);
+  expect(device("cpu").disabled).toBe(true);
+  act(() => duration(4).click());
+  await settle();
+  expect(api.saveSlideSelection).toHaveBeenCalledWith({ min_stable_seconds: 4 }, expect.anything());
+  expect(duration(4).checked).toBe(true);
+  expect(device("cpu").checked).toBe(true);
+  expect(host.textContent).toContain("最短稳定时长已保存");
+});
+
+it("restores the saved duration after a failed change", async () => {
+  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "auto", min_stable_seconds: 4 });
+  vi.mocked(api.saveSlideSelection).mockRejectedValue(new Error("暂时不可用"));
+  await mount();
+  duration(2).focus();
+  act(() => duration(2).click());
+  expect(document.activeElement).toBe(duration(2));
+  expect(duration(2).disabled).toBe(false);
+  await settle();
+  expect(duration(4).checked).toBe(true);
+  expect(document.activeElement).toBe(duration(2));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("最短稳定时长保存失败");
+});
+
 it("can slim an existing GPU environment while CUDA remains selected", async () => {
   vi.mocked(api.getSlideResources).mockResolvedValue({ ...resources, ready: true, runtime_trim_available: true });
-  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "cuda" });
+  vi.mocked(api.getSlideSelection).mockResolvedValue({ backend: "cuda", min_stable_seconds: 3 });
   await mount();
   act(() => button("精简 GPU 环境").click());
   await settle();
@@ -126,7 +159,8 @@ it("starts a cancellable installation with shared preparation telemetry", async 
   expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("50");
   expect(onJob).toHaveBeenCalledWith("prepare");
   expect(button("清理 PPT GPU 环境及缓存").disabled).toBe(true);
-  expect([...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(input => input.disabled)).toBe(true);
+  expect([...host.querySelectorAll<HTMLInputElement>('input[name="ppt-default-device"]')].every(input => input.disabled)).toBe(true);
+  expect(duration(3).disabled).toBe(false);
   act(() => button("停止准备").click()); await settle();
   expect(cancelJob).toHaveBeenCalledWith("prepare");
 });

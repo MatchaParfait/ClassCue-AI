@@ -21,11 +21,11 @@ def isolate_device_state(tmp_path, monkeypatch):
     runtime.invalidate_status()
 
 
-def arguments(tmp_path, backend="auto", duration=3_600_000):
+def arguments(tmp_path, backend="auto", duration=3_600_000, min_stable_seconds=3):
     return dict(source=tmp_path / "source.mp4", staging=tmp_path / "generation",
                 source_hash="a" * 64, duration_ms=duration, backend=backend,
                 roi=extractor.SlideRoi(0, 0, 320, 180), ignore_regions=(),
-                progress=None, should_stop=None)
+                min_stable_seconds=min_stable_seconds, progress=None, should_stop=None)
 
 
 @pytest.fixture
@@ -445,15 +445,17 @@ def test_auto_preserves_cpu_without_preparing_or_downloading(tmp_path, selection
     assert calls == ["cpu"]
 
 
-def test_cuda_failure_falls_back_once_and_auto_observes_cooldown(tmp_path, selection):
+def test_cuda_failure_falls_back_once_and_auto_observes_cooldown(tmp_path, selection, monkeypatch):
     worker, calls, _ = selection
-    def fail(*a, **kw):
-        calls.append("cuda")
+    def fail(*_args, min_stable_seconds, **_kwargs):
+        calls.append(("cuda", min_stable_seconds))
         raise runtime.SlideCudaError("synthetic CUDA failure")
     worker.extract = fail
-    runtime.extract_with_backend(**arguments(tmp_path))
-    runtime.extract_with_backend(**arguments(tmp_path))
-    assert calls == ["cuda", "cpu", "cpu"]
+    monkeypatch.setattr(extractor, "extract_slides",
+                        lambda *_args, min_stable_seconds, **_kwargs: calls.append(("cpu", min_stable_seconds)))
+    runtime.extract_with_backend(**arguments(tmp_path, min_stable_seconds=4))
+    runtime.extract_with_backend(**arguments(tmp_path, min_stable_seconds=2))
+    assert calls == [("cuda", 4), ("cpu", 4), ("cpu", 2)]
     with pytest.raises(runtime.SlideCudaError):
         runtime.extract_with_backend(**arguments(tmp_path, backend="cuda"))
 
@@ -530,7 +532,7 @@ def test_invalid_saved_selection_uses_auto_without_changing_files(tmp_path, save
 def test_selection_persists_without_installing_dependencies(monkeypatch):
     monkeypatch.setattr(runtime, "install_runtime", lambda *_: pytest.fail("selection must not install"))
     runtime.select_backend("cpu")
-    assert json.loads(runtime.selection_path().read_text()) == {"backend": "cpu"}
+    assert json.loads(runtime.selection_path().read_text()) == {"backend": "cpu", "min_stable_seconds": 3}
     assert runtime.selected_backend() == "cpu"
     runtime.select_backend("auto")
     assert runtime.selected_backend() == "auto"
@@ -649,7 +651,8 @@ def test_cancelled_worker_is_closed_before_result_can_be_published(tmp_path, mon
     values = arguments(tmp_path)
     with pytest.raises(ProcessingCancelled):
         worker.extract(values["source"], values["staging"], values["source_hash"],
-                       roi=values["roi"], ignore_regions=(), progress=None, should_stop=lambda: True)
+                       roi=values["roi"], ignore_regions=(), min_stable_seconds=3,
+                       progress=None, should_stop=lambda: True)
     assert closed == [True]
 
 
@@ -762,7 +765,8 @@ def test_malformed_worker_results_close_worker_and_allow_auto_fallback(tmp_path,
     values = arguments(tmp_path)
     with pytest.raises(runtime.SlideCudaError):
         worker.extract(values["source"], values["staging"], values["source_hash"],
-                       roi=values["roi"], ignore_regions=(), progress=lambda *_: None, should_stop=None)
+                       roi=values["roi"], ignore_regions=(), min_stable_seconds=3,
+                       progress=lambda *_: None, should_stop=None)
     assert closed == [True]
 
 
@@ -1027,12 +1031,21 @@ def test_selection_api_survives_app_recreation_and_blocks_unavailable_gpu(tmp_pa
     monkeypatch.setattr(api_main.asr_storage, "slide_directory", lambda *_: root)
     selected = []
     def extract(*args, **kwargs):
-        selected.append(kwargs["backend"])
+        selected.append((kwargs["backend"], kwargs["min_stable_seconds"]))
         return {"committed": True}
     monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
     with TestClient(api_main.create_app(store)) as client:
-        assert client.get("/api/slides/selection").json() == {"backend": "auto"}
-        assert client.put("/api/slides/selection", json={"backend": "cpu"}).json() == {"backend": "cpu"}
+        path = "/api/slides/selection"
+        assert client.get(path).json() == {"backend": "auto", "min_stable_seconds": 3}
+        runtime.selection_path().write_text('{"backend":"cpu"}', encoding="utf-8")
+        assert client.get(path).json() == {"backend": "cpu", "min_stable_seconds": 3}
+        assert client.put(path, json={"min_stable_seconds": 4}).json() == {"backend": "cpu", "min_stable_seconds": 4}
+        assert client.put(path, json={"backend": "auto"}).json() == {"backend": "auto", "min_stable_seconds": 4}
+        assert client.put(path, json={"backend": "cpu"}).json() == {"backend": "cpu", "min_stable_seconds": 4}
+        for invalid in (1, 5, 2.0, 2.5, "3", True, None):
+            assert client.put(path, json={"min_stable_seconds": invalid}).status_code == 422
+        for invalid in ({}, {"backend": None}, {"sample_interval_ms": 500}):
+            assert client.put(path, json=invalid).status_code == 422
         assert client.put("/api/slides/selection", json={"backend": "invalid"}).status_code == 422
         assert client.put("/api/slides/selection", json={"backend": "cuda"}).status_code == 400
         assert client.post("/api/slides/acceleration/prepare").status_code == 400
@@ -1040,25 +1053,45 @@ def test_selection_api_survives_app_recreation_and_blocks_unavailable_gpu(tmp_pa
                            json={"backend": "cuda"}).status_code == 400
     application = api_main.create_app(store)
     with TestClient(application) as client:
-        assert client.get("/api/slides/selection").json() == {"backend": "cpu"}
+        assert client.get("/api/slides/selection").json() == {"backend": "cpu", "min_stable_seconds": 4}
         response = client.post(f"/api/videos/{video_id}/slides/extract", json={})
         assert response.status_code == 202
-        for _ in range(100):
-            job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
-            if job["status"] in {"completed", "failed"}:
-                assert job["status"] == "completed", job
-                break
-            time.sleep(.02)
-        assert selected == ["cpu"]
-        application.state.course_batch_tools["slides"](video_id, lambda *_: None, lambda: False)
-        assert selected == ["cpu", "cpu"]
+        assert wait_slide_job(client, response.json()["job_id"])["status"] == "completed"
+        assert selected == [("cpu", 4)]
         response = client.post(f"/api/videos/{video_id}/slides/extract", json={"backend": "auto"})
         assert response.status_code == 202
-        for _ in range(100):
-            job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
-            if job["status"] in {"completed", "failed"}:
-                assert job["status"] == "completed", job
-                break
-            time.sleep(.02)
-        assert selected == ["cpu", "cpu", "auto"]
-        assert client.get("/api/slides/selection").json() == {"backend": "cpu"}
+        assert wait_slide_job(client, response.json()["job_id"])["status"] == "completed"
+        assert selected == [("cpu", 4), ("auto", 4)]
+        assert client.get("/api/slides/selection").json() == {"backend": "cpu", "min_stable_seconds": 4}
+
+
+def test_single_task_keeps_settings_submitted_before_operation_runs(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+
+    _, store, video_id, root = registered_video(tmp_path)
+    monkeypatch.setattr(api_main, "DIRECTORY_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(api_main.asr_storage, "slide_directory", lambda *_: root)
+    app = api_main.create_app(store)
+    submitted, extracted = [], []
+
+    def hold(kind, target_id, operation, *, request):
+        assert (kind, target_id) == ("slide_extract", video_id)
+        submitted.append((operation, request["options"]))
+        return "held"
+
+    def extract(*_args, backend, min_stable_seconds, **_kwargs):
+        extracted.append((backend, min_stable_seconds))
+        return {"committed": True}
+
+    monkeypatch.setattr(app.state.jobs, "submit", hold)
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
+    with TestClient(app) as client:
+        assert client.put("/api/slides/selection", json={"backend": "cpu", "min_stable_seconds": 2}).status_code == 200
+        assert client.post(f"/api/videos/{video_id}/slides/extract").status_code == 202
+        assert client.put("/api/slides/selection", json={"backend": "auto", "min_stable_seconds": 4}).status_code == 200
+        assert client.post(f"/api/videos/{video_id}/slides/extract").status_code == 202
+        for operation, options in submitted:
+            operation(lambda *_: None, lambda: False)
+            assert extracted[-1] == (options["backend"], options["min_stable_seconds"])
+    assert extracted == [("cpu", 2), ("auto", 4)]

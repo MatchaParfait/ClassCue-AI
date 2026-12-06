@@ -100,7 +100,7 @@ it("opens PPT device, installation and cache management as a separate settings c
     runtime_size_bytes: 0, download_cache_size_bytes: 0, busy: false,
     active_job_id: null, active_job_kind: null,
   });
-  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu" });
+  vi.mocked(slideApi.getSlideSelection).mockResolvedValue({ backend: "cpu", min_stable_seconds: 3 });
   const page = mountSettings("/settings?section=slides");
   try {
     await waitFor(() => expect(slideApi.getSlideResources).toHaveBeenCalled());

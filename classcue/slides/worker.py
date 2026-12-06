@@ -88,6 +88,7 @@ def main():
                 Path(command["source"]), Path(command["staging"]), command["source_hash"],
                 roi=SlideRoi(**command["roi"]),
                 ignore_regions=tuple(SlideRoi(**r) for r in command["ignore_regions"]),
+                min_stable_seconds=command["min_stable_seconds"],
                 should_stop=stopped.is_set,
                 progress=lambda value, message, stage=None: emit(
                     {"event": "progress", "value": value, "message": message, "stage": stage}),
