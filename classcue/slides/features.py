@@ -11,6 +11,10 @@ import tempfile
 import numpy as np
 
 
+def feature_bytes(feature):
+    return sum(array.nbytes for array in feature.values())
+
+
 class FeatureReference(Mapping):
     def __init__(self, store, key):
         self.store, self.key = store, key
@@ -26,12 +30,13 @@ class FeatureReference(Mapping):
 
 
 class FeatureStore:
-    def __init__(self, directory):
-        self.root = Path(directory).resolve()
+    def __init__(self, directory, *, memory_budget_bytes):
         self.temporary = tempfile.TemporaryDirectory(
-            prefix="features-", dir=self.root, ignore_cleanup_errors=True)
+            prefix="features-", dir=Path(directory).resolve())
         self.directory = Path(self.temporary.name)
+        self.memory_budget_bytes = memory_budget_bytes
         self.recent = OrderedDict()
+        self.recent_bytes = 0
         self.references = {}
 
     def store(self, feature):
@@ -39,7 +44,7 @@ class FeatureStore:
         for name in ("rgb", "gray", "edges", "valid"):
             value = feature[name]
             digest.update(repr((name, value.shape, value.dtype.str)).encode())
-            digest.update(value.tobytes())
+            digest.update(memoryview(value) if value.flags.c_contiguous else value.tobytes())
         key = digest.hexdigest()
         if key not in self.references:
             np.savez_compressed(self.directory / f"{key}.npz", **feature)
@@ -48,28 +53,33 @@ class FeatureStore:
         return self.references[key]
 
     def _remember(self, key, feature):
+        if key in self.recent:
+            self.recent.move_to_end(key)
+            return
+        size = feature_bytes(feature)
+        # A single large feature can still be read losslessly without keeping
+        # it in the cache after the caller is done with it.
+        if size > self.memory_budget_bytes:
+            return
+        while self.recent and (len(self.recent) >= 16 or
+                               self.recent_bytes + size > self.memory_budget_bytes):
+            _, removed = self.recent.popitem(last=False)
+            self.recent_bytes -= feature_bytes(removed)
         self.recent[key] = feature
-        self.recent.move_to_end(key)
-        while len(self.recent) > 16:
-            self.recent.popitem(last=False)
+        self.recent_bytes += size
 
     def read(self, key):
-        if key not in self.recent:
-            with np.load(self.directory / f"{key}.npz", allow_pickle=False) as archive:
-                self._remember(key, {name: archive[name] for name in archive.files})
-        self.recent.move_to_end(key)
-        return self.recent[key]
-
-    def clear(self):
-        self.recent.clear()
-        self.references.clear()
-        if self.directory.resolve().parent != self.root:
-            raise ValueError("Invalid PPT scratch directory")
-        for path in self.directory.glob("*.npz"):
-            path.unlink()
+        if key in self.recent:
+            self.recent.move_to_end(key)
+            return self.recent[key]
+        with np.load(self.directory / f"{key}.npz", allow_pickle=False) as archive:
+            feature = {name: archive[name] for name in archive.files}
+        self._remember(key, feature)
+        return feature
 
     def close(self):
         self.recent.clear()
+        self.recent_bytes = 0
         self.references.clear()
         self.temporary.cleanup()
 

@@ -1,6 +1,9 @@
 import json
 from contextlib import contextmanager
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
+import sys
 import time
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -704,49 +707,130 @@ def test_exited_worker_is_reaped_before_starting_a_replacement(monkeypatch):
     assert closed == [True]
 
 
-def test_long_page_offloads_features_and_preserves_every_timed_state(tmp_path):
+def test_page_feature_budget_preserves_timed_states_and_resets_on_page_change(tmp_path):
     import cv2
     import numpy as np
     from classcue.slides.features import FeatureReference
 
-    collector = extractor._PageCollector(tmp_path, extractor.SlideRoi(0, 0, 320, 180), ())
+    samples = tmp_path / "memory", tmp_path / "scratch"
+    for path in samples:
+        path.mkdir()
+    roi = extractor.SlideRoi(0, 0, 320, 180)
+    exact_twenty_features = 20 * 320 * 180 * 6
+    memory = extractor._PageCollector(samples[0], roi, ())
+    scratch = extractor._PageCollector(samples[1], roi, (), feature_budget_bytes=exact_twenty_features)
     try:
-        for index in range(40):
+        for index in range(24):
             image = np.full((180, 320, 3), 245, np.uint8)
             cv2.putText(image, f"Formula {index}", (20, 90), cv2.FONT_HERSHEY_SIMPLEX, .7, (20, 20, 20), 2)
-            collector.accept(index * 3000, (index + 1) * 3000, index * 3000 + 2500, image)
-        assert collector.feature_store is not None
-        assert len(collector.feature_store.recent) <= 16
-        assert all(isinstance(item.feature, FeatureReference) for item in collector.candidates)
-        collector.flush(120_000)
-        assert len(collector.slides) == 40
-        assert collector.slides[-1].end_ms == 120_000
+            for collector in (memory, scratch):
+                start = index * 3000
+                collector.accept(start, start + 2500, start + 2000, image)
+                collector.accept(start + 2500, start + 3000, start + 2750, image)
+            if index < 20:
+                assert not list(samples[1].glob("features-*"))
+        assert not list(samples[0].glob("features-*"))
+        store = scratch.feature_store
+        assert store is not None
+        assert store.recent_bytes <= exact_twenty_features
+        assert all(isinstance(item.feature, FeatureReference) for item in scratch.candidates)
+        assert len(list(store.directory.glob("*.npz"))) == 24
+
+        next_page = np.full((180, 320, 3), (235, 30, 45), np.uint8)
+        for collector in (memory, scratch):
+            collector.accept(72_000, 75_000, 74_500, next_page)
+            assert len(collector.candidates) == 1
+            assert not isinstance(collector.candidates[0].feature, FeatureReference)
+            collector.flush(75_000)
+            assert [slide.start_ms for slide in collector.slides] == list(range(0, 75_000, 3000))
+            assert [slide.visible_until_ms for slide in collector.slides] == list(range(3000, 75_001, 3000))
+        assert [replace(slide, image_path=Path(slide.image_path.name)) for slide in memory.slides] == [
+            replace(slide, image_path=Path(slide.image_path.name)) for slide in scratch.slides
+        ]
+        assert not store.directory.exists()
+        assert not store.recent
     finally:
-        collector.close()
-    assert not list(tmp_path.glob("features-*"))
+        memory.close()
+        scratch.close()
 
 
 def test_scratch_feature_eviction_is_lossless(tmp_path):
     import numpy as np
     from classcue.slides.features import FeatureStore
 
-    store = FeatureStore(tmp_path)
-    values = []
+    def build(index, width=8):
+        return {
+            "rgb": np.full((8, width, 3), index, np.uint8),
+            "gray": np.full((8, width), index, np.uint8),
+            "edges": np.full((8, width), index % 2, bool),
+            "valid": np.ones((8, width), bool),
+        }
+
+    store = FeatureStore(tmp_path, memory_budget_bytes=2 * 8 * 8 * 6)
     try:
-        for index in range(20):
-            feature = {
-                "rgb": np.full((8, 8, 3), index, np.uint8),
-                "gray": np.full((8, 8), index, np.uint8),
-                "edges": np.full((8, 8), index % 2, bool),
-                "valid": np.ones((8, 8), bool),
-            }
-            values.append((store.store(feature), feature))
-        assert len(store.recent) == 16
-        for reference, expected in values:
+        inputs = [build(0), build(1, width=12), build(2, width=20)]
+        references = [store.store(item) for item in inputs]
+        assert references[0].key not in store.recent
+        assert references[1].key in store.recent
+        assert references[2].key not in store.recent
+        assert store.store(build(0)) is references[0]
+        assert len(list(store.directory.glob("*.npz"))) == len(references)
+        for reference, expected in zip(references, inputs):
             for name in expected:
                 np.testing.assert_array_equal(reference[name], expected[name])
+                assert reference[name].dtype == expected[name].dtype
+        assert references[2].key not in store.recent
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("failure", [ProcessingCancelled, OSError])
+def test_partial_feature_spill_is_cleaned_if_extraction_stops(tmp_path, monkeypatch, failure):
+    from classcue.slides.features import FeatureStore
+
+    source = tmp_path / "source.mkv"
+    make_slide_video(source, [(color, 3) for color in ((15, 25, 240), (50, 220, 10), (230, 60, 25))],
+                     width=16, height=16, rate=2)
+    monkeypatch.setattr(extractor.rules, "same_page", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(extractor, "_PageCollector",
+                        partial(extractor._PageCollector, feature_budget_bytes=2 * 16 * 16 * 6))
+    write = FeatureStore.store
+    written = []
+    stopped = Event()
+
+    def store_feature(store, feature):
+        if failure is OSError:
+            (store.directory / "partial.npz").write_bytes(b"interrupted write")
+            raise OSError("synthetic scratch write failure")
+        reference = write(store, feature)
+        written.append(reference.key)
+        stopped.set()
+        return reference
+
+    monkeypatch.setattr(FeatureStore, "store", store_feature)
+    staging = tmp_path / "generation"
+    with pytest.raises(failure):
+        extractor.extract_slides(source, staging, "a" * 64, should_stop=stopped.is_set, prefetch=True)
+    assert len(written) == (1 if failure is ProcessingCancelled else 0)
+    assert not list(staging.glob("features-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows prevents deletion without file share")
+def test_locked_scratch_cannot_be_published_and_cleanup_can_be_retried(tmp_path):
+    import numpy as np
+
+    roi = extractor.SlideRoi(0, 0, 16, 16)
+    collector = extractor._PageCollector(tmp_path, roi, (), feature_budget_bytes=0)
+    try:
+        collector.accept(0, 3000, 2000, np.full((16, 16, 3), 245, np.uint8))
+        scratch = collector.feature_store.directory
+        with next(scratch.glob("*.npz")).open("rb"):
+            with pytest.raises(PermissionError):
+                collector.flush(3000)
+        assert scratch.exists()
+    finally:
+        collector.close()
+    assert not scratch.exists()
 
 
 @pytest.mark.parametrize("event", [
