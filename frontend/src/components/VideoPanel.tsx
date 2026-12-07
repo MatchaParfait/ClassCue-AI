@@ -143,6 +143,7 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const frameRef = useRef<HTMLDivElement>(null);
   const controlsIdleTimer = useRef<number>();
   const controlsPointer = useRef<number>();
+  const controlsPointerOutside = useRef(false);
   const [controlsIdle, setControlsIdle] = useState(false);
   const subtitleSettingsRef = useRef<HTMLDivElement>(null);
   const subtitleSettingsButtonRef = useRef<HTMLButtonElement>(null);
@@ -186,25 +187,33 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const clipMaxMs = Math.floor(Math.min(video.duration_ms, duration * 1000));
   const visiblePlaybackError = playbackError ?? (usePrimaryAudio ? primaryAudioError : null)
     ?? (gainUnavailable ? "暂时无法放大音量，已恢复到 100%。" : null);
-  const controlsCanHide = playing && !switching && !clipRange && !longPressing;
+  const controlsCanHide = !switching && !clipRange && !longPressing;
   const showControls = useCallback(() => {
     window.clearTimeout(controlsIdleTimer.current);
     setControlsIdle(false);
-    if (controlsCanHide && controlsPointer.current === undefined) {
+    if (playing && controlsCanHide && controlsPointer.current === undefined) {
       controlsIdleTimer.current = window.setTimeout(() => setControlsIdle(true), CONTROLS_IDLE_MS);
     }
-  }, [controlsCanHide]);
+  }, [playing, controlsCanHide]);
+  const syncControls = useCallback(() => {
+    if (!playing && controlsCanHide && controlsPointerOutside.current && controlsPointer.current === undefined) {
+      window.clearTimeout(controlsIdleTimer.current);
+      setControlsIdle(true);
+    } else {
+      showControls();
+    }
+  }, [playing, controlsCanHide, showControls]);
 
   useEffect(() => {
-    showControls();
+    syncControls();
     const release = (event: PointerEvent) => {
       if (event.pointerId !== controlsPointer.current) return;
       controlsPointer.current = undefined;
-      showControls();
+      syncControls();
     };
     const clearPointer = () => {
       controlsPointer.current = undefined;
-      showControls();
+      syncControls();
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
@@ -215,7 +224,7 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
       window.removeEventListener("pointercancel", release);
       window.removeEventListener("blur", clearPointer);
     };
-  }, [showControls]);
+  }, [syncControls]);
 
   const publishTime = (time: number) => {
     lastPrimaryTime.current = time;
@@ -740,7 +749,16 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
       </div>
       <div ref={frameRef} className="video-frame" tabIndex={0} aria-label="视频播放器"
         data-controls-idle={controlsCanHide && controlsIdle ? "" : undefined}
-        onPointerEnter={event => { if (event.pointerType !== "touch") showControls(); }}
+        onPointerEnter={event => {
+          if (event.pointerType === "touch") return;
+          controlsPointerOutside.current = false;
+          showControls();
+        }}
+        onPointerLeave={event => {
+          if (event.pointerType === "touch") return;
+          controlsPointerOutside.current = true;
+          if (!playing) syncControls();
+        }}
         onPointerMove={event => { if (event.pointerType !== "touch") showControls(); }}
         onFocusCapture={showControls}
         onKeyDownCapture={showControls}
