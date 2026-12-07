@@ -1,6 +1,6 @@
 import { useShortcuts, matchesShortcut, shortcutTitle, shortcutAria } from "../shortcuts";
 import { AnimatePresence, AnimatedPopup, useEntryMotion } from "./Motion";
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Captions, Check, ChevronDown, Maximize, Minimize, Pause, Play, RotateCcw, Type, Volume2, VolumeX } from "lucide-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
@@ -48,6 +48,8 @@ interface VideoPanelProps {
 }
 
 const PREFERENCES_KEY = "classroom-player-subtitles";
+const VOLUME_KEY = "classroom-player-volume";
+const CONTROLS_IDLE_MS = 3000;
 const PLAYER_INPUTS = 'input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [data-shortcut-recorder], .video-caption, .review-tabs, [role="tablist"], [role="menu"], [role="listbox"], [role="dialog"]';
 const PLAYER_POPOVERS = '.audio-channel-popover, .subtitle-settings-popover, .secondary-view-popover, .player-speed-menu, [role="dialog"], [role="menu"], [role="listbox"]';
 
@@ -70,6 +72,21 @@ function readSubtitlePreferences() {
   } catch {
     return { enabled: true, fontSize: 24 };
   }
+}
+
+function readVolumePreference() {
+  try {
+    const saved = localStorage.getItem(VOLUME_KEY);
+    if (!saved?.trim()) return 1;
+    const volume = Number(saved);
+    const max = typeof AudioContext === "undefined" ? 1 : 2;
+    if (Number.isFinite(volume) && volume >= 0 && volume <= 2) return Math.min(max, volume);
+  } catch { /* Storage may be unavailable. */ }
+  return 1;
+}
+
+function saveVolumePreference(volume: number) {
+  try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch { /* Optional preference. */ }
 }
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
@@ -125,23 +142,32 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const restoredRef = useRef(false);
   const consumedSeek = useRef<string | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const controlsIdleTimer = useRef<number>();
+  const controlsPointer = useRef<number>();
+  const [controlsIdle, setControlsIdle] = useState(false);
   const subtitleSettingsRef = useRef<HTMLDivElement>(null);
   const subtitleSettingsButtonRef = useRef<HTMLButtonElement>(null);
   const [preferences, setPreferences] = useState(readSubtitlePreferences);
   const [subtitleSettingsOpen, setSubtitleSettingsOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(1);
+  const [volume, setVolume] = useState(readVolumePreference);
   const [muted, setMuted] = useState(false);
-  const [outputGain, setOutputGain] = useState(1);
+  const nativeVolume = Math.min(1, volume);
+  const outputGain = Math.max(1, volume);
   const [gainUnavailable, setGainUnavailable] = useState(false);
   const handleGainUnavailable = useCallback(() => {
-    setOutputGain(1);
+    setVolume(current => Math.min(1, current));
     setGainUnavailable(true);
   }, []);
-  const volumePercent = muted ? 0 : Math.round(volume * outputGain * 100);
-  const audioSettings = useRef({ volume, muted });
-  audioSettings.current = { volume, muted };
+  const volumePercent = muted ? 0 : Math.round(volume * 100);
+  const audioSettings = useRef({ volume: nativeVolume, muted });
+  audioSettings.current = { volume: nativeVolume, muted };
+  useLayoutEffect(() => {
+    const element = videoRef.current;
+    if (element) element.volume = audioSettings.current.volume;
+  }, [videoRef]);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [longPressing, setLongPressing] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -162,6 +188,39 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const clipMaxMs = Math.floor(Math.min(video.duration_ms, duration * 1000));
   const visiblePlaybackError = playbackError ?? (usePrimaryAudio ? primaryAudioError : null)
     ?? (gainUnavailable ? "暂时无法放大音量，已恢复到 100%。" : null);
+  const controlsCanHide = playing && !switching && !clipRange && !longPressing;
+  const showControls = useCallback(() => {
+    window.clearTimeout(controlsIdleTimer.current);
+    setControlsIdle(false);
+    if (controlsCanHide && controlsPointer.current === undefined) {
+      controlsIdleTimer.current = window.setTimeout(() => {
+        const hovered = window.matchMedia?.("(hover: hover)").matches && controlsRef.current?.matches(":hover");
+        if (!hovered) setControlsIdle(true);
+      }, CONTROLS_IDLE_MS);
+    }
+  }, [controlsCanHide]);
+
+  useEffect(() => {
+    showControls();
+    const release = (event: PointerEvent) => {
+      if (event.pointerId !== controlsPointer.current) return;
+      controlsPointer.current = undefined;
+      showControls();
+    };
+    const clearPointer = () => {
+      controlsPointer.current = undefined;
+      showControls();
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", clearPointer);
+    return () => {
+      window.clearTimeout(controlsIdleTimer.current);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", clearPointer);
+    };
+  }, [showControls]);
 
   const publishTime = (time: number) => {
     lastPrimaryTime.current = time;
@@ -264,8 +323,8 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
 
   useEffect(() => {
     const audio = primaryAudioRef.current;
-    if (audio) { audio.volume = volume; audio.muted = muted; }
-  }, [volume, muted]);
+    if (audio) { audio.volume = nativeVolume; audio.muted = muted; }
+  }, [nativeVolume, muted]);
 
   useEffect(() => {
     const element = videoRef.current;
@@ -486,14 +545,18 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
     const element = videoRef.current;
     if (!element) return;
     const silent = usePrimaryAudio ? muted || volume === 0 : element.muted || element.volume === 0;
-    if (element.volume === 0) element.volume = 0.5;
+    if (element.volume === 0) {
+      element.volume = 0.5;
+      saveVolumePreference(element.volume);
+    }
     element.muted = usePrimaryAudio || !silent;
     if (pendingSource.current) {
       pendingSource.current.volume = element.volume;
       pendingSource.current.muted = !silent;
     }
     setMuted(!silent);
-    setVolume(element.volume);
+    const next = element.volume;
+    setVolume(current => next === 1 ? Math.max(1, current) : next);
   };
 
   const toggleFullscreen = async () => {
@@ -682,6 +745,11 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
       </div>
       {clipAction && <div className="video-clip-actions">{clipAction}</div>}
       <div ref={frameRef} className="video-frame" tabIndex={0} aria-label="视频播放器"
+        data-controls-idle={controlsCanHide && controlsIdle ? "" : undefined}
+        onPointerEnter={event => { if (event.pointerType !== "touch") showControls(); }}
+        onPointerMove={event => { if (event.pointerType !== "touch") showControls(); }}
+        onFocusCapture={showControls}
+        onKeyDownCapture={showControls}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) finishKeyboardLongPress(false);
         }}
@@ -775,7 +843,8 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
             } else { setPlaying(false); saveProgress(event.currentTarget); }
           }}
           onVolumeChange={(event) => {
-            setVolume(event.currentTarget.volume);
+            const next = event.currentTarget.volume;
+            setVolume(current => next === 1 ? Math.max(1, current) : next);
             if (!usePrimaryAudio) setMuted(event.currentTarget.muted);
           }}
           onRateChange={(event) => setPlaybackRate(event.currentTarget.playbackRate)}
@@ -793,9 +862,14 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           onPointerDown={beginLongPress}
           onPointerLeave={finishLongPress}
           onContextMenu={(event) => event.preventDefault()}
-          onClick={() => {
+          onClick={(event) => {
             if (suppressLongPressClick.current) {
               suppressLongPressClick.current = false;
+              return;
+            }
+            if (controlsCanHide && controlsIdle
+              && "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch") {
+              showControls();
               return;
             }
             void togglePlay();
@@ -814,11 +888,18 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           <DraggableSubtitle key={`${progressKey}:${captionReset}`} text={preferences.enabled ? activeSubtitle?.text ?? "" : ""} fontSize={preferences.fontSize} />
         )}
         {visiblePlaybackError && <div className="video-playback-error" role="status">{visiblePlaybackError}</div>}
-        <div className="player-controls" onClick={event => {
-          const button = (event.target as Element).closest(".player-control");
-          if (event.detail > 0 && button && !button.hasAttribute("aria-expanded")
-            && !button.closest(PLAYER_POPOVERS)) focusPlayer();
-        }}>
+        <div ref={controlsRef} className="player-controls"
+          onPointerLeave={showControls}
+          onPointerDown={event => {
+            if (event.button !== 0 || event.isPrimary === false) return;
+            controlsPointer.current = event.pointerId;
+            showControls();
+          }}
+          onClick={event => {
+            const button = (event.target as Element).closest(".player-control");
+            if (event.detail > 0 && button && !button.hasAttribute("aria-expanded")
+              && !button.closest(PLAYER_POPOVERS)) focusPlayer();
+          }}>
           <div className="player-progress-area">
             <input
               className="player-progress"
@@ -870,9 +951,9 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
                     pendingSource.current.volume = nativeVolume;
                     pendingSource.current.muted = next === 0;
                   }
-                  setVolume(nativeVolume);
+                  setVolume(next);
                   setMuted(next === 0);
-                  setOutputGain(Math.max(1, next));
+                  saveVolumePreference(next);
                   setGainUnavailable(false);
                 }}
               />

@@ -407,6 +407,19 @@ describe("video subtitles and player controls", () => {
     expect(videoRef.current?.playbackRate).toBe(1.5);
   });
 
+  it("restores the last slider setting on a different video after temporary mute", () => {
+    mount();
+    const volumeSlider = () => container.querySelector<HTMLInputElement>(".player-volume")!;
+    inputValue(volumeSlider(), "35");
+    act(() => button("静音").click());
+    expect(volumeSlider().value).toBe("0");
+    act(() => root.render(<VideoPanel key={2} video={{ ...video, id: 2 }} subtitles={subtitles} videoId={2} libraryId="test"
+      currentTime={0} onTimeUpdate={timeUpdate} onDurationChange={durationChange} videoRef={videoRef} />));
+    expect(volumeSlider().value).toBe("35");
+    expect(videoRef.current?.volume).toBe(0.35);
+    expect(videoRef.current?.muted).toBe(false);
+  });
+
   it("temporarily plays at 3x while the video is held and restores the prior state", async () => {
     vi.useFakeTimers();
     try {
