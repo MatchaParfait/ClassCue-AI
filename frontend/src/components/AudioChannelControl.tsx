@@ -118,14 +118,25 @@ export function AudioChannelControl({ videoRef, outputGain = 1, onGainUnavailabl
       routerRef.current.setOutputGain(outputGain);
       return;
     }
-    const pending = outputGain > 1 ? getRouter(element) : routers.current.get(element);
     let active = true;
-    void pending?.then(router => {
-      if (active) router.setOutputGain(outputGain);
-    }).catch(() => {
-      if (active && outputGain > 1) onGainUnavailable?.();
-    });
-    return () => { active = false; };
+    const applyGain = () => {
+      const pending = outputGain > 1 ? getRouter(element) : routers.current.get(element);
+      void pending?.then(router => {
+        if (active) router.setOutputGain(outputGain);
+      }).catch(() => {
+        if (active && outputGain > 1) onGainUnavailable?.();
+      });
+    };
+    // Restoring a preference on page load can happen before the browser allows audio.
+    if (outputGain > 1 && element.paused && navigator.userActivation?.hasBeenActive === false) {
+      element.addEventListener("play", applyGain, { once: true });
+    } else {
+      applyGain();
+    }
+    return () => {
+      active = false;
+      element.removeEventListener("play", applyGain);
+    };
   }, [videoRef, outputGain, onGainUnavailable]);
 
   useEffect(() => {
