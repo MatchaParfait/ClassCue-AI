@@ -23,7 +23,6 @@ export interface PlayerTimeline {
 
 interface VideoPanelProps {
   headingAction?: ReactNode;
-  clipAction?: ReactNode;
   onSecondaryRemoved?: () => void;
   onSaveSecondarySetting?: (id: number, change: import("../api/client").SecondarySetting) => Promise<SecondaryView>;
   replayedSecondary?: { view: SecondaryView };
@@ -91,7 +90,7 @@ function saveVolumePreference(volume: number) {
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
   studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange,
-  headingAction, clipAction, onSecondaryRemoved, onSaveSecondarySetting, replayedSecondary }: VideoPanelProps) {
+  headingAction, onSecondaryRemoved, onSaveSecondarySetting, replayedSecondary }: VideoPanelProps) {
   const shortcuts = useShortcuts();
   const headingRef = useRef<HTMLDivElement>(null);
   useEntryMotion(headingRef, { duration: .14 });
@@ -142,7 +141,6 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const restoredRef = useRef(false);
   const consumedSeek = useRef<string | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const controlsRef = useRef<HTMLDivElement>(null);
   const controlsIdleTimer = useRef<number>();
   const controlsPointer = useRef<number>();
   const [controlsIdle, setControlsIdle] = useState(false);
@@ -193,10 +191,7 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
     window.clearTimeout(controlsIdleTimer.current);
     setControlsIdle(false);
     if (controlsCanHide && controlsPointer.current === undefined) {
-      controlsIdleTimer.current = window.setTimeout(() => {
-        const hovered = window.matchMedia?.("(hover: hover)").matches && controlsRef.current?.matches(":hover");
-        if (!hovered) setControlsIdle(true);
-      }, CONTROLS_IDLE_MS);
+      controlsIdleTimer.current = window.setTimeout(() => setControlsIdle(true), CONTROLS_IDLE_MS);
     }
   }, [controlsCanHide]);
 
@@ -743,7 +738,6 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           {headingAction}
         </div>
       </div>
-      {clipAction && <div className="video-clip-actions">{clipAction}</div>}
       <div ref={frameRef} className="video-frame" tabIndex={0} aria-label="视频播放器"
         data-controls-idle={controlsCanHide && controlsIdle ? "" : undefined}
         onPointerEnter={event => { if (event.pointerType !== "touch") showControls(); }}
@@ -888,14 +882,17 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           <DraggableSubtitle key={`${progressKey}:${captionReset}`} text={preferences.enabled ? activeSubtitle?.text ?? "" : ""} fontSize={preferences.fontSize} />
         )}
         {visiblePlaybackError && <div className="video-playback-error" role="status">{visiblePlaybackError}</div>}
-        <div ref={controlsRef} className="player-controls"
-          onPointerLeave={showControls}
+        <div className="player-controls"
           onPointerDown={event => {
             if (event.button !== 0 || event.isPrimary === false) return;
             controlsPointer.current = event.pointerId;
             showControls();
           }}
           onClick={event => {
+            if (event.target === event.currentTarget) {
+              showControls();
+              return;
+            }
             const button = (event.target as Element).closest(".player-control");
             if (event.detail > 0 && button && !button.hasAttribute("aria-expanded")
               && !button.closest(PLAYER_POPOVERS)) focusPlayer();
