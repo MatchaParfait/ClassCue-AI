@@ -109,9 +109,12 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
     },
     onSettled: () => { submitting.current = false; onPending(false); },
   });
-  const configError = processTranscript ? selection.error ?? ai.error : null;
+  const combinedBatch = processTranscript && extractSlides;
+  const configError = processTranscript ? selection.error ?? (combinedBatch ? null : ai.error) : null;
+  const aiWarning = combinedBatch && (ai.isError || (ai.data && (!ai.data.has_api_key || !ai.data.model)));
   const canSubmit = !disabled && !batchBlocked && count > 0 && hasProcessingSteps
-    && !configError && !asrPreparationNeeded && (!processTranscript || (!selection.isPending && !ai.isPending));
+    && !configError && !asrPreparationNeeded
+    && (!processTranscript || (!selection.isPending && (combinedBatch || !ai.isPending)));
   const deleteAction = selected.length > 0 && <button className="text-button library-selection-delete" type="button"
     disabled={deleteDisabled || pending} onClick={() => onDelete(selected, () => {
       const target = selectAll.current;
@@ -202,6 +205,7 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
           {configError && <div className="field-error" role="alert"><AlertCircle size={15} />配置读取失败：{configError.message}
             <button type="button" className="icon-button" title="重新读取处理配置" aria-label="重新读取处理配置"
               onClick={() => { void selection.refetch(); void ai.refetch(); }}><RotateCcw size={15} /></button></div>}
+          {aiWarning && <p className="settings-hint" role="status">AI 配置暂不可用，字幕转录和 PPT 提取仍可开始。</p>}
           {(mutation.error || asrPreparationNeeded) && <p className="field-error" role="alert"><AlertCircle size={15} />{mutation.error?.message || ASR_PREPARATION_MESSAGE}</p>}
           {!blocked && queued && <p className="settings-hint" role="status">{batchBlocked
             ? "请在当前任务结束后开始批处理" : "前面的任务完成后，将自动开始处理此视频"}</p>}

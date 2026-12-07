@@ -614,10 +614,15 @@ def release_idle_worker(job_type):
 atexit.register(close_workers)
 
 
+def _cuda_worker_is_running():
+    process = getattr(_worker, "process", None)
+    return process is not None and process.poll() is None
+
+
 def uses_cuda(backend, duration_ms):
     return backend == "cuda" or (
-        backend == "auto" and duration_ms >= 120_000 and acceleration_status()["ready"]
-        and time.monotonic() >= _worker.failed_until)
+        backend == "auto" and duration_ms >= 120_000 and time.monotonic() >= _worker.failed_until
+        and (_cuda_worker_is_running() or acceleration_status()["ready"]))
 
 
 def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
@@ -626,9 +631,13 @@ def extract_with_backend(source, staging, source_hash, *, duration_ms, backend,
 
     if should_stop and should_stop():
         raise ProcessingCancelled("已停止 PPT 提取")
-    if backend == "cuda":
+    if backend == "cuda" and not _cuda_worker_is_running():
         require_cuda()
     if uses_cuda(backend, duration_ms):
+        from classcue.video_transcription.transcriber import release_session_model
+
+        # Callers that sequence steps within one session can still hold an ASR model.
+        release_session_model()
         if progress:
             progress(0, "正在使用 CUDA 提取 PPT", "preparing")
         try:

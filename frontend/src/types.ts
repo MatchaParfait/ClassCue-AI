@@ -505,6 +505,7 @@ export interface Job extends JobStatus {
   analysis_schemes?: Record<string, Pick<RecallScheme, "id" | "name" | "base_mode" | "revision">>;
   started_at?: string | null;
   finished_at?: string | null;
+  batch_phase?: "transcript" | "slides";
   batch_summary?: {
     total: number;
     completed: number;

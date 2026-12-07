@@ -433,12 +433,24 @@ def selection(monkeypatch):
     return worker, calls, result
 
 
-def test_long_auto_uses_prepared_cuda_but_short_and_explicit_cpu_do_not(tmp_path, selection):
+def test_long_auto_uses_prepared_cuda_but_short_and_explicit_cpu_do_not(tmp_path, selection, monkeypatch):
+    from classcue.video_transcription import transcriber
+
     _, calls, result = selection
+    monkeypatch.setattr(transcriber, "release_session_model", lambda: calls.append("release-asr"))
     assert runtime.extract_with_backend(**arguments(tmp_path)) is result
     runtime.extract_with_backend(**arguments(tmp_path, duration=10_000))
     runtime.extract_with_backend(**arguments(tmp_path, backend="cpu"))
-    assert calls == ["cuda", "cpu", "cpu"]
+    assert calls == ["release-asr", "cuda", "cpu", "cpu"]
+
+
+@pytest.mark.parametrize("backend", ["auto", "cuda"])
+def test_live_slide_worker_does_not_reprobe_cuda(tmp_path, selection, monkeypatch, backend):
+    worker, calls, _ = selection
+    worker.process = SimpleNamespace(poll=lambda: None)
+    monkeypatch.setattr(runtime, "acceleration_status", lambda **_: pytest.fail("unexpected CUDA probe"))
+    runtime.extract_with_backend(**arguments(tmp_path, backend=backend))
+    assert calls == ["cuda"]
 
 
 def test_auto_preserves_cpu_without_preparing_or_downloading(tmp_path, selection, monkeypatch):

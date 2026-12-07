@@ -1,4 +1,7 @@
-"""One owned FireRed attempt with durable native results and typed failures."""
+"""Run checkpointed FireRed GPU attempts with an optional resident model.
+
+运行可恢复的 FireRed GPU 转写，批内复用已经加载的模型。
+"""
 
 from __future__ import annotations
 
@@ -33,8 +36,10 @@ def cuda_hardware(torch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--probe", action="store_true")
-    parser.add_argument("--request", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--probe", action="store_true")
+    mode.add_argument("--serve", action="store_true")
+    mode.add_argument("--request", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     faulthandler.enable()
@@ -57,14 +62,28 @@ def main():
             emit({"event": "error", "kind": classify_error(error),
                   "message": f"{type(error).__name__}: {error}"})
             return 1
-    if args.request is None or args.output is None:
-        parser.error("--request and --output are required for inference")
+    if args.serve:
+        model_cache = {}
+        for line in sys.stdin:
+            command = json.loads(line)
+            code = run_attempt(Path(command["request"]), Path(command["output"]), emit, model_cache)
+            emit({"event": "result", "results": {"returncode": code}})
+            # A new process owns the retry after any failure, especially CUDA OOM.
+            if code:
+                return code
+        return 0
+    if args.output is None:
+        parser.error("--output is required with --request")
+    return run_attempt(args.request, args.output, emit, {})
+
+
+def run_attempt(request_path, output, emit, model_cache):
     from classcue.video_transcription.firered.resilience import FireRedCheckpoints, select_batch_size
     from classcue.video_transcription.checkpoint_io import atomic_json, read_json
     from classcue.video_transcription.hardware import classify_error
     from classcue.video_transcription.memory import memory_snapshot
 
-    request = read_json(args.request)
+    request = read_json(request_path)
     manifest, attempt_id = request["manifest"], request["attempt_id"]
     started, phase, torch = time.perf_counter(), "load", None
     stop = Event()
@@ -96,6 +115,8 @@ def main():
                     sample.update(device_used_mib=used, device_free_mib=free, device_total_mib=total)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
+            if stop.is_set():
+                return
             metrics["samples"].append(sample)
             if not warned and (
                 sample.get("system_available_physical_mib", float("inf")) < 1024
@@ -135,14 +156,22 @@ def main():
                 gpu_id[0] = uuid if uuid.startswith(("GPU-", "MIG-")) else f"GPU-{uuid}"
             metrics.update(batch_size=batch, hardware=hardware, dtype=hardware["dtype"])
             emit({"event": "resource", "resource": {"current_batch_size": batch}})
-            emit({"event": "progress", "fraction": .04, "message": f"加载 FireRedVAD + AED，BS{batch}"})
-            load_started = time.perf_counter()
-            system = load_firered_model(manifest["paths"]["recognizer"], manifest["paths"]["vad"], batch)
-            torch.cuda.synchronize()
-            metrics["load_seconds"] = time.perf_counter() - load_started
+            torch.cuda.reset_peak_memory_stats()
+            paths = manifest["paths"]
+            key = (paths, manifest.get("identity", {}).get("models"), hardware["dtype"], batch)
+            metrics.update(model_reused=model_cache.get("key") == key, load_seconds=0)
+            if not metrics["model_reused"]:
+                model_cache.clear()
+                emit({"event": "progress", "fraction": .04, "message": f"加载 FireRedVAD + AED，BS{batch}"})
+                load_started = time.perf_counter()
+                system = load_firered_model(paths["recognizer"], paths["vad"], batch)
+                torch.cuda.synchronize()
+                metrics["load_seconds"] = time.perf_counter() - load_started
+                model_cache.update(key=key, system=system)
+            system = model_cache["system"]
             metrics["load_cuda_allocated_mib"] = torch.cuda.memory_allocated() / 2**20
             metrics["load_cuda_reserved_mib"] = torch.cuda.memory_reserved() / 2**20
-            checkpoints = FireRedCheckpoints(args.output, manifest["job_id"], manifest["total_samples"])
+            checkpoints = FireRedCheckpoints(output, manifest["job_id"], manifest["total_samples"])
             pipeline_started = time.perf_counter()
             transcribe_firered(
                 system, manifest["timeline"], timeline_path=manifest["timeline"],
@@ -164,7 +193,7 @@ def main():
         failure = {"kind": kind, "phase": phase, "message": str(error),
                    "error_type": type(error).__name__, "traceback": traceback.format_exc(),
                    "memory": snapshot()}
-        atomic_json(args.output / f"failure-{attempt_id}.json", failure)
+        atomic_json(output / f"failure-{attempt_id}.json", failure)
         traceback.print_exc(file=sys.stderr)
         return 1
     finally:
@@ -183,7 +212,7 @@ def main():
                                peak_cuda_reserved_mib=torch.cuda.max_memory_reserved() / 2**20)
             except Exception:
                 pass
-        atomic_json(args.output / f"metrics-{attempt_id}.json", metrics)
+        atomic_json(output / f"metrics-{attempt_id}.json", metrics)
 
 
 if __name__ == "__main__":

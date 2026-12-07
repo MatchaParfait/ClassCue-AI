@@ -11,6 +11,22 @@ from threading import RLock
 
 
 _OBSERVER = ContextVar("analysis_observer", default=None)
+_BEFORE_PUBLICATION = ContextVar("before_analysis_publication", default=None)
+
+
+@contextmanager
+def before_analysis_publication(callback):
+    token = _BEFORE_PUBLICATION.set(callback)
+    try:
+        yield
+    finally:
+        _BEFORE_PUBLICATION.reset(token)
+
+
+def checkpoint_analysis_publication(video_id, mode, experiment_id):
+    callback = _BEFORE_PUBLICATION.get()
+    if callback is not None:
+        callback(video_id, mode, experiment_id)
 
 
 @contextmanager

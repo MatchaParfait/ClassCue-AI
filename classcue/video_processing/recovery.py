@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 
 from classcue.video_processing.batch import (
-    DONE, batch_entry_needs_transcription, batch_pending_entries, batch_transcript_input,
+    DONE, batch_entry_needs_transcription, batch_has_pending_slides, batch_pending_entries,
+    batch_transcript_input,
 )
 from classcue.video_store import VideoStore
 
@@ -115,14 +116,20 @@ def prepare_batch_retry(
     _require_retranscription_confirmation(
         _legacy_retranscription_warning(store, state, pending, source_job_id, freeze=True), confirmation,
     )
+    slides_only = status in {"failed", "interrupted"} and state.get("batch_phase") == "slides" and any(
+        not error and batch_has_pending_slides(entry) for entry, error in pending
+    )
     for entry, error in pending:
         if error:
             if entry["status"] != "failed" or not entry.get("error"):
                 entry.update(status="failed", error=error)
             continue
+        if slides_only:
+            continue
+        entry.get("step_errors", {}).pop("slides", None)
         if not entry.get("video_id"):
             entry["status"] = "pending_import"
-        elif state.get("extract_slides") and not entry.get("ppt_result"):
+        elif not state.get("process_transcript", True):
             entry["status"] = "pending_ppt"
         elif batch_entry_needs_transcription(store, entry, force_retranscribe):
             entry["status"] = "pending_asr"
@@ -130,15 +137,19 @@ def prepare_batch_retry(
             entry["status"] = "pending_ai"
         entry["error"] = ""
     state["api_error"] = ""
+    if not slides_only:
+        state.pop("batch_phase", None)
     _clear_previous_submission(state)
 
 
-def _skip_current_batch_entry(state: dict) -> None:
+def _skip_current_batch_entry(state: dict) -> bool:
     index = state.get("current_index")
     if index is None:
         index = next((i for i, entry in enumerate(state["entries"]) if entry["status"] not in DONE | {"failed"}), None)
     if index is not None:
         state["entries"][index]["status"] = "skipped"
+        return True
+    return False
 
 
 def prepare_batch_resume(
@@ -146,11 +157,14 @@ def prepare_batch_resume(
 ) -> bool:
     """Apply the requested skip and report whether the batch has work left."""
     settled = DONE | {"failed"}
-    if skip_current:
-        _skip_current_batch_entry(state)
+    skipped = skip_current and _skip_current_batch_entry(state)
+    pending_slides = state.get("extract_slides") and any(map(batch_has_pending_slides, state["entries"]))
+    if state.get("batch_phase") == "slides":
+        _clear_previous_submission(state)
+        return skipped or pending_slides
     if not state.get("options", {}).get("force_retranscribe"):
         _clear_previous_submission(state)
-        return any(entry["status"] not in settled for entry in state["entries"])
+        return pending_slides or any(entry["status"] not in settled for entry in state["entries"])
     pending = batch_pending_entries(state, store, source_job_id=source_job_id)
     eligible = [(entry, error) for entry, error in pending if entry["status"] != "failed"]
     _require_retranscription_confirmation(
@@ -159,7 +173,7 @@ def prepare_batch_resume(
     _clear_previous_submission(state)
     # Missing sources are handed to the worker so their errors appear in the
     # successor, even when all remaining sources have disappeared.
-    return any(entry["status"] not in settled for entry in state["entries"])
+    return pending_slides or any(entry["status"] not in settled for entry in state["entries"])
 
 
 def _clear_previous_submission(state: dict) -> None:

@@ -14,7 +14,7 @@ from classcue.recall_analysis.llm_experiments import (
 from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_store import VideoStore
 from classcue.recall_analysis.early_extraction import EarlyExtraction, authorize_snapshot
-from classcue.recall_analysis.events import emit_analysis
+from classcue.recall_analysis.events import checkpoint_analysis_publication, emit_analysis
 
 
 RECALL_VARIANTS = {
@@ -161,6 +161,7 @@ class ExamPointJudge:
                 )
             if should_stop and should_stop():
                 raise ProcessingCancelled("用户已请求停止处理")
+            checkpoint_analysis_publication(video_id, self.mode, run_id)
             store.publish_exam_results(video_id, self.mode, report["results"], signature, run_id,
                                        scheme_revision=self.scheme_revision)
         except Exception:
