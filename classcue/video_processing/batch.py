@@ -7,10 +7,12 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
+import sqlite3
 from typing import Callable
 
 from classcue.ai_connection.failure import api_failure
-from classcue.diagnostics import redact_text
+from classcue.diagnostics import get_logger, log_exception, redact_text
+from classcue.recall_analysis.events import before_analysis_publication
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from classcue.video_processing.pipeline import (
     SUPPORTED_VIDEO_SUFFIXES, analyze_prepared_video_once,
@@ -21,12 +23,65 @@ from classcue.video_import.managed_library import hash_video_source
 from classcue.video_processing.pipeline import _file_identity
 from classcue.video_transcription.execution import retranscribe_video
 from classcue.video_transcription.models import get_model, selected_model_id
+from classcue.video_transcription.transcriber import release_session_model
 from classcue.recall_analysis.early_extraction import early_analysis
 
 
 DIRECTORY_NOTICE = "该文件夹或其子文件夹包含非视频文件，请移除非视频文件后再处理。"
 DONE = {"completed", "skipped"}
 UNCONFIRMED_DUPLICATE = "导入时才识别到库内已有复习资料的视频，已保留结果。请在视频库选择该视频并单独发起重新转写。"
+LOGGER = get_logger("video_processing.batch")
+
+
+class BatchCheckpointError(RuntimeError):
+    """The next step cannot start without saving batch progress."""
+
+
+def update_combined_entry(entry: dict, modes: list[str]) -> None:
+    errors = entry.get("step_errors", {})
+    entry["error"] = "；".join(filter(None, [*errors.values(), entry.get("ai_waiting")]))
+    if errors:
+        entry["status"] = "failed"
+    elif entry.get("ai_waiting"):
+        entry["status"] = "pending_ai"
+    elif not all(mode in entry.get("completed_modes", []) for mode in modes):
+        # The transcription pass records whether the subtitles still need work.
+        entry["status"] = "pending_asr" if entry.get("status") == "pending_asr" else "pending_ai"
+    elif not entry.get("ppt_result"):
+        entry["status"] = "pending_ppt"
+    elif entry["ppt_result"]["status"] == "skipped" and all(mode in entry.get("reused_modes", []) for mode in modes):
+        entry["status"] = "skipped"
+    else:
+        entry["status"] = "completed"
+
+
+def batch_has_pending_slides(entry: dict) -> bool:
+    return (
+        bool(entry.get("video_id")) and entry["status"] not in DONE
+        and not entry.get("retranscription_unconfirmed_duplicate")
+        and not entry.get("ppt_result") and not entry.get("step_errors", {}).get("slides")
+    )
+
+
+def _restore_completed_analysis(store, entry, modes, schemes):
+    attempt = entry.get("analysis_in_progress")
+    if not attempt or attempt["mode"] not in modes or attempt["input"] is None:
+        return
+    video_id = entry["video_id"]
+    if batch_transcript_input(store, video_id) != attempt["input"]:
+        return
+    mode = attempt["mode"]
+    run = store.get_analysis_run(video_id, mode)
+    if (run and run["status"] == "completed" and run["experiment_id"] == attempt["experiment_id"]
+            and run["scheme_revision"] == schemes.get(mode, {}).get("revision", 0)):
+        completed = entry.setdefault("completed_modes", [])
+        if mode not in completed:
+            completed.append(mode)
+        entry.pop("analysis_in_progress")
+        if all(mode in completed for mode in modes):
+            entry.get("step_errors", {}).pop("ai", None)
+            entry.pop("ai_waiting", None)
+            update_combined_entry(entry, modes)
 
 
 def preview_directories(paths: list[str]) -> dict:
@@ -165,6 +220,7 @@ def batch_pending_entries(
     """Reconcile and list unfinished entries with any reason they cannot run."""
     options = state.get("options", {})
     process_transcript = state.get("process_transcript", True)
+    combined = process_transcript and state.get("extract_slides")
     modes = options.get("analysis_modes") or ([options["analysis_mode"]] if options.get("analysis_mode") else [])
     force_retranscribe = options.get("force_retranscribe", False)
     origin = state.get("retranscription_origin") or source_job_id
@@ -187,13 +243,25 @@ def batch_pending_entries(
                 continue
             if published is not None and not entry.get("retranscribed"):
                 entry["retranscribed"] = True
+                if combined:
+                    entry.setdefault("completed_modes", []).clear()
+                    entry.pop("reused_modes", None)
                 if entry["status"] != "pending_ppt":
                     entry.update(status="pending_ai", error="")
         if batch_entry_needs_retranscription(entry, force_retranscribe):
             if entry["status"] == "pending_ai":
                 entry["status"] = "pending_asr"
-        elif process_transcript and video is not None and not (state.get("extract_slides") and not entry.get("ppt_result")):
-            _reconcile_entry_status(entry, store, video, modes, options.get("analysis_schemes"))
+        elif process_transcript and video is not None:
+            if combined:
+                _restore_completed_analysis(store, entry, modes, options.get("analysis_schemes", {}))
+            if not state.get("extract_slides") or (
+                entry.get("ppt_result") and not entry.get("ppt_deferred_images")
+                and not entry.get("analysis_in_progress")
+            ):
+                _reconcile_entry_status(entry, store, video, modes, options.get("analysis_schemes"))
+                if combined and entry["status"] == "completed":
+                    entry.pop("step_errors", None)
+                    entry.pop("ai_waiting", None)
         if entry["status"] not in DONE:
             pending.append((entry, _entry_retry_error(store, entry, video) if store is not None else ""))
     return pending
@@ -226,11 +294,19 @@ def _entry_retry_error(store: VideoStore, entry: dict, video) -> str:
 def batch_summary(state: dict, store: VideoStore | None = None, *, source_job_id: str | None = None) -> dict:
     pending = batch_pending_entries(state, store, source_job_id=source_job_id)
     counts = Counter(entry["status"] for entry in state.get("entries", []))
+    combined = state.get("process_transcript", True) and state.get("extract_slides")
+    awaiting_ai = counts["pending_ai"]
+    pending_ppt = counts["pending_ppt"]
+    if combined:
+        awaiting_ai += sum(bool(entry.get("ai_waiting")) for entry, _ in pending if entry["status"] == "failed")
+        pending_ppt = sum(
+            batch_has_pending_slides(entry) and not error for entry, error in pending
+        )
     return {
         "total": len(state.get("entries", [])),
         "completed": counts["completed"], "skipped": counts["skipped"],
-        "failed": counts["failed"], "awaiting_ai": counts["pending_ai"],
-        **({"pending_ppt": counts["pending_ppt"]} if state.get("extract_slides") else {}),
+        "failed": counts["failed"], "awaiting_ai": awaiting_ai,
+        **({"pending_ppt": pending_ppt} if state.get("extract_slides") else {}),
         "pending_asr": counts["pending_asr"] + counts["pending_import"],
         "retryable": sum(not error for _, error in pending),
     }
@@ -263,20 +339,51 @@ def normalize_batch(request: dict, store: VideoStore, *, restore_completed: bool
 def run_web_batch(
     store: VideoStore, state: dict, options, *,
     save: Callable[[], None], update, should_cancel, import_video, judge_factory, slide_step=None,
+    assign_slide_images=None,
 ) -> dict:
     entries = state["entries"]
     process_transcript = state.get("process_transcript", True)
+    combined = process_transcript and slide_step is not None
+    report_job = update
+    persistence_failure = None
+
+    def update(value, message, stage):
+        nonlocal persistence_failure
+        if persistence_failure is not None:
+            raise persistence_failure
+        try:
+            report_job(value, message, stage)
+        except sqlite3.Error as exc:
+            persistence_failure = BatchCheckpointError("无法保存批处理进度，已停止本次运行")
+            raise persistence_failure from exc
 
     def checkpoint():
+        if persistence_failure is not None:
+            raise persistence_failure
         state["items"] = [
             [entry["video_id"], entry.get("video_path", "")]
             for entry in entries if entry.get("video_id")
         ]
-        save()
+        try:
+            save()
+        except (ProcessingCancelled, ResourcePaused):
+            raise
+        except Exception as exc:
+            raise BatchCheckpointError("无法保存批处理进度，已停止本次运行") from exc
 
     def stop():
+        if persistence_failure is not None:
+            raise persistence_failure
         if should_cancel():
             raise ProcessingCancelled("用户已请求停止批处理")
+
+    def release_transcript_claim(video_id, video):
+        if video_id:
+            try:
+                status = "review_ready" if video and video["status"] == "review_ready" else "transcribed"
+                store.set_status_if_processing(video_id, status if store.has_transcript(video_id) else "failed")
+            except Exception as exc:
+                log_exception(LOGGER, "Could not release the batch video claim", exc=exc, video_id=video_id)
 
     # Validate every still-unimported source before any move, including a resumed import.
     roots = list(dict.fromkeys(
@@ -353,7 +460,7 @@ def run_web_batch(
             def registered(video_id):
                 if existing is None:
                     store.set_video_folder(video_id, folder_id)
-                entry.update(video_id=video_id, status="pending_ppt" if slide_step else "pending_asr")
+                entry.update(video_id=video_id, status="pending_asr" if process_transcript else "pending_ppt")
                 entry["video_path"] = store.get_video(video_id)["video_path"]
                 if options.force_retranscribe and state.get("retranscription_origin"):
                     snapshot = store.transcript_input(video_id, replacing=True)
@@ -376,7 +483,7 @@ def run_web_batch(
             ):
                 entry["status"] = "skipped"
             checkpoint()
-        except (ProcessingCancelled, ResourcePaused):
+        except (ProcessingCancelled, ResourcePaused, BatchCheckpointError):
             raise
         except Exception as exc:
             entry.update(status="failed", error=redact_text(exc))
@@ -397,8 +504,80 @@ def run_web_batch(
     state["api_error"] = ""
     origin = state.get("retranscription_origin")
     publications = store.batch_transcript_publications(origin) if origin else {}
-    try:
+    transcript_share = 2 / 3 if combined else 1
+    resume_slides = combined and state.get("batch_phase") == "slides"
+    if combined and not resume_slides:
+        state["batch_phase"] = "transcript"
+        state["current_index"] = None
+        checkpoint()
+        update(0, "正在处理字幕和 AI 分析", "batch_transcript")
+
+    def process_slides():
+        slide_publications = store.batch_transcript_publications(origin) if origin else {}
+        state["current_index"] = None
+        state["batch_phase"] = "slides"
+        checkpoint()
+        stop()
+        release_session_model()
+        update(transcript_share, "正在处理 PPT", "batch_slides")
         for index, entry in enumerate(entries):
+            if not batch_has_pending_slides(entry):
+                continue
+            stop()
+            state["current_index"] = index
+            video_id = entry["video_id"]
+            step_errors = entry.setdefault("step_errors", {})
+            if entry["status"] == "failed" and not step_errors and entry.get("error"):
+                step_errors["transcribe"] = entry["error"]
+            expected = entry.get("subtitle_input")
+            changed = expected is not None and batch_transcript_input(store, video_id) != expected
+            error = batch_transcript_conflict(store, entry, slide_publications.get(video_id)) if origin else ""
+            if changed or error:
+                error = error or "视频或字幕在批次提交后已改变，保留当前结果"
+                step_errors["transcribe"] = error
+                entry.pop("ai_waiting", None)
+                update_combined_entry(entry, modes)
+                checkpoint()
+                continue
+            label = entry.get("label") or str(video_id)
+            checkpoint()
+
+            def report_ppt(value, message, stage=None):
+                fraction = (index + min(1, max(0, value))) / len(entries)
+                update(transcript_share + fraction * (1 - transcript_share),
+                       f"{label}：{message}", stage or "slide_extract")
+
+            try:
+                report_ppt(0, "正在提取 PPT")
+                # Updating old question images would invalidate the confirmed replacement.
+                defer_images = batch_entry_needs_retranscription(entry, options.force_retranscribe)
+                result = slide_step(video_id, report_ppt, should_cancel, assign_images=not defer_images)
+                # Extraction can commit screenshots before cancellation stops
+                # local image assignment. On retry, the slide cache serves them.
+                stop()
+            except ResourcePaused as exc:
+                exc.resume_request = state
+                checkpoint()
+                raise
+            except (ProcessingCancelled, BatchCheckpointError):
+                raise
+            except Exception as exc:
+                if persistence_failure is not None:
+                    raise persistence_failure from exc
+                step_errors["slides"] = f"PPT 提取失败：{redact_text(getattr(exc, 'detail', exc))}"
+            else:
+                entry["ppt_result"] = {
+                    "name": "slides", "status": "skipped" if result.get("status") == "cached" else "completed",
+                    "count": result.get("count", 0),
+                }
+                step_errors.pop("slides", None)
+                if defer_images:
+                    entry["ppt_deferred_images"] = True
+            update_combined_entry(entry, modes)
+            checkpoint()
+
+    try:
+        for index, entry in enumerate(() if resume_slides else entries):
             if entry.get("video_id") and any(
                 previous.get("video_id") == entry["video_id"] for previous in entries[:index]
             ):
@@ -417,9 +596,10 @@ def run_web_batch(
                 entry["video_path"] = video["video_path"]
 
             def report(value, message):
-                if slide_step and process_transcript:
-                    value = value / 3
-                update((index + min(1, max(0, value))) / max(1, len(entries)), f"{label}：{message}", None)
+                if combined:
+                    value *= .55
+                update(transcript_share * (index + min(1, max(0, value))) / len(entries),
+                       f"{label}：{message}", None)
 
             def extract_ppt():
                 if not slide_step or entry.get("ppt_result"):
@@ -429,14 +609,12 @@ def run_web_batch(
 
                 def report_ppt(value, message, stage=None):
                     fraction = min(1, max(0, value))
-                    if process_transcript:
-                        fraction = (1 + fraction) / 3
                     update((index + fraction) / len(entries), f"{label}：{message}", stage or "slide_extract")
 
                 try:
                     report_ppt(0, "正在提取 PPT")
                     result = slide_step(video_id, report_ppt, should_cancel)
-                except (ProcessingCancelled, ResourcePaused):
+                except (ProcessingCancelled, ResourcePaused, BatchCheckpointError):
                     raise
                 except Exception as exc:
                     return f"PPT 提取失败：{redact_text(getattr(exc, 'detail', exc))}"
@@ -449,6 +627,11 @@ def run_web_batch(
 
             ai_stage = False
             early_scope = ExitStack()
+            if combined:
+                entry.pop("ai_waiting", None)
+                step_errors = entry.setdefault("step_errors", {})
+                step_errors.pop("transcribe", None)
+                step_errors.pop("ai", None)
             try:
                 if video is None:
                     raise ValueError("视频记录已删除")
@@ -460,24 +643,39 @@ def run_web_batch(
                     published = publications.get(video_id)
                     if error := batch_transcript_conflict(store, entry, published):
                         raise ValueError(error)
-                    if published is not None:
+                    if published is not None and not entry.get("retranscribed"):
                         entry["retranscribed"] = True
+                        if combined:
+                            entry.setdefault("completed_modes", []).clear()
+                            entry.pop("reused_modes", None)
                 needs_retranscription = batch_entry_needs_retranscription(entry, options.force_retranscribe)
                 if needs_retranscription and origin and "retranscription_input" not in entry:
                     entry["retranscription_input"] = store.transcript_input(video_id, replacing=True)
                     checkpoint()
+                if combined and not needs_retranscription:
+                    _restore_completed_analysis(store, entry, modes, options.analysis_schemes)
                 completed_modes = entry.setdefault("completed_modes", [])
-                if not process_transcript or (slide_step and all(mode in completed_modes for mode in modes)):
+                if not process_transcript:
                     ppt_error = extract_ppt()
-                    entry.update(status="failed" if ppt_error else
-                                 "completed" if process_transcript else entry["ppt_result"]["status"], error=ppt_error)
+                    entry.update(status="failed" if ppt_error else entry["ppt_result"]["status"], error=ppt_error)
                     checkpoint()
                     continue
-                if slide_step:
+                if combined:
                     needs_asr = needs_retranscription or not store.has_transcript(video_id)
-                    if needs_asr:
-                        from classcue.slides.runtime import release_idle_worker
-                        release_idle_worker("video_transcribe")
+                    if not needs_asr and entry.get("subtitle_input") is not None:
+                        if batch_transcript_input(store, video_id) != entry["subtitle_input"]:
+                            completed_modes.clear()
+                            entry.pop("reused_modes", None)
+                    if not needs_asr and all(mode in completed_modes for mode in modes):
+                        if entry.get("ppt_deferred_images"):
+                            assign_slide_images(video_id, should_cancel)
+                            stop()
+                            entry.pop("ppt_deferred_images")
+                        if video["status"] in {"processing", "failed", "transcribed"}:
+                            store.set_status(video_id, "review_ready")
+                        update_combined_entry(entry, modes)
+                        checkpoint()
+                        continue
                     entry.update(status="pending_asr" if needs_asr else "pending_ai", error="")
                     checkpoint()
                 groups = {"custom": {"用户关键词": options.keywords}} if options.keywords else None
@@ -498,6 +696,8 @@ def run_web_batch(
                             trigger_groups=groups, filter_formula_noise=options.filter_formula_noise,
                             filter_formula=options.filter_formula,
                         ))
+                    except (ProcessingCancelled, ResourcePaused, BatchCheckpointError):
+                        raise
                     except Exception as exc:
                         # Invalid/unavailable API settings must not prevent ASR.
                         early_error = exc
@@ -509,23 +709,33 @@ def run_web_batch(
                     )
                     entry["retranscribed"] = True
                     entry.setdefault("completed_modes", []).clear()
+                    entry.pop("reused_modes", None)
                     checkpoint()
                 prepare_video_for_analysis(
                     store, video_id, progress=report, analysis_mode=options.analysis_mode,
                     asr_model_id=options.asr_model_id, should_stop=should_cancel,
                     qwen_options=options.qwen_options.model_dump(), skip_completed=False,
                 )
-                # PPT can write question visuals that are part of the old transcript's
-                # replacement guard. Publish the transcript before updating those visuals.
-                ppt_error = extract_ppt()
                 entry.update(status="pending_ai", error="")
+                if combined:
+                    entry["subtitle_input"] = batch_transcript_input(store, video_id)
                 ai_stage = True
                 checkpoint()
-                if early_error is not None:
+                if combined and entry.get("ppt_deferred_images"):
+                    assign_slide_images(video_id, should_cancel)
+                    stop()
+                    entry.pop("ppt_deferred_images")
+                    checkpoint()
+                if early_error is not None and (not combined or api_failure(early_error, exclude_input_errors=True) is not None):
                     raise early_error
                 if state["api_error"]:
                     store.set_status(video_id, "review_ready" if video["status"] == "review_ready" else "transcribed")
-                    update((index + 1) / len(entries), f"{label}：字幕已保存，API 暂不可用；继续剩余 ASR", None)
+                    if combined:
+                        entry["ai_waiting"] = state["api_error"]
+                        update_combined_entry(entry, modes)
+                        checkpoint()
+                    update(transcript_share * (index + 1) / len(entries),
+                           f"{label}：字幕已保存，API 暂不可用，继续剩余 ASR", None)
                     continue
                 outcomes = []
                 for mode_index, mode in enumerate(modes):
@@ -534,26 +744,36 @@ def run_web_batch(
                         continue
                     if mode not in judges:
                         judges[mode] = judge_factory(mode)
-                    outcome, _count = analyze_prepared_video_once(
-                        store, video_id, judges[mode],
-                        progress=lambda value, message: update(
-                            (index + ((2 + (mode_index + value) / len(modes)) / 3
-                                      if slide_step else (mode_index + value) / len(modes))) / len(entries),
-                            f"{label}：{message}", None,
-                        ),
-                        use_keyword_prefilter=options.use_keyword_prefilter, trigger_groups=groups,
-                        analysis_mode=mode, filter_formula_noise=options.filter_formula_noise,
-                        filter_formula=options.filter_formula, should_stop=should_cancel,
-                    )
+                    def record_publication(published_video, published_mode, experiment_id):
+                        if published_video != video_id or published_mode != mode:
+                            return
+                        entry["analysis_in_progress"] = {
+                            "mode": mode, "input": batch_transcript_input(store, video_id),
+                            "experiment_id": experiment_id,
+                        }
+                        checkpoint()
+                    with before_analysis_publication(record_publication if combined else None):
+                        outcome, _count = analyze_prepared_video_once(
+                            store, video_id, judges[mode],
+                            progress=lambda value, message: update(
+                                transcript_share * (index + (.55 + .45 * (mode_index + value) / len(modes)
+                                                             if combined else (mode_index + value) / len(modes))) / len(entries),
+                                f"{label}：{message}", None,
+                            ),
+                            use_keyword_prefilter=options.use_keyword_prefilter, trigger_groups=groups,
+                            analysis_mode=mode, filter_formula_noise=options.filter_formula_noise,
+                            filter_formula=options.filter_formula, should_stop=should_cancel,
+                        )
                     outcomes.append(outcome)
                     completed_modes.append(mode)
+                    if combined and outcome == "skipped":
+                        entry.setdefault("reused_modes", []).append(mode)
+                    entry.pop("analysis_in_progress", None)
                     checkpoint()
-                if ppt_error:
-                    entry.update(status="failed", error=ppt_error)
+                if combined:
+                    update_combined_entry(entry, modes)
                 else:
-                    entry["status"] = "skipped" if outcomes and all(value == "skipped" for value in outcomes) and (
-                        not slide_step or entry["ppt_result"]["status"] == "skipped"
-                    ) else "completed"
+                    entry["status"] = "skipped" if outcomes and all(value == "skipped" for value in outcomes) else "completed"
                 checkpoint()
             except ResourcePaused as exc:
                 if video and video["status"] != "resource_paused":
@@ -565,24 +785,43 @@ def run_web_batch(
                 store.mark_interrupted_video_failed(video_id) if video_id else None
                 checkpoint()
                 raise
+            except BatchCheckpointError:
+                release_transcript_claim(video_id, video)
+                raise
             except Exception as exc:
-                failure = api_failure(exc) if ai_stage else None
+                if persistence_failure is not None:
+                    release_transcript_claim(video_id, video)
+                    raise persistence_failure from exc
+                failure = api_failure(exc, exclude_input_errors=combined) if ai_stage else None
                 if failure is not None:
                     state["api_error"] = redact_text(exc)
                     entry.update(status="pending_ai", error=state["api_error"])
+                    if combined:
+                        entry["ai_waiting"] = state["api_error"]
+                        update_combined_entry(entry, modes)
                     store.set_status(video_id, "review_ready" if video["status"] == "review_ready" else "transcribed")
                     report(1, "API 暂不可用，字幕已保存；继续剩余 ASR")
                 else:
                     ppt_failed = entry["status"] == "pending_ppt"
                     error = redact_text(getattr(exc, "detail", exc))
-                    entry.update(status="failed", error=f"PPT 提取失败：{error}" if ppt_failed else error)
+                    if combined:
+                        step_errors["ai" if ai_stage else "transcribe"] = error
+                        update_combined_entry(entry, modes)
+                    else:
+                        entry.update(status="failed", error=f"PPT 提取失败：{error}" if ppt_failed else error)
                     if video_id and not ppt_failed:
                         store.mark_interrupted_video_failed(video_id)
                     report(1, f"处理失败，继续下一个（{entry['error']}）")
                 checkpoint()
             finally:
-                early_scope.close()
+                try:
+                    early_scope.close()
+                except Exception as exc:
+                    log_exception(LOGGER, "Could not close early analysis", exc=exc, video_id=video_id)
+        if combined:
+            process_slides()
         state["current_index"] = None
+        state.pop("batch_phase", None)
         checkpoint()
         summary = batch_summary(state)
         waiting = summary["awaiting_ai"] > 0
@@ -605,4 +844,7 @@ def run_web_batch(
         }
     finally:
         for judge in judges.values():
-            judge.close()
+            try:
+                judge.close()
+            except Exception as exc:
+                log_exception(LOGGER, "Could not close the batch analysis client", exc=exc)

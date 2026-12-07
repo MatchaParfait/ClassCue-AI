@@ -221,6 +221,103 @@ def test_worker_device_capacity_is_actual_cuda_device_not_smi_gpu_zero():
     assert fr.select_batch_size(actual["gpu_total_mib"]) == 5
 
 
+def test_gpu_worker_serves_two_videos_with_one_model_load(tmp_path, monkeypatch):
+    from io import StringIO
+    from scripts import firered_worker
+    from classcue.video_transcription.firered import transcriber as native
+
+    loads, runs = [], []
+    system = object()
+    cuda = SimpleNamespace(
+        synchronize=lambda: None, reset_peak_memory_stats=lambda: None,
+        memory_allocated=lambda: 0, memory_reserved=lambda: 0,
+        max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(firered_worker, "cuda_hardware", lambda _torch: {**hardware(6), "dtype": "float16"})
+    monkeypatch.setattr(firered_worker, "Thread", lambda **_kw: SimpleNamespace(start=lambda: None, join=lambda **_: None))
+    monkeypatch.setattr(firered_worker.faulthandler, "enable", lambda: None)
+    monkeypatch.setattr(native, "load_firered_model", lambda *args: loads.append(args) or system)
+    monkeypatch.setattr(native, "transcribe_firered",
+                        lambda model, timeline, *, checkpoints, **_kw:
+                        runs.append((model, timeline, checkpoints.job_id)))
+    commands = []
+    for name in ("first", "second"):
+        directory = tmp_path / name
+        directory.mkdir()
+        request = directory / "request.json"
+        fr.atomic_json(request, {
+            "batch_size": 6, "attempt_id": name,
+            "manifest": {
+                "job_id": name, "timeline": f"{name}.wav", "total_samples": 16000,
+                "paths": {"recognizer": "aed", "vad": "vad"},
+            },
+        })
+        commands.append(json.dumps({"request": str(request), "output": str(directory)}))
+    monkeypatch.setattr(sys, "argv", ["firered_worker.py", "--serve"])
+    monkeypatch.setattr(sys, "stdin", StringIO("\n".join(commands)))
+    monkeypatch.setattr(sys, "stdout", output := StringIO())
+
+    assert firered_worker.main() == 0
+    assert loads == [("aed", "vad", 6)]
+    assert runs == [(system, "first.wav", "first"), (system, "second.wav", "second")]
+    results = [event["results"] for event in map(json.loads, output.getvalue().splitlines())
+               if event["event"] == "result"]
+    assert results == [{"returncode": 0}, {"returncode": 0}]
+    assert fr.read_json(tmp_path / "first/metrics-first.json")["model_reused"] is False
+    second = fr.read_json(tmp_path / "second/metrics-second.json")
+    assert second["model_reused"] is True
+    assert second["load_seconds"] == 0
+
+
+def test_gpu_asr_session_restarts_only_after_failure_or_release(tmp_path, monkeypatch):
+    from classcue.video_transcription import transcriber
+
+    model_id = "fireredasr2-aed"
+    events = []
+
+    class Worker:
+        def __init__(self):
+            events.append(("start", self))
+
+        def close(self):
+            events.append(("close", self))
+
+    def attempt(_directory, manifest, _batch, _attempt_id, *_args, worker):
+        events.append((manifest, worker))
+        if manifest == "oom":
+            return {"failure": {"kind": "cuda_oom", "message": "oom"}}
+        return {}
+
+    def run(path, *_args, attempt_runner, **_kwargs):
+        if path == "cached":
+            return [], 0
+        if path == "retry":
+            assert attempt_runner(tmp_path, "oom", 6, "failed").get("failure")
+        assert attempt_runner(tmp_path, path, 5, "ok") == {}
+        return [], 0
+
+    monkeypatch.setattr(transcriber, "prepare_asr_model", lambda *_: None)
+    monkeypatch.setattr(transcriber, "selected_firered_device", lambda: "gpu")
+    monkeypatch.setattr(transcriber, "component_paths", lambda _: {"recognizer": tmp_path, "vad": tmp_path})
+    monkeypatch.setattr(transcriber, "FireRedGPUWorker", Worker)
+    monkeypatch.setattr(fr, "run_firered", run)
+    monkeypatch.setattr(fr, "run_attempt", attempt)
+
+    with transcriber.asr_session():
+        for name in ("cached", "first", "retry", "second"):
+            transcriber.transcribe_audio(name, model_id=model_id)
+        transcriber.unload_model(model_id)
+        transcriber.transcribe_audio("after_release", model_id=model_id)
+
+    first, second, third = [worker for action, worker in events if action == "start"]
+    assert events == [
+        ("start", first), ("first", first), ("oom", first), ("close", first),
+        ("start", second), ("retry", second), ("second", second), ("close", second),
+        ("start", third), ("after_release", third), ("close", third),
+    ]
+
+
 def test_input_and_model_changes_invalidate_identity_but_batch_size_does_not(tmp_path):
     source = tmp_path / "video.mp4"
     source.write_bytes(b"source")

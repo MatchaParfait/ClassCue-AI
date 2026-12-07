@@ -13,12 +13,30 @@ from queue import Empty
 from classcue.core import TranscriptSegment
 from classcue.paths import PROJECT_ROOT as ROOT
 from classcue.video_transcription.errors import ASRSetupError
-from classcue.video_transcription.resident_worker import ResidentWorker, start_owned_worker
+from classcue.video_transcription.resident_worker import CheckpointWorker, ResidentWorker, start_owned_worker
 from classcue.video_transcription.cpu import cpu_thread_policy
 from classcue.video_transcription.firered.runtime import runtime_is_ready as firered_runtime_is_ready, runtime_python as firered_runtime_python
 from classcue.video_processing.control import ProcessingCancelled
 from classcue.video_transcription.resident_worker import _cleanup_resources
 
+
+class FireRedGPUWorker(CheckpointWorker):
+    """Run serial checkpointed requests in one task-owned CUDA process."""
+
+    model_label = "FireRed GPU"
+    device = "gpu"
+
+    def __init__(self) -> None:
+        log_dir = ROOT / ".runtime" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = log_dir / "firered-worker.log"
+        env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        with self.log_path.open("a", encoding="utf-8") as log:
+            start_owned_worker(
+                self, [str(firered_runtime_python()), "-u", str(ROOT / "scripts" / "firered_worker.py"),
+                       "--serve"],
+                log=log, env=env, device=self.device, reader_name="firered-gpu-output",
+            )
 
 class FireRedWorker(ResidentWorker):
     model_label = "FireRedWorker"

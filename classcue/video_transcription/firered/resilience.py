@@ -24,6 +24,7 @@ from classcue.video_transcription.checkpoint_io import (
     atomic_json, begin_checkpoint_run, digest, file_digest, model_identity, read_json,
     report_completed_checkpoint,
 )
+from classcue.video_transcription.errors import ASRSetupError
 from classcue.video_transcription.hardware import capacity_at_least, classify_error, installed_ram_mib
 from classcue.video_transcription.subtitle_timing import validate_segments
 from classcue.video_transcription.worker_protocol import read_event
@@ -229,7 +230,7 @@ def _prepare_job(input_path, cache_root, paths, hardware, progress, should_stop)
 
 
 def run_attempt(directory, manifest, batch_size, attempt_id, progress=None, should_stop=None,
-                on_resource=None):
+                on_resource=None, *, worker=None):
     from classcue.video_transcription.firered.runtime import runtime_python
     from classcue.owned_process import run_process
 
@@ -260,13 +261,20 @@ def run_attempt(directory, manifest, batch_size, attempt_id, progress=None, shou
             elif event.get("event") == "transcript":
                 receive_transcript(event)
 
-        env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        communication_error = None
         try:
-            code = run_process(
-                [str(runtime_python()), "-u", str(ROOT / "scripts/firered_worker.py"),
-                 "--request", str(request_path), "--output", str(directory)],
-                env=env, cwd=ROOT, should_stop=should_stop, on_line=line_received,
-            )
+            if worker is not None:
+                try:
+                    code = worker.attempt(request_path, Path(directory), line_received, should_stop)
+                except ASRSetupError as error:
+                    code, communication_error = 1, str(error)
+            else:
+                env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+                code = run_process(
+                    [str(runtime_python()), "-u", str(ROOT / "scripts/firered_worker.py"),
+                     "--request", str(request_path), "--output", str(directory)],
+                    env=env, cwd=ROOT, should_stop=should_stop, on_line=line_received,
+                )
         except ProcessingCancelled as error:
             error.firered_attempt = {
                 "attempt_id": attempt_id, "batch_size": batch_size,
@@ -279,7 +287,7 @@ def run_attempt(directory, manifest, batch_size, attempt_id, progress=None, shou
               "metrics": read_json(Path(directory) / f"metrics-{attempt_id}.json", {})}
     if code:
         record["failure"] = read_json(Path(directory) / f"failure-{attempt_id}.json") or {
-            "kind": "native_exit", "phase": "unknown", "message": f"Worker exit {code}",
+            "kind": "native_exit", "phase": "unknown", "message": communication_error or f"Worker exit {code}",
         }
     return record
 

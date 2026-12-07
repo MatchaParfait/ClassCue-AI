@@ -391,6 +391,24 @@ def test_cache_identity_invalidates_roi_parameters_and_ignore_regions(tmp_path, 
     assert extract_and_store_slides(store, video_id, root)["status"] == "completed"
 
 
+def test_batch_ppt_cache_is_used_without_checking_or_starting_cuda(tmp_path, monkeypatch):
+    _, store, video_id, root = registered_video(tmp_path)
+    assert extract_and_store_slides(store, video_id, root, backend="cpu", min_stable_seconds=2)["status"] == "completed"
+    monkeypatch.setattr(extraction.asr_storage, "slide_directory", lambda *_: root)
+
+    def unexpected_cuda(*_args, **_kwargs):
+        pytest.fail("cached slides do not need a CUDA check or worker")
+
+    monkeypatch.setattr(extraction.runtime, "require_cuda", unexpected_cuda)
+    monkeypatch.setattr(extraction.runtime, "extract_with_backend", unexpected_cuda)
+    _, extract = extraction.prepare_extraction(
+        store, video_id, tmp_path, tmp_path,
+        selection=models.SlideSelection("cuda", 2), check_cuda_on_prepare=False,
+        invalidate_size_cache=lambda: None,
+    )
+    assert extract(lambda *_: None, lambda: False)["status"] == "cached"
+
+
 def test_cache_distinguishes_duration_and_old_sample_interval(tmp_path, monkeypatch):
     _, store, video_id, root = registered_video(tmp_path)
     options = {"backend": "cpu", "min_stable_seconds": 2}

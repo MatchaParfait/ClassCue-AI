@@ -1437,6 +1437,23 @@ describe("library selection and processing", () => {
     expect(container.querySelectorAll(".video-card.is-selected")).toHaveLength(0);
   });
 
+  it("submits a combined batch even when the AI configuration cannot be loaded", async () => {
+    vi.mocked(getAiSettings).mockRejectedValue(new Error("AI 配置读取失败"));
+    selectVideo(1);
+    selectVideo(2);
+    click(container.querySelector(".library-inner .library-selection-process"));
+    click(container.querySelector('.library-processing-options input[aria-label="PPT 提取"]'));
+    await vi.waitFor(async () => {
+      await flushUpdates();
+      expect(container.textContent).toContain("字幕转录和 PPT 提取仍可开始");
+      expect(container.querySelector<HTMLButtonElement>(".library-processing-options button.primary-button")?.disabled).toBe(false);
+    });
+    submitLibraryProcessing();
+    await vi.waitFor(() => expect(processSelectedVideos).toHaveBeenCalledWith(
+      [1, 2], expect.objectContaining({ process_transcript: true, extract_slides: true }),
+    ));
+  });
+
   it("retains selection and options after a submission failure and retries the same batch", async () => {
     vi.mocked(processSelectedVideos).mockRejectedValueOnce(new Error("fixture queue unavailable"));
     selectVideo(1); selectVideo(2);

@@ -1202,7 +1202,8 @@ def execute_run(
         if message != str(error):
             failure = api_failure(error)
             if failure is not None:
-                raise ApiUnavailable(message, status_code=getattr(failure, "status_code", None)) from None
+                raise ApiUnavailable(message, status_code=getattr(failure, "status_code", None),
+                                     code=getattr(failure, "code", None)) from None
             raise RuntimeError(message) from None
         raise
     finally:

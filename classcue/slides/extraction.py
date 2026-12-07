@@ -147,24 +147,25 @@ def prepare_extraction(
     store, video_id: int, project_root: Path, data_root: Path, *, roi: SlideRoi | None = None,
     ignore_regions: tuple[SlideRoi, ...] = (), force: bool = False, backend: str | None = None,
     selection: SlideSelection | None = None, invalidate_size_cache: Callable[[], None],
+    assign_images: bool = True, check_cuda_on_prepare: bool = True,
 ):
     """Freeze the device, minimum stable duration, and library for a task."""
     selection = selection or runtime.load_selection(project_root)
     if backend is not None:
         selection = replace(selection, backend=backend)
-    if selection.backend == "cuda":
+    if selection.backend == "cuda" and check_cuda_on_prepare:
         runtime.require_cuda()
     slide_root = asr_storage.slide_directory(project_root, data_root)
     return selection, partial(
         _run_extraction, store, video_id, slide_root, roi=roi, ignore_regions=ignore_regions,
-        force=force, selection=selection, invalidate_size_cache=invalidate_size_cache,
+        force=force, selection=selection, invalidate_size_cache=invalidate_size_cache, assign_images=assign_images,
     )
 
 
 def _run_extraction(
     store, video_id: int, slide_root: Path, progress: ProgressCallback, should_stop: Callable[[], bool], *,
     roi: SlideRoi | None, ignore_regions: tuple[SlideRoi, ...], force: bool, selection: SlideSelection,
-    invalidate_size_cache: Callable[[], None],
+    invalidate_size_cache: Callable[[], None], assign_images: bool,
 ) -> dict:
     try:
         result = extract_and_store_slides(
@@ -174,7 +175,8 @@ def _run_extraction(
         )
     finally:
         invalidate_size_cache()
-    from classcue.question_evidence.visuals import assign_after_extraction
+    if assign_images:
+        from classcue.question_evidence.visuals import assign_after_extraction
 
-    assign_after_extraction(store, video_id, slide_root=slide_root, should_cancel=should_stop)
+        assign_after_extraction(store, video_id, slide_root=slide_root, should_cancel=should_stop)
     return result

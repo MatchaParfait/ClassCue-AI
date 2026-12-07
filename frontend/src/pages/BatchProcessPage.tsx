@@ -339,12 +339,14 @@ function BatchJobStatus({ job, onCancel, stopping, recoveryPending, error, child
   const canStop = !isTerminal(job) || paused;
   const warning = job.retranscription_warning;
   const notices = job.batch_entries?.filter((entry) => entry.error || entry.warning) ?? [];
+  const phase = !isTerminal(job) && (job.batch_phase === "transcript" ? "字幕和 AI" :
+    job.batch_phase === "slides" ? "提取 PPT" : "");
   return (
     <div className={`job-status job-${job.status}`}>
       <div className="job-status-heading"><div className="job-status-title">{job.status === "completed" ? <CheckCircle2 size={20} /> : ["resource_paused", "awaiting_api", "interrupted"].includes(job.status) ? <PauseCircle size={20} /> : job.status === "failed" ? <AlertCircle size={20} /> : <LoaderCircle className="spin" size={20} />}<strong>{jobStatusLabel(job.status)}</strong></div><span>{Math.round(progress)}%</span></div>
       <div className="job-progress"><span style={{ width: `${progress}%` }} /></div>
       {hasActivePreparation(job) && <ModelPreparationProgress job={job} />}
-      <div className="job-stage-row"><span>当前阶段：{({ importing: "导入视频", slide_extract: "提取 PPT", transcribing: "保存字幕", analyzing: "AI 筛选", awaiting_api: "等待 API 恢复", completed: "批次结束", interrupted: "已停止", resource_paused: "资源暂停" } as Record<string, string>)[job.stage ?? ""] || "等待处理"}</span><span>{job.message || "队列已创建"}</span></div>
+      <div className="job-stage-row"><span>当前阶段：{phase || ({ importing: "导入视频", slide_extract: "提取 PPT", transcribing: "保存字幕", analyzing: "AI 筛选", awaiting_api: "等待 API 恢复", completed: "批次结束", interrupted: "已停止", resource_paused: "资源暂停" } as Record<string, string>)[job.stage ?? ""] || "等待处理"}</span><span>{job.message || "队列已创建"}</span></div>
       {job.import_only && <p className="job-import-only-note">本批次仅完成导入，视频已进入视频库；请在视频库选择视频后开始处理。</p>}
       {job.batch_summary && <dl className="batch-summary">
         <div><dt>成功</dt><dd>{job.batch_summary.completed + job.batch_summary.skipped}</dd></div>

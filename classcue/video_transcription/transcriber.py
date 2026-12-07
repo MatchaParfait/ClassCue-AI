@@ -46,7 +46,7 @@ from classcue.video_processing.control import ProcessingCancelled, ResourcePause
 from classcue.video_transcription.errors import ASRPreparationRequired, ASRSetupError
 from classcue.video_transcription.resident_worker import _cleanup_resources
 from classcue.video_transcription.dolphin.worker import DolphinWorker
-from classcue.video_transcription.firered.worker import FireRedWorker
+from classcue.video_transcription.firered.worker import FireRedGPUWorker, FireRedWorker
 from classcue.video_transcription.nano.worker import NanoWorker
 from classcue.video_transcription.paraformer.worker import ParaformerWorker
 from classcue.video_transcription.qwen.worker import QwenWorker
@@ -93,13 +93,48 @@ def unload_model(model_id: str | None = None, *, primary_error=None) -> None:
     _loaded_key = None
     _loaded_session = None
     steps = []
-    if isinstance(model, (QwenWorker, FireRedWorker, NanoWorker, ParaformerWorker, DolphinWorker)):
+    if isinstance(model, (QwenWorker, FireRedWorker, FireRedGPUWorker,
+                          NanoWorker, ParaformerWorker, DolphinWorker)):
         steps.append(("worker_close", model.close))
     steps.append(("gc", gc.collect))
     _cleanup_resources(steps, primary_error=primary_error, model=type(model).__name__)
 
 
+def release_session_model() -> None:
+    """Hand off resources owned by the current ASR session."""
+    session = _SESSION.get()
+    if session is not None:
+        with OPERATION_LOCK:
+            if _loaded_session is session:
+                unload_model()
+
+
 atexit.register(unload_model)
+
+
+def _checkpoint_worker_attempt(model_id, worker_type, run_attempt):
+    session = _SESSION.get()
+    key = (model_id, "checkpoint-worker")
+    if _loaded_key is not None and (_loaded_key != key or _loaded_session is not session):
+        unload_model()
+    if session is None:
+        return None
+
+    def attempt(*args):
+        global _loaded_key, _loaded_model, _loaded_session
+        if _loaded_model is None:
+            _loaded_model = worker_type()
+            _loaded_key, _loaded_session = key, session
+        try:
+            record = run_attempt(*args, worker=_loaded_model)
+        except BaseException as error:
+            unload_model(primary_error=error)
+            raise
+        if failure := record.get("failure"):
+            unload_model(primary_error=RuntimeError(failure["message"]))
+        return record
+
+    return attempt
 
 
 def prepare_asr_model(model_id: str, progress=None, *, paraformer_device: str | None = None,
@@ -254,14 +289,15 @@ def transcribe_audio(
             except Exception as exc:
                 raise ASRSetupError(f"Qwen 转写失败：{exc}") from exc
         if selected.engine == "firered":
-            from classcue.video_transcription.firered.resilience import run_firered
-            unload_model()
+            from classcue.video_transcription.firered.resilience import run_attempt, run_firered
+
             paths = component_paths(selected.id)
             try:
                 return run_firered(
                     audio_path, cache_directory or ROOT / "data" / "firered_jobs",
                     {"recognizer": str(paths["recognizer"]), "vad": str(paths["vad"] / "VAD")},
                     progress=progress, should_stop=should_stop,
+                    attempt_runner=_checkpoint_worker_attempt(selected.id, FireRedGPUWorker, run_attempt),
                 )
             except (ProcessingCancelled, ResourcePaused):
                 raise

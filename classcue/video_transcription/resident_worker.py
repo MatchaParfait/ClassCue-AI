@@ -114,7 +114,7 @@ class ResidentWorker:
             device=getattr(self, "device", None), pid=getattr(self.process, "pid", None),
         )
 
-    def _request(self, request, progress, should_stop=None):
+    def _request(self, request, progress, should_stop=None, *, on_event=None):
         if should_stop and should_stop():
             raise ProcessingCancelled("用户已请求停止处理")
         try:
@@ -147,6 +147,11 @@ class ResidentWorker:
                 event = json.loads(line)
                 if not isinstance(event, dict) or not isinstance(event.get("event"), str):
                     raise ValueError("Worker event must be a JSON object with an event name")
+            except (ValueError, TypeError) as exc:
+                self._communication_error(exc, "event_decode")
+            if on_event and on_event(event):
+                continue
+            try:
                 kind = event["event"]
                 if kind == "progress":
                     if (isinstance(event.get("fraction"), bool)
@@ -198,3 +203,25 @@ class ResidentWorker:
             f"{self.model_label} 工作进程通信失败（{context['error_type']}，"
             f"PID {context['pid']}，退出码 {context['exitcode']}），详情见 {self.log_path}"
         ) from exc
+
+
+class CheckpointWorker(ResidentWorker):
+    """Send a checkpoint file to a worker and forward its per-attempt events."""
+
+    def attempt(self, request_path, output, on_line, should_stop):
+        def forward(event):
+            if should_stop and should_stop():
+                raise ProcessingCancelled("用户已请求停止处理")
+            if event["event"] == "result":
+                return False
+            on_line(json.dumps(event, ensure_ascii=True) + "\n")
+            return True
+
+        response = self._request(
+            {"request": str(request_path), "output": str(output)},
+            progress=None, should_stop=should_stop, on_event=forward,
+        )
+        result = response.get("results")
+        if not isinstance(result, dict) or type(result.get("returncode")) is not int:
+            raise ASRSetupError(f"{self.model_label} 工作进程返回了无效的退出状态，详情见 {self.log_path}")
+        return result["returncode"]

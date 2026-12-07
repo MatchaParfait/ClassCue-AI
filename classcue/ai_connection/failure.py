@@ -6,17 +6,22 @@ from __future__ import annotations
 
 
 class ApiUnavailable(RuntimeError):
-    def __init__(self, message: str, *, status_code: int | None = None):
+    def __init__(self, message: str, *, status_code: int | None = None, code: str | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
-def api_failure(error: BaseException) -> BaseException | None:
+def api_failure(error: BaseException, *, exclude_input_errors: bool = False) -> BaseException | None:
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         status = getattr(current, "status_code", None)
+        if exclude_input_errors and getattr(current, "code", None) in (
+            "context_length_exceeded", "content_policy_violation", "content_filter",
+        ):
+            return None
         if (
             isinstance(current, (ApiUnavailable, ConnectionError, TimeoutError))
             or type(current).__name__ in {"APIConnectionError", "APITimeoutError"}

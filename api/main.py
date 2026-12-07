@@ -712,19 +712,26 @@ class JobManager:
             state = normalize_batch(state, store)
         summary = batch_summary(state, store, source_job_id=row["id"])
         can_retry = not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0)
+
+        def batch_entry_payload(entry):
+            steps = [entry["ppt_result"]] if entry.get("ppt_result") else []
+            errors = entry.get("step_errors", {})
+            steps.extend({"name": step, "status": "failed"} for step in errors)
+            if entry.get("ai_waiting"):
+                steps.append({"name": "ai", "status": "pending"})
+            return {
+                **{key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")},
+                **({"steps": steps} if steps else {}),
+            }
+
         return {
             "batch_summary": summary,
+            **({"batch_phase": state["batch_phase"]} if state.get("batch_phase") else {}),
             "can_retry": can_retry,
             **(batch_recovery_warnings(store, state, status=row["status"], job_id=row["id"], can_retry=can_retry)
                if store is not None else {}),
             "import_only": bool(state.get("import_only", False)),
-            "batch_entries": [
-                {
-                    **{key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")},
-                    **({"steps": [entry["ppt_result"]]} if entry.get("ppt_result") else {}),
-                }
-                for entry in state.get("entries", [])
-            ],
+            "batch_entries": [batch_entry_payload(entry) for entry in state.get("entries", [])],
             "folders": state.get("folders", []),
         }
 
@@ -3240,35 +3247,45 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
 
     def batch_operation(state: dict, options: VideoProcessPayload, job_id: str):
         process_transcript = state.get("process_transcript", True)
-        if process_transcript:
-            settings = load_provider_settings()
-            profile = settings.active_profile.model_copy(deep=True)
-            key = resolve_interface_key(profile, settings)
-        else:
-            profile = key = None
+        combined = process_transcript and state.get("extract_slides")
+        profile = key = ai_config_error = None
+        if process_transcript and state.get("batch_phase") != "slides":
+            try:
+                settings = load_provider_settings()
+                profile = settings.active_profile.model_copy(deep=True)
+                key = resolve_interface_key(profile, settings)
+            except (ValueError, OSError) as exc:
+                if not combined:
+                    raise
+                ai_config_error = redact_text(exc)
         slide_selection = SlideSelection(**state["slide_selection"]) if state.get("extract_slides") else None
-        @asr_session()
         @qwen_queue()
         @firered_queue()
         def operation(update, should_cancel):
             store = provider.get()
 
-            def extract_slides(video_id, progress, stop):
+            def extract_slides(video_id, progress, stop, *, assign_images=True):
                 saved = store.list_slides(video_id, include_auxiliary=True)
                 layout = slide_metadata(saved[0]) if saved else {}
-                if process_transcript:
-                    from classcue.slides.runtime import uses_cuda
-                    from classcue.video_transcription.transcriber import unload_model
-                    video = store.get_video(video_id)
-                    if video and uses_cuda(slide_selection.backend, video["duration_ms"] or 0):
-                        unload_model(options.asr_model_id)
                 _, extract = prepare_slide_task(video_id, SlideExtractionPayload(
                     roi=layout.get("roi") or None,
                     ignore_regions=layout.get("ignore_regions") or [],
-                ), store=store, selection=slide_selection)
+                ), store=store, selection=slide_selection, assign_images=assign_images,
+                    check_cuda_on_prepare=False)
                 return extract(progress, stop)
 
+            def assign_slide_images(video_id, stop):
+                from classcue.question_evidence.visuals import assign_after_extraction
+
+                assign_after_extraction(
+                    store, video_id,
+                    slide_root=asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    should_cancel=stop,
+                )
+
             def judge_factory(mode):
+                if ai_config_error is not None:
+                    raise ApiUnavailable(ai_config_error)
                 try:
                     profile.require_ready(key)
                 except ValueError as exc:
@@ -3282,6 +3299,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     update=update, should_cancel=should_cancel, import_video=import_video,
                     judge_factory=judge_factory,
                     slide_step=extract_slides if state.get("extract_slides") else None,
+                    assign_slide_images=assign_slide_images if combined else None,
                 )
             if process_transcript:
                 with frozen_selection(state["asr_selection"], allow_preparation=state["allow_asr_preparation"]):
@@ -3409,7 +3427,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             if payload.extract_slides and not payload.import_only:
                 state.update(extract_slides=True, process_transcript=payload.process_transcript)
                 for entry in state["entries"]:
-                    if entry.get("video_id"):
+                    if entry.get("video_id") and not payload.process_transcript:
                         entry["status"] = "pending_ppt"
             job_id = submit_batch_state(state, payload, mcp_request=mcp_request, asr_confirmation=asr_confirmation)
             return {
@@ -4008,7 +4026,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {"job_id": job_id, "video_id": video_id, "status": "queued", "job_type": "slide_extract"}
 
-    def prepare_slide_task(video_id, options=None, *, store=None, selection=None):
+    def prepare_slide_task(video_id, options=None, *, store=None, selection=None,
+                           assign_images=True, check_cuda_on_prepare=True):
         options = options or SlideExtractionPayload()
         try:
             selection, operation = prepare_extraction(
@@ -4018,6 +4037,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 ignore_regions=tuple(region.to_roi() for region in options.ignore_regions),
                 force=options.force, backend=options.backend, selection=selection,
                 invalidate_size_cache=lambda: status_cache.clear_sizes(slide_resource_key()),
+                assign_images=assign_images, check_cuda_on_prepare=check_cuda_on_prepare,
             )
         except SlideCudaError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
