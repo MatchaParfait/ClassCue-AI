@@ -25,7 +25,7 @@ if (Test-Path -LiteralPath $Journal) {
     if ($Transaction.status -eq "replacing") {
         if ($Transaction.id -notmatch '^[a-f0-9]{32}$') { throw "Invalid update recovery identity." }
         $Recovery = Join-Path $ProjectRoot ".runtime\updates\helper\$($Transaction.id)\worker.py"
-        if (-not (Test-Path -LiteralPath $Recovery)) { throw "The trusted recovery helper is missing. See docs/releases.md." }
+        if (-not (Test-Path -LiteralPath $Recovery)) { throw "The trusted recovery helper is missing. Keep the installation and update backups and contact the maintainer." }
     }
 }
 if ($Recovery) {
@@ -33,7 +33,7 @@ if ($Recovery) {
 } else {
     & $Python -c "from classcue.updates.install import recover_at_launch; from pathlib import Path; recover_at_launch(Path.cwd())"
 }
-if ($LASTEXITCODE -ne 0) { throw "Update recovery could not finish. See .runtime/updates/backups and docs/releases.md." }
+if ($LASTEXITCODE -ne 0) { throw "Update recovery could not finish. Keep the installation and .runtime/updates/backups for recovery." }
 Write-Host "Checking the bundled GTCRN playback model..." -ForegroundColor Cyan
 & $Python (Join-Path $PSScriptRoot "prepare_gtcrn.py")
 if ($LASTEXITCODE -ne 0) {
