@@ -28,7 +28,7 @@ def router(provider, jobs, ensure_changes, *, batch=None, setup=None):
         try:
             service = CourseTools(provider, jobs, ensure_changes=ensure_changes,
                                   origin=str(request.base_url), batch=batch, setup=setup)
-            if tool in {"read_slide", "read_video_frame", "search_library"}:
+            if tool in {"read_slide", "read_video_frame", "search_library", "preview_batch", "start_batch_processing"}:
                 return service.call(tool, payload.arguments, expected_library_id=payload.library_id)
             if tool == "plan_setup":
                 result = service.call(tool, payload.arguments, expected_library_id=payload.library_id)

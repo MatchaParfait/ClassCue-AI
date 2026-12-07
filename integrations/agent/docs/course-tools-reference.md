@@ -15,16 +15,14 @@
 | `start_semantic_index` | 明确指定课程或视频 | 仅使用已准备模型建立本地字幕索引，返回可查询、取消的任务 ID |
 | `read_transcript` | 视频 ID；可选起止秒数、`format`、`max_chars`、条数和续读游标，省略时间请求全片 | 默认 `[起始秒,结束秒,原文]` 紧凑行，或显式读取带编号和毫秒精度的详细行；字幕版本、总句数、当前条数和续读位置 |
 | `open_video` | 视频 ID、可选起始秒数 | 桌面导航请求结果，不冒充播放器已经完成定位 |
-| `start_transcription` | `course_id` 或 `video_ids`，二选一 | 后台任务 ID、实际模型／设备、统计；无缺失则无需新建任务 |
-| `start_processing_sequence` | 课程或视频集合、可选 `steps`、必填 `request_id` | 仅本地的顺序任务，默认 ASR → PPT；逐视频、逐步骤保存状态，失败即停止 |
 | `plan_setup` | `goal`，可选偏好、型号和设备、是否设为默认 | 检查本机，返回可复用选择或模型准备计划 |
 | `start_setup` | `plan_id` 和 `request_id` | 后台准备及验证，可用任务 ID 查询或停止。同一请求 ID 可找回原任务 |
-| `preview_batch` | `course_id`、`video_ids`、`folders` 三选一，可附处理选项 | 范围、字幕覆盖、可用分析方案、导入与 AI 影响；不创建任务或调用模型 |
-| `start_batch_processing` | 同预览参数，另需 `request_id` | 提交已有完整批处理；返回持久任务 ID、模型、方案、统计及结果 |
+| `preview_batch` | `groups`，每组使用课程、视频 ID 或本机目录之一，并声明操作 | 各组命中、已有结果、待做步骤、缺少的字幕和导入或 AI 影响 |
+| `start_batch_processing` | 同预览参数，另需 `request_id` | 将所有组一次提交，返回一个持久任务 ID |
 | `retry_batch` | 完整批次 `job_id`、新动作的 `request_id`、有重转提示时的 `retranscription_confirmation` | 重试未完成项，复用已保存的结果，继续原批次要求的未完成重转 |
 | `resume_batch` | 资源暂停的完整批次 `job_id`、新动作的 `request_id`、有重转提示时的 `retranscription_confirmation` | 创建续跑任务，资源问题需先解除 |
-| `get_job` | `job_id`，顺序任务或完整批次明细可分页 | 状态、进度、统计、逐项结果及后续动作 |
-| `cancel_job` | `job_id` | 请求停止纯转写、顺序任务或完整批次；保留已保存结果，不开放其他类型任务取消 |
+| `get_job` | `job_id`，逐项结果可分页 | 状态、进度、统计、逐视频步骤及后续动作 |
+| `cancel_job` | `job_id` | 请求停止处理任务并保留已保存结果 |
 | `list_slides` | 视频 ID、起止秒数、分页 | 时段内已提取的 PPT 状态、可见区间和图片 ID，不启动提取 |
 | `read_slide` | 视频 ID、PPT 图片 ID | 原生 MCP 图像及尺寸，校验图片所属视频 |
 | `read_video_frame` | 视频 ID、秒数 | 指定时刻的实际视频画面，不要求已有 PPT |
@@ -148,12 +146,9 @@ MCP 返回这些地址，课程 Skill 规定回答时如何引用，不单独决
 `/open/review/` 仍接受旧播放链接。HTTP 回看链接需要本地 API 可访问，
 MCP 检索可按需启动本地 API。
 
-任务写入既有 `processing_jobs`：纯转写为 `course_transcribe`，
-完整批处理为原有 `batch_video_process`，顺序任务为 `course_sequence`。
-MCP 可查询、取消和重试界面创建的完整批次。
-纯转写重复提交相同活动目标返回原任务，完整批处理按 `request_id` 复用；
-其他任务冲突继续遵循应用原有互斥规则。
-任务队列中的视频受文件变更保护，不因尚未轮到该视频而允许移动或改名。
+新提交写入既有 `processing_jobs`，类型为 `batch_video_process`。
+MCP 可查询、取消和重试界面创建的批次，也可查询已保存的 `course_transcribe` 和 `course_sequence` 历史任务。
+同一 `request_id` 重发相同参数可找回原任务。任务队列中的视频受文件变更保护。
 
 工具输入使用对象 schema、排斥未知字段并校验互斥目标；普通数据输出同时提供
 `structuredContent` 和兼容文本，声明 `outputSchema`。`read_slide` 与
@@ -165,17 +160,6 @@ Base64 只放入图像块，不复制到文字上下文。业务错误通过 MCP
 
 ## 任务执行规则
 
-### 纯转写
-
-转写只补缺字幕、不覆盖已有结果、不提取考点。
-缺少模型权重或依赖时，可在聊天中确认准备当前模型。也可先使用独立的初始化 Skill 选择模型和设备。
-模型及设备设置在提交时固定，后续修改全局选择不影响该任务。
-任务由 ClassCue 后台执行，Codex 查询进度；取消保留已完成字幕。
-进程中断后可查到原任务，再提交原范围时跳过已有字幕，不自动启动恢复任务。
-模型没有识别到可保存字幕时，该视频明确记为失败并提示检查语音，继续处理后续视频。
-桌面任务中心显示“课程转写”、实际模型、逐视频状态和失败原因；
-中断后未完成项显示为待转写。
-
 ### 初始化转写模型
 
 将 `integrations/agent/skills/classcue-setup/` 放到客户端的 Skill 目录，沿用课程 MCP 连接。
@@ -186,38 +170,39 @@ Base64 只放入图像块，不复制到文字上下文。业务错误通过 MCP
 用户同时要求转写时才继续处理指定的视频。反馈精度或速度时，Agent 可通过同一 Skill 推荐替代方案。
 另装模型与改默认分别由 `prepare_only` 和 `set_default` 表达。
 
-### 顺序处理
+### 按范围提交处理批次
 
-`start_processing_sequence` 一次提交步骤，由 APP 后台在每个视频内按顺序执行，
-不依赖 Agent 持续等待。默认 `steps=["transcribe","extract_slides"]`，
-也可只运行其中一步，或显式指定两步的相反顺序；步骤不能重复。
-转写使用提交时选定的 ASR 模型和设备，已有字幕直接复用。模型需要准备时先征求用户确认。PPT 使用现有提取器及缓存，
-不强制覆盖、不调用考点或题目分析。失败、资源中断或取消后停止整个顺序任务，
-后续步骤及其他视频不再执行，已保存字幕和 PPT 保留。
-实际转写前释放空闲的 GPU PPT 进程，避免上一视频提取后继续占用资源；
-已有字幕而跳过转写时保留 PPT 进程复用。释放期间取消任务后不再初始化 ASR，
-下一次 GPU PPT 提取按需重启进程，不改变识别模型或字幕内容。
-应用重启会将任务记为中断；使用新请求标识重新提交原步骤，可复用已保存产物。
-聊天结束不停止任务，但 APP 所属服务必须保持运行。
+`preview_batch` 和 `start_batch_processing` 接受相同的 `groups`。每组以 `course_id`、
+`video_ids` 或用户指定的本机绝对 `input_directory` 选择范围。操作从 `transcribe`（补字幕）、
+`extract_slides`（提 PPT）和 `analyze`（使用字幕分析）中选择，可在同一组组合。
+例如一个请求要求给第一门课补字幕并提 PPT，给第二门课补缺失的 PPT：
 
-### 完整批处理
+```json
+{
+  "request_id": "process-course-001",
+  "groups": [
+    {"course_id": "folder:12", "operations": ["transcribe", "extract_slides"]},
+    {"course_id": "folder:34", "operations": ["extract_slides"], "only_missing": "slides"}
+  ]
+}
+```
 
-Agent 先预览范围与影响，再调用应用已有完整批处理；也可指定若干视频，
-或导入用户指定的本机绝对目录。完整批处理会复用已有字幕，必要时转写，
-按 `analysis_modes` 执行考点召回／题目提取，可能调用已配置的 AI 服务并产生费用。
-仅补字幕、顺序任务和完整批处理都会在需要转写时检查模型权重和所选设备的环境。
-如果缺少权重或依赖，工具会列出缺项并停止提交。Agent 应向用户说明要下载或安装什么。
-用户明确同意后，再使用原任务参数和提示里的 `asr_preparation_confirmation` 重试。
-如果模型或设备已切换，重新检查并确认。模型已准备的任务可直接提交。
+已有有效 PPT 结果的视频会跳过该组的 `extract_slides`。同组若选择了其他操作，仍执行对应操作。
+提取未找到稳定页面时没有成功发布的结果，仍算缺失。预览用 `match_count` 和 `selected_count`
+区分命中和入选，`work_counts` 显示待做的步骤数量。重叠视频的操作合并，按阶段执行，一个请求得到一个任务 ID。
+通过 `get_job` 查询逐视频操作和步骤状态。取消或中断时保留已保存的结果，重试或续跑会复用有效结果。
 
-目录导入递归检查整棵目录树，沿用应用的归档规则：
-校验成功后删除来源文件；内容重复时复用已有视频并保留来源。
-`import_only=true` 只导入，不执行 ASR 或 AI 分析。
-`force_retranscribe=true` 会按原流程替换字幕和复习结果，只用于明确的重新转写请求。
-重试或续跑仍沿用原要求。已提交的新字幕会被复用。如果旧批次的 `get_job` 返回
-`retranscription_warning`，先告知用户当前字幕和复习结果可能被覆盖。用户明确同意后，
-再将其中的 `confirmation` 作为 `retranscription_confirmation` 提交。若任务或资料发生变化，
-重新查询并确认。
+只有明确选 `analyze` 的视频才可能向当前 AI 服务发送字幕并产生费用。仅分析的视频缺字幕时，
+预览列出相关视频，提交会拒绝缺前置条件的任务。若用户同时要求补字幕，请明确选择 `transcribe`。
+省略 `options.analysis_modes` 沿用 APP 方案，可在预览后传入 `expected_recall_revision` 防止设置变化。
+
+目录递归导入，按 APP 归档设置决定是否在校验后删除来源。重复视频复用库内身份并保留来源文件。
+仅导入时传 `import_only=true`，各组指定 `input_directory` 并省略操作。
+
+转写模型和设备在提交时固定。缺少权重或依赖时，先说明模型和设备，等用户同意后使用后端返回的
+`asr_preparation_confirmation` 重试。仅在用户明确要求重新转写时使用 `options.force_retranscribe`。
+预览或任务查询返回 `retranscription_warning` 时，向用户说明覆盖字幕和复习结果的影响。用户明确同意后，
+将其中的 `confirmation` 作为 `retranscription_confirmation` 提交。资料变化使确认失效时重新查询并确认。
 
 ## 维护与验证
 
@@ -424,7 +409,7 @@ Agent 可以这样完成：
 
 这里没有另一个模型替 Agent 回答：APP 只查找已保存材料、解码画面并返回证据，
 Agent 负责选择候选和解释。没有 PPT 时工具返回空列表，不自动启动提取；
-用户同意提取时才提交 `start_processing_sequence(steps=["extract_slides"], ...)`。
+用户同意提取时才提交 `start_batch_processing(groups=[{video_ids: [...], operations: ["extract_slides"]}], ...)`。
 不知道此前任务的 ID 时，可用 `list_jobs` 找回后再 `get_job`。
 
 ### 明确考点直接搜索，模糊印象边解释边定位
@@ -484,7 +469,7 @@ Agent 先读相关片段的完整字幕，比较是否切题、条件是否一�
 - `read_analysis` 读取已经保存的结果，隐藏已移除条目，区分 `manual` 与 `analysis`。
   `analysis_runs` 用来区分尚未分析和完成后零候选；手动题目可能独立于分析存在。
   长文字通过 `text_truncated` 标明截断，模型概括不能冒充教师原话。
-- `list_jobs` 只覆盖课程纯转写、顺序任务和完整批次，不列模型下载、迁移等管理任务。
+- `list_jobs` 列出课程处理、语义检索、转写初始化及历史课程任务。
   `get_processing_status` 只读已有模型检查缓存，保留检查时间和 `unknown`，
   不加载模型、不检查资源余量、不验证密钥、不发起网络测试。
   AI 的 `profile_configured` 只表示模型和地址已填写，不能证明连接可用。

@@ -62,6 +62,46 @@ def extraction_identity(
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+def _cached_rows(rows, slide_root: Path, identity: str) -> bool:
+    return bool(rows) and all(
+        row["cache_identity"] == identity and (slide_root / row["image_path"]).is_file()
+        for row in rows
+    )
+
+
+def _extraction_input(video, roi, ignore_regions, min_stable_seconds):
+    if video is None:
+        raise ValueError("视频记录不存在")
+    source = Path(str(video["video_path"])).expanduser().resolve()
+    if not source.is_file():
+        raise ValueError("原视频已被移动或删除")
+    width, height, duration, region, ignored = extractor.video_metadata(source, roi, ignore_regions)
+    stat = source.stat()
+    identity = extraction_identity(
+        str(video["content_hash"]), width, height, duration, region,
+        ignore_regions=ignored, source_stat=(stat.st_size, stat.st_mtime_ns),
+        min_stable_seconds=min_stable_seconds,
+    )
+    return source, duration, region, ignored, stat, identity
+
+
+def has_cached_slides(store, video_id, slide_root, selection) -> bool:
+    """Check the same publication and settings that the extractor can reuse."""
+    rows = store.list_slides(video_id, include_auxiliary=True)
+    if not rows or not all((slide_root / row["image_path"]).is_file() for row in rows):
+        return False
+    try:
+        roi = json.loads(rows[0]["roi_json"] or "{}")
+        ignore_regions = json.loads(rows[0]["ignore_regions_json"] or "[]")
+        *_, identity = _extraction_input(
+            store.get_video(video_id), SlideRoi(**roi) if roi else None,
+            tuple(SlideRoi(**region) for region in ignore_regions), selection.min_stable_seconds,
+        )
+        return _cached_rows(rows, slide_root, identity)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def extract_and_store_slides(
     store, video_id: int, slide_root: Path, *, roi: SlideRoi | None = None,
     ignore_regions: tuple[SlideRoi, ...] = (), force: bool = False,
@@ -79,22 +119,12 @@ def extract_and_store_slides(
     if not valid_min_stable_seconds(min_stable_seconds):
         raise ValueError("PPT 最短稳定时长只能为 2、3 或 4 秒")
     video = store.get_video(video_id)
-    if video is None:
-        raise ValueError("视频记录不存在")
-    source = Path(str(video["video_path"])).expanduser().resolve()
-    if not source.is_file():
-        raise ValueError("原视频已被移动或删除")
-    width, height, duration, region, ignored = extractor.video_metadata(source, roi, ignore_regions)
-    stat = source.stat()
+    source, duration, region, ignored, stat, identity = _extraction_input(
+        video, roi, ignore_regions, min_stable_seconds,
+    )
     source_hash = str(video["content_hash"])
-    identity = extraction_identity(source_hash, width, height, duration, region,
-                                   ignore_regions=ignored, source_stat=(stat.st_size, stat.st_mtime_ns),
-                                   min_stable_seconds=min_stable_seconds)
     old_rows = store.list_slides(video_id, include_auxiliary=True)
-    if not force and old_rows and all(
-        row["cache_identity"] == identity and (slide_root / row["image_path"]).is_file()
-        for row in old_rows
-    ):
+    if not force and _cached_rows(old_rows, slide_root, identity):
         return dict(status="cached", slides=old_rows, count=len(old_rows))
 
     # Each generation owns its files, so a failed replacement cannot damage the published one.

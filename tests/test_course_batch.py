@@ -1,5 +1,6 @@
 """MCP batch operations execute the existing batch engine with synthetic ASR/AI."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from threading import Event
+from threading import Barrier, Event
 from threading import Thread
 
 import pytest
@@ -19,6 +20,10 @@ from classcue.course_mcp.tools import CourseTools
 from classcue.core import TranscriptSegment
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
 from tests.test_web_batch import batch, folder, register_library_videos, wait
+
+
+def groups_for(ids, *operations):
+    return [{"video_ids": ids, "operations": list(operations or ("transcribe", "analyze"))}]
 
 
 def invoke(batch, name, **arguments):
@@ -74,17 +79,17 @@ def test_preview_is_read_only_recursive_and_discloses_existing_effects(batch):
     child = batch.store.create_folder("chapter", parent)
     batch.store.set_video_folder(ids[0], parent)
     batch.store.set_video_folder(ids[1], child)
-    preview = invoke(batch, "preview_batch", course_id=f"folder:{parent}")
+    preview = invoke(batch, "preview_batch", groups=[{"course_id": f"folder:{parent}", "operations": ["transcribe", "analyze"]}])
     assert preview["valid"] and {item["video_id"] for item in preview["videos"]} == set(ids[:2])
     assert preview["effects"]["calls_ai_service"] and preview["effects"]["may_prepare_asr"]
     assert preview["options"]["analysis_modes"] == ["medium_recall"]
     assert preview["options"]["asr_model_id"] == "whisper-turbo"
     assert batch.store.latest_batch_job() is None
     assert batch.asr == batch.ai == []
-    root_preview = invoke(batch, "preview_batch", course_id="root")
+    root_preview = invoke(batch, "preview_batch", groups=[{"course_id": "root", "operations": ["transcribe", "analyze"]}])
     assert [item["video_id"] for item in root_preview["videos"]] == [ids[2]]
     source = folder(batch, "to-import", 1)
-    imported = invoke(batch, "preview_batch", folders=[str(source)], import_only=True)
+    imported = invoke(batch, "preview_batch", groups=[{"input_directory": str(source)}], import_only=True)
     assert imported["import_count"] == 1 and imported["effects"]["moves_imported_sources"]
     assert not imported["effects"]["calls_ai_service"]
     assert (source / "lesson-0.mp4").is_file()
@@ -101,7 +106,7 @@ def test_mcp_full_batch_waits_for_preparation_confirmation(batch, monkeypatch):
         raise transcriber.ASRPreparationRequired("模型权重未下载")
 
     monkeypatch.setattr(transcriber, "require_prepared_asr_model", missing_weights)
-    request = {"video_ids": ids, "request_id": "confirm-asr-batch"}
+    request = {"groups": groups_for(ids), "request_id": "confirm-asr-batch"}
     response = batch.client.post(
         "/api/course-tools/start_batch_processing",
         headers={"Authorization": f"Bearer {connection_token()}"},
@@ -133,7 +138,7 @@ def test_mcp_full_batch_waits_for_preparation_confirmation(batch, monkeypatch):
 
 def test_mcp_full_batch_runs_existing_engine_and_replays_after_reopen(batch):
     ids = register_library_videos(batch, count=2)
-    args = {"video_ids": ids, "options": {"analysis_modes": ["medium_recall", "question_extraction"]},
+    args = {"groups": groups_for(ids), "options": {"analysis_modes": ["medium_recall", "question_extraction"]},
             "request_id": "run-batch-0001"}
     started = invoke(batch, "start_batch_processing", **args)
     assert started["job_type"] == "batch_video_process"
@@ -157,10 +162,221 @@ def test_mcp_full_batch_runs_existing_engine_and_replays_after_reopen(batch):
         reopened.call("retry_batch", {"job_id": started["job_id"], "request_id": args["request_id"]})
 
 
+def test_grouped_batch_checks_analysis_dependency_after_merging_operations(batch, monkeypatch):
+    from classcue.slides import extraction
+
+    asr_id, ppt_id, ai_id = register_library_videos(batch, count=3)
+    slide_calls = []
+
+    def extract(_store, video_id, _root, **_kwargs):
+        slide_calls.append(video_id)
+        return {"status": "completed", "count": 2}
+
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
+    groups = [
+        *groups_for([asr_id], "transcribe"),
+        *groups_for([ppt_id, ppt_id], "extract_slides"),
+        *groups_for([ai_id], "analyze"),
+    ]
+    blocked = invoke(batch, "preview_batch", groups=groups)
+    assert not blocked["valid"] and blocked["missing_subtitles"][0]["video_id"] == ai_id
+    jobs = batch.application.state.jobs
+    service = CourseTools(jobs.provider, jobs, ensure_changes=lambda: None,
+                          origin="http://testserver", batch=batch.application.state.course_batch_tools)
+    with pytest.raises(ValueError, match="缺字幕"):
+        service.call("start_batch_processing", {"groups": groups, "request_id": "mixed-mcp-batch"})
+    assert batch.store.latest_batch_job() is None and batch.asr == batch.ai == slide_calls == []
+
+    batch.store.mark_transcribed(ai_id, [TranscriptSegment(1, 0, 1000, "已有字幕")])
+    groups.extend(groups_for([ppt_id], "extract_slides"))
+    planned = invoke(batch, "preview_batch", groups=groups)
+    assert planned["valid"] and planned["work_counts"] == {"transcribe": 1, "extract_slides": 1, "analyze": 1}
+    started = invoke(batch, "start_batch_processing", groups=groups, request_id="mixed-mcp-batch")
+    assert wait(batch, started["job_id"])["status"] == "completed"
+    state = invoke(batch, "get_job", job_id=started["job_id"])
+    assert {row["video_id"]: row["operations"] for row in state["entries"]} == {
+        asr_id: ["transcribe"], ppt_id: ["extract_slides"], ai_id: ["analyze"],
+    }
+    assert all(set(step) <= {"name", "status", "count", "error"}
+               for entry in state["entries"] for step in entry["steps"])
+    assert batch.asr == ["lesson-0.mp4"] and slide_calls == [ppt_id] and batch.ai == [ai_id]
+    replayed = invoke(batch, "start_batch_processing", groups=list(reversed(groups)), request_id="mixed-mcp-batch")
+    assert replayed["reused"] and replayed["job_id"] == started["job_id"]
+
+
+def test_missing_ppt_filter_excludes_valid_cached_items_and_can_submit_no_work(batch, monkeypatch):
+    from classcue.slides import extraction
+
+    cached, missing = register_library_videos(batch, count=2)
+    course = batch.store.create_folder("合成课程")
+    for video_id in (cached, missing):
+        batch.store.set_video_folder(video_id, course)
+    extracted = []
+    monkeypatch.setattr(extraction, "has_cached_slides", lambda _store, video_id, *_args: video_id == cached)
+
+    def extract(_store, video_id, _root, **_kwargs):
+        extracted.append(video_id)
+        return {"status": "completed", "count": 2}
+
+    monkeypatch.setattr(extraction, "extract_and_store_slides", extract)
+    groups = [{"course_id": f"folder:{course}", "operations": ["extract_slides"], "only_missing": "slides"}]
+    preview = invoke(batch, "preview_batch", groups=groups)
+    assert preview["groups"][0]["match_count"] == 2
+    assert preview["groups"][0]["selected_count"] == preview["total"] == preview["work_counts"]["extract_slides"] == 1
+    assert preview["existing_counts"]["extract_slides"] == 1 and not preview["effects"]["calls_ai_service"]
+    started = invoke(batch, "start_batch_processing", groups=groups, request_id="missing-slides-001")
+    assert wait(batch, started["job_id"])["status"] == "completed"
+    assert [entry["video_id"] for entry in invoke(batch, "get_job", job_id=started["job_id"])["entries"]] == [missing]
+    assert extracted == [missing]
+
+    all_cached = [{"video_ids": [cached], "operations": ["extract_slides"], "only_missing": "slides"}]
+    empty = invoke(batch, "preview_batch", groups=all_cached)
+    assert empty["valid"] and empty["groups"][0]["match_count"] == 1 and empty["total"] == 0
+    finished = invoke(batch, "start_batch_processing", groups=all_cached, request_id="missing-slides-002")
+    assert wait(batch, finished["job_id"])["status"] == "completed"
+    assert invoke(batch, "get_job", job_id=finished["job_id"])["entries"] == []
+    assert extracted == [missing] and batch.asr == batch.ai == []
+
+
+def test_directory_filter_uses_registered_identity_and_skips_import_of_cached_copy(batch, monkeypatch):
+    from classcue.slides import extraction
+
+    cached, = register_library_videos(batch, count=1)
+    monkeypatch.setattr(extraction, "has_cached_slides", lambda _store, video_id, *_args: video_id == cached)
+    directory = batch.root / "incoming"
+    directory.mkdir()
+    duplicate = directory / "duplicate.mp4"
+    duplicate.write_bytes(Path(batch.store.get_video(cached)["video_path"]).read_bytes())
+    groups = [{"input_directory": str(directory), "operations": ["extract_slides"], "only_missing": "slides"}]
+    preview = invoke(batch, "preview_batch", groups=groups)
+    assert preview["valid"] and preview["groups"][0]["match_count"] == 1 and preview["total"] == 0
+    assert preview["import_count"] == 0 and not preview["effects"]["imports_sources"]
+    job = invoke(batch, "start_batch_processing", groups=groups, request_id="cached-local-source")
+    assert wait(batch, job["job_id"])["status"] == "completed"
+    assert duplicate.is_file() and not batch.store.list_folders()
+
+
+@pytest.mark.parametrize("source_change", [None, "changed", "removed"])
+def test_local_duplicate_operations_require_verified_source_at_execution(batch, source_change):
+    asr_id, = register_library_videos(batch, count=1)
+    library_video = Path(batch.store.get_video(asr_id)["video_path"])
+    incoming = batch.root / "incoming"
+    incoming.mkdir()
+    source = incoming / "copied-lesson.mp4"
+    source.write_bytes(library_video.read_bytes())
+    groups = [*groups_for([asr_id], "analyze"),
+              {"input_directory": str(incoming), "operations": ["transcribe"]}]
+    preview = invoke(batch, "preview_batch", groups=groups)
+    assert preview["valid"] and preview["total"] == 1
+
+    jobs = batch.application.state.jobs
+    release = Event()
+    jobs.executor.submit(release.wait, 10)
+    try:
+        started = invoke(batch, "start_batch_processing", groups=groups, request_id="verify-before-union")
+        if source_change == "changed":
+            source.write_bytes(b"different synthetic source")
+        elif source_change == "removed":
+            source.unlink()
+    finally:
+        release.set()
+
+    result = wait(batch, started["job_id"])
+    state = invoke(batch, "get_job", job_id=started["job_id"])
+    if source_change is None:
+        assert result["status"] == "completed" and batch.asr == [library_video.name] and batch.ai == [asr_id]
+    else:
+        assert not batch.asr and not batch.ai and not batch.store.has_transcript(asr_id)
+        registered = next(entry for entry in state["entries"] if entry["video_id"] == asr_id)
+        assert registered["operations"] == ["analyze"]
+
+
+def test_slow_preview_keeps_job_cancellation_available(batch, monkeypatch):
+    from classcue.video_import import managed_library
+
+    video_id, = register_library_videos(batch, count=1)
+    source = folder(batch, "slow-preview", 1)
+    entered, release = Event(), Event()
+    original_hash = managed_library.hash_video_source
+
+    def paused_hash(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original_hash(*args, **kwargs)
+
+    monkeypatch.setattr(managed_library, "hash_video_source", paused_hash)
+    jobs = batch.application.state.jobs
+    unblock_worker = Event()
+    jobs.executor.submit(unblock_worker.wait, 10)
+    try:
+        started = invoke(batch, "start_batch_processing", groups=groups_for([video_id], "transcribe"),
+                         request_id="preview-cancel-test")
+        with ThreadPoolExecutor(2) as requests:
+            pending = requests.submit(invoke, batch, "preview_batch", groups=[{
+                "input_directory": str(source), "operations": ["transcribe"],
+            }])
+            try:
+                assert entered.wait(5)
+                cancellation = requests.submit(invoke, batch, "cancel_job", job_id=started["job_id"])
+                assert cancellation.result(timeout=5)["job_id"] == started["job_id"]
+            finally:
+                release.set()
+            assert pending.result(timeout=5)["valid"]
+    finally:
+        unblock_worker.set()
+    assert wait(batch, started["job_id"])["status"] == "interrupted"
+    assert batch.asr == []
+
+
+def test_concurrent_starts_share_idempotent_submission(batch, monkeypatch):
+    video_id, = register_library_videos(batch, count=1)
+    barrier = Barrier(2, timeout=5)
+    original_plan = CourseTools._batch_plan
+
+    def overlapping_plan(self, *args):
+        plan = original_plan(self, *args)
+        barrier.wait()
+        return plan
+
+    monkeypatch.setattr(CourseTools, "_batch_plan", overlapping_plan)
+    arguments = {"groups": groups_for([video_id], "transcribe"), "request_id": "concurrent-start-001"}
+    with ThreadPoolExecutor(2) as requests:
+        first = requests.submit(invoke, batch, "start_batch_processing", **arguments)
+        second = requests.submit(invoke, batch, "start_batch_processing", **arguments)
+        responses = [first.result(timeout=10), second.result(timeout=10)]
+    assert responses[0]["job_id"] == responses[1]["job_id"]
+    assert {response["reused"] for response in responses} == {False, True}
+    assert wait(batch, responses[0]["job_id"])["status"] == "completed" and batch.asr == ["lesson-0.mp4"]
+
+
+def test_grouped_start_requires_current_overwrite_confirmation(batch):
+    video_id, = register_library_videos(batch, count=1)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 900, "旧字幕")])
+    preview_args = {"groups": groups_for([video_id], "transcribe"), "options": {"force_retranscribe": True}}
+    request = {**preview_args, "request_id": "confirm-overwrite-001"}
+    old = invoke(batch, "preview_batch", **preview_args)["retranscription_warning"]["confirmation"]
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 900, "后来修改")])
+    jobs = batch.application.state.jobs
+    rejected = batch.client.post("/api/course-tools/start_batch_processing",
+        headers={"Authorization": f"Bearer {connection_token()}"},
+        json={"library_id": jobs.provider.library_id(),
+              "arguments": {**request, "retranscription_confirmation": old}},
+    )
+    assert rejected.status_code == 409 and batch.store.latest_batch_job() is None
+    preview = invoke(batch, "preview_batch", **preview_args)
+    current = preview["retranscription_warning"]["confirmation"]
+    assert current != old and preview["effects"]["replaces_existing_transcripts"]
+    started = invoke(batch, "start_batch_processing", **request, retranscription_confirmation=current)
+    assert wait(batch, started["job_id"])["status"] == "completed"
+    assert batch.asr == ["lesson-0.mp4"] and batch.ai == []
+    replay = invoke(batch, "start_batch_processing", **request)
+    assert replay["reused"] and replay["job_id"] == started["job_id"]
+
+
 def test_retry_reuses_transcripts_and_completed_modes_and_is_idempotent(batch):
     ids = register_library_videos(batch, count=2)
     batch.outcomes.extend([None, ApiUnavailable("synthetic unavailable")])
-    first = invoke(batch, "start_batch_processing", video_ids=ids,
+    first = invoke(batch, "start_batch_processing", groups=groups_for(ids),
                    options={"analysis_modes": ["medium_recall", "low_recall"]},
                    request_id="first-batch-0001")
     assert wait(batch, first["job_id"])["status"] == "awaiting_api"
@@ -249,7 +465,7 @@ def test_resume_resource_paused_batch_uses_existing_resume_and_replays(batch, mo
     def paused(*_args, **_kwargs):
         raise ResourcePaused("synthetic memory pressure")
     monkeypatch.setattr(transcription_media, "transcribe_video_audio", paused)
-    first = invoke(batch, "start_batch_processing", video_ids=ids, request_id="paused-batch-001")
+    first = invoke(batch, "start_batch_processing", groups=groups_for(ids), request_id="paused-batch-001")
     paused_result = wait(batch, first["job_id"])
     assert paused_result["status"] == "resource_paused" and paused_result["can_retry"] is False
     paused_mcp = invoke(batch, "get_job", job_id=first["job_id"])
@@ -277,7 +493,7 @@ def test_cancel_full_batch_preserves_completed_item_and_duplicate_start(batch, m
                 raise ProcessingCancelled("synthetic cancel")
         return original(*args, **kwargs)
     monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
-    arguments = {"video_ids": ids, "request_id": "cancel-batch-001"}
+    arguments = {"groups": groups_for(ids), "request_id": "cancel-batch-001"}
     try:
         first = invoke(batch, "start_batch_processing", **arguments)
         assert entered.wait(5)
@@ -288,13 +504,13 @@ def test_cancel_full_batch_preserves_completed_item_and_duplicate_start(batch, m
         release.set()
     assert wait(batch, first["job_id"])["status"] == "interrupted"
     assert batch.store.has_transcript(ids[0]) and not batch.store.has_transcript(ids[1])
-    assert batch.store.get_analysis_run(ids[0], "medium_recall")["status"] == "completed"
+    assert batch.ai == []
     assert invoke(batch, "cancel_job", job_id=first["job_id"])["status"] == "interrupted"
 
 
 def test_import_only_uses_existing_move_and_does_not_call_asr_or_ai(batch):
     source = folder(batch, "import-only", 1)
-    args = {"folders": [str(source)], "import_only": True, "request_id": "import-batch-001"}
+    args = {"groups": [{"input_directory": str(source)}], "import_only": True, "request_id": "import-batch-001"}
     result = invoke(batch, "start_batch_processing", **args)
     assert wait(batch, result["job_id"])["status"] == "completed"
     assert not (source / "lesson-0.mp4").exists()
@@ -304,16 +520,20 @@ def test_import_only_uses_existing_move_and_does_not_call_asr_or_ai(batch):
 
 @pytest.mark.parametrize("tool,arguments", [
     ("preview_batch", {}),
-    ("preview_batch", {"video_ids": [True]}),
-    ("preview_batch", {"video_ids": [1], "course_id": "root"}),
-    ("preview_batch", {"video_ids": [1], "options": {"force_retranscribe": "false"}}),
-    ("preview_batch", {"folders": ["relative/path"]}),
-    ("preview_batch", {"video_ids": [1], "import_only": True}),
-    ("preview_batch", {"video_ids": [1], "options": {"analysis_modes": []}}),
-    ("preview_batch", {"video_ids": [1], "options": {"analysis_modes": ["unknown"]}}),
-    ("preview_batch", {"video_ids": [1], "options": {"asr_model_id": ""}}),
-    ("preview_batch", {"video_ids": [1], "options": {"api_key": "unexpected"}}),
-    ("start_batch_processing", {"video_ids": [1]}),
+    ("preview_batch", {"groups": []}),
+    ("preview_batch", {"groups": groups_for([True])}),
+    ("preview_batch", {"groups": [{"video_ids": [1], "course_id": "root", "operations": ["transcribe"]}]}),
+    ("preview_batch", {"groups": groups_for([1]), "options": {"force_retranscribe": "false"}}),
+    ("preview_batch", {"groups": [{"input_directory": "relative/path"}], "import_only": True}),
+    ("preview_batch", {"groups": groups_for([1]), "import_only": True}),
+    ("preview_batch", {"groups": groups_for([1]), "options": {"analysis_modes": []}}),
+    ("preview_batch", {"groups": groups_for([1]), "options": {"analysis_modes": ["unknown"]}}),
+    ("preview_batch", {"groups": groups_for([1]), "options": {"asr_model_id": ""}}),
+    ("preview_batch", {"groups": groups_for([1]), "options": {"api_key": "unexpected"}}),
+    ("preview_batch", {"groups": groups_for([1], "transcribe", "transcribe")}),
+    ("preview_batch", {"groups": [{**groups_for([1], "transcribe")[0], "only_missing": "slides"}]}),
+    ("preview_batch", {"groups": groups_for([1], "extract_slides"), "options": {"force_retranscribe": True}}),
+    ("start_batch_processing", {"groups": groups_for([1])}),
     ("retry_batch", {"job_id": "unknown", "request_id": "x"}),
 ])
 def test_invalid_mcp_batch_parameters_fail_before_creating_jobs(batch, tool, arguments):
@@ -339,7 +559,7 @@ def test_batch_errors_and_job_type_boundaries(batch):
     response = batch.client.post("/api/course-tools/preview_batch", headers={
         "Authorization": f"Bearer {connection_token()}"},
         json={"library_id": jobs.provider.library_id(),
-              "arguments": {"video_ids": ids, "options": {"analysis_modes": ["custom_" + "f" * 32]}}})
+              "arguments": {"groups": groups_for(ids), "options": {"analysis_modes": ["custom_" + "f" * 32]}}})
     assert response.status_code == 400
 
 
@@ -347,7 +567,7 @@ def test_batch_query_paginates_and_handles_legacy_empty_request_rows(batch):
     ids = register_library_videos(batch, count=3)
     batch.store.create_job("legacy_empty", "batch_video_process")
     batch.store.update_job("legacy_empty", status="completed")
-    result = invoke(batch, "start_batch_processing", video_ids=ids, request_id="paging-batch-001")
+    result = invoke(batch, "start_batch_processing", groups=groups_for(ids), request_id="paging-batch-001")
     wait(batch, result["job_id"])
     first = invoke(batch, "get_job", job_id=result["job_id"], limit=2)
     assert len(first["entries"]) == 2 and first["has_more"] and first["next_offset"] == 2
@@ -355,7 +575,7 @@ def test_batch_query_paginates_and_handles_legacy_empty_request_rows(batch):
     assert len(second["entries"]) == 1 and not second["has_more"]
     assert {entry["video_id"] for entry in first["entries"] + second["entries"]} == set(ids)
     state = json.loads(batch.store.get_job(result["job_id"])["request_json"])
-    state["entries"][0]["error"] = "synthetic long failure " * 1000
+    state["entries"][0]["steps"][0].update(status="failed", error="synthetic long failure " * 1000)
     state["api_error"] = "synthetic API failure " * 1000
     batch.store.update_job(result["job_id"], request_json=json.dumps(state))
     bounded = invoke(batch, "get_job", job_id=result["job_id"])
@@ -366,14 +586,14 @@ def test_batch_query_paginates_and_handles_legacy_empty_request_rows(batch):
 def test_ui_retry_does_not_copy_original_mcp_identity(batch):
     ids = register_library_videos(batch, count=1)
     batch.outcomes.append(ApiUnavailable("synthetic unavailable"))
-    first = invoke(batch, "start_batch_processing", video_ids=ids, request_id="ui-retry-start-001")
+    first = invoke(batch, "start_batch_processing", groups=groups_for(ids), request_id="ui-retry-start-001")
     wait(batch, first["job_id"])
     ui_retry = batch.client.post(f"/api/jobs/{first['job_id']}/retry")
     assert ui_retry.status_code == 202
     new_id = ui_retry.json()["id"]
     wait(batch, new_id)
     assert "mcp_request" not in json.loads(batch.store.get_job(new_id)["request_json"])
-    replay = invoke(batch, "start_batch_processing", video_ids=ids, request_id="ui-retry-start-001")
+    replay = invoke(batch, "start_batch_processing", groups=groups_for(ids), request_id="ui-retry-start-001")
     assert replay["job_id"] == first["job_id"] and replay["reused"]
 
 
@@ -425,6 +645,8 @@ def test_real_stdio_mcp_batch_reaches_authenticated_http_and_returns_tool_errors
             pytest.fail(message, pytrace=False)
         pytest.skip(message)
     ids = register_library_videos(batch, count=1)
+    protocol_folder = batch.store.create_folder("synthetic protocol course")
+    batch.store.set_video_folder(ids[0], protocol_folder)
     from classcue.playback.bookmarks import StudyBookmarkStore
     StudyBookmarkStore(batch.store).create(ids[0], 200, "自注意力：Q/K/V 计算示例")
     from classcue.core import TranscriptSegment

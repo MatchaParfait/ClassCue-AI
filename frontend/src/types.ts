@@ -523,7 +523,7 @@ export interface Job extends JobStatus {
     status: string;
     error?: string | null;
     warning?: string | null;
-    steps?: Array<{ name: string; status: string; count?: number }>;
+    steps?: Array<{ name: string; status: string; count?: number; error?: string }>;
   }>;
   folders?: Array<{ folder_id: number; name: string; path: string }>;
 }

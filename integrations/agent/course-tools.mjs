@@ -180,11 +180,14 @@ const batchJobSchema = { ...resultSchema, properties: {
 }, required: ["library_id", "job_id", "job_type", "status", "summary"] };
 const batchPreviewSchema = { ...resultSchema, properties: {
   ...resultSchema.properties, valid: { type: "boolean" }, total: { type: "integer", minimum: 0 },
+  groups: { type: "array", items: { type: "object" } },
+  work_counts: { type: "object", additionalProperties: { type: "integer", minimum: 0 } },
+  missing_subtitles: { type: "array", items: { type: "object" } },
   options: { type: "object" }, effects: { type: "object", properties: {
     calls_ai_service: { type: "boolean" }, moves_imported_sources: { type: "boolean" },
     replaces_existing_transcripts: { type: "boolean" }, may_prepare_asr: { type: "boolean" },
   }, required: ["calls_ai_service", "moves_imported_sources", "replaces_existing_transcripts", "may_prepare_asr"] },
-}, required: ["library_id", "valid", "total", "options", "effects"] };
+}, required: ["library_id", "valid", "total", "groups", "work_counts", "options", "effects"] };
 const requestId = { type: "string", minLength: 8, maxLength: 100, pattern: "^[a-zA-Z0-9_-]+$",
   description: "本次动作的唯一请求标识。超时重试使用相同标识和参数；新操作使用新标识。" };
 const setupPlanId = { type: "string", pattern: "^[a-f0-9]{32}$" };
@@ -209,22 +212,41 @@ const batchOptions = { type: "object", additionalProperties: false, properties: 
   force_retranscribe: { type: "boolean", default: false,
     description: "仅在用户明确要求重新转写时使用；会替换已有字幕和复习结果。" },
 } };
-const batchTarget = {
-  course_id: { ...course.course_id, description: "课程或文件夹 ID。与 video_ids、folders 三选一。" },
+const batchOperations = ["transcribe", "extract_slides", "analyze"];
+const batchGroup = { type: "object", additionalProperties: false, properties: {
+  course_id: { ...course.course_id, description: "list_courses 返回的课程或库内文件夹 ID。" },
   video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 },
-  folders: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 1000 },
-    description: "用户指定的本机绝对目录。递归导入，归档校验后删除来源文件；重复视频保留来源。" },
-  options: batchOptions, import_only: { type: "boolean", default: false,
-    description: "仅适用于 folders，只导入而不转写或调用 AI。" },
+  input_directory: { type: "string", minLength: 1, maxLength: 1000,
+    description: "用户明确指定的本机绝对目录。递归导入，并按现有归档设置决定是否删除来源。" },
+  operations: { type: "array", maxItems: 3, uniqueItems: true, items: { enum: batchOperations },
+    description: "transcribe 补字幕，extract_slides 提 PPT，analyze 按方案分析字幕。只列用户要求的操作。" },
+  only_missing: { const: "slides", description: "只对没有有效 PPT 提取结果的视频执行 extract_slides；同组其他操作不受筛选影响。" },
+}, oneOf: ["course_id", "video_ids", "input_directory"].map(name => ({ required: [name] })),
+  if: { required: ["only_missing"] }, then: { required: ["operations"], properties: {
+    operations: { contains: { const: "extract_slides" } },
+  } } };
+const batchTarget = {
+  groups: { type: "array", minItems: 1, maxItems: 20, items: batchGroup,
+    description: "同一个用户请求中的所有范围。不同范围可选不同操作，重叠视频的操作合并成一个任务。" },
+  options: batchOptions,
+  import_only: { type: "boolean", default: false,
+    description: "只导入本机文件。各组仅指定 input_directory，省略 operations。" },
   expected_recall_revision: { type: "integer", minimum: 0,
-    description: "沿用 APP 方案时传入预览返回的 recall_selection_revision，设置变化则要求重新预览。" },
+    description: "分析沿用 APP 方案时传入预览的 recall_selection_revision，设置变化时重新预览。" },
 };
-const batchTargetRule = { oneOf: ["course_id", "video_ids", "folders"].map(name => ({ required: [name] })) };
+const batchTargetRule = {
+  if: { required: ["import_only"], properties: { import_only: { const: true } } },
+  then: { properties: { groups: { items: { required: ["input_directory"],
+    properties: { operations: { maxItems: 0 } } } } } },
+  else: { properties: { groups: { items: { required: ["operations"], properties: { operations: { minItems: 1 } } } } } },
+};
+const retranscriptionConfirmation = { type: "string", minLength: 64, maxLength: 64,
+  description: "有重转覆盖提示时说明影响，用户明确同意后传入预览或任务查询返回的 confirmation。" };
 function tool(name, description, properties, required = [], readOnly = true, annotations = {}, rules = {}) {
   // Image tools use content only; outputSchema would require structuredContent.
   const outputSchema = ["read_slide", "read_video_frame"].includes(name) ? undefined
     : retrievalSchemas[name] ?? (name === "plan_setup" ? setupPlanSchema : name === "preview_batch" ? batchPreviewSchema
-    : ["start_batch_processing", "retry_batch", "resume_batch", "start_processing_sequence",
+    : ["start_batch_processing", "retry_batch", "resume_batch",
       "start_semantic_prepare", "start_semantic_setup", "start_setup", "get_job", "cancel_job"].includes(name)
       ? batchJobSchema : resultSchema);
   const schema = playbackTools.has(name)
@@ -311,36 +333,26 @@ const allCourseTools = [
   tool("start_setup", "提交用户要求执行的本地转写初始化计划。可能联网下载权重及独立环境，验证后按计划决定是否设为默认。返回任务 ID，用 get_job 查询、cancel_job 停止。同一请求标识可找回原任务。",
     { plan_id: setupPlanId, request_id: requestId }, ["plan_id", "request_id"], false,
     { idempotentHint: true, openWorldHint: true }),
-  tool("start_transcription", "使用提交时选定的本地 ASR 为课程或指定视频生成字幕。跳过已有字幕。需要先选型时使用 plan_setup；直接准备已有选择仍需用户确认。",
-    { course_id: course.course_id, video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 },
-      asr_preparation_confirmation: asrPreparationConfirmation },
-    [], false, {}, { oneOf: [{ required: ["course_id"] }, { required: ["video_ids"] }] }),
-  tool("start_processing_sequence", "按指定顺序在 APP 后台执行字幕转写和 PPT 提取。失败或取消时停止后续步骤，保留已保存结果。转写跳过已有字幕，缺少模型权重或依赖时先取得用户确认再准备。PPT 复用现有提取缓存。",
-    { course_id: course.course_id, video_ids: { type: "array", items: id, minItems: 1, maxItems: 500 },
-      steps: { type: "array", minItems: 1, maxItems: 2, uniqueItems: true,
-        items: { type: "string", enum: ["transcribe", "extract_slides"] },
-        default: ["transcribe", "extract_slides"] },
-      request_id: requestId, asr_preparation_confirmation: asrPreparationConfirmation }, ["request_id"], false, { idempotentHint: true },
-    { oneOf: [{ required: ["course_id"] }, { required: ["video_ids"] }] }),
-  tool("preview_batch", "预览已有完整批处理：课程、指定视频或本机目录三选一。返回范围、字幕覆盖、可选分析方案和操作影响；不创建任务、不导入、不调用 AI。",
-    batchTarget, [], true, {}, batchTargetRule),
-  tool("start_batch_processing", "启动应用已有完整批处理，按所选召回方案或题目提取进行分析。复用字幕，缺字幕时转写；会向当前 AI 服务发送字幕，可能产生 API 费用。目录导入会归档并删除来源。先用 preview_batch 核对影响；仅补字幕请用 start_transcription。",
-    { ...batchTarget, request_id: requestId, asr_preparation_confirmation: asrPreparationConfirmation }, ["request_id"], false,
+  tool("preview_batch", "使用与提交相同的 groups 预览一次处理请求。返回各组命中、有效缓存、每个操作待做数量、缺字幕前置条件及导入和 AI 影响。预览只读。",
+    batchTarget, ["groups"], true, {}, batchTargetRule),
+  tool("start_batch_processing", "一次提交同一个请求的所有课程和视频范围，返回一个 job_id。例如两门课分别做 ASR＋PPT 和仅补缺失 PPT：groups=[{course_id: 第一门课ID, operations: ['transcribe','extract_slides']}, {course_id: 第二门课ID, operations: ['extract_slides'], only_missing: 'slides'}]。应用依阶段调度并复用缓存。只有显式 analyze 才会发送字幕到 AI 服务；仅分析需要已有字幕或同时明确选择转写。先用 preview_batch 核对范围和影响。",
+    { ...batchTarget, request_id: requestId, asr_preparation_confirmation: asrPreparationConfirmation,
+      retranscription_confirmation: retranscriptionConfirmation }, ["groups", "request_id"], false,
     { destructiveHint: true, openWorldHint: true, idempotentHint: true }, batchTargetRule),
-  tool("retry_batch", "重试未完成的完整批次，沿用原方案，复用已经保存的重转结果。原批次要求重转时，仍可能重转未确认完成的视频。如果 get_job 返回 retranscription_warning，请向用户说明可能覆盖现有字幕和复习结果，得到明确同意后传入其中的 confirmation。使用当前 AI 连接，可能产生费用。",
+  tool("retry_batch", "重试未完成的批次，沿用原方案，复用已经保存的重转结果。原批次要求重转时，仍可能重转未确认完成的视频。如果 get_job 返回 retranscription_warning，请向用户说明可能覆盖现有字幕和复习结果，得到明确同意后传入其中的 confirmation。使用当前 AI 连接，可能产生费用。",
     { job_id: { type: "string", minLength: 1, maxLength: 100, pattern: "^[a-zA-Z0-9_-]+$" },
       request_id: requestId, asr_preparation_confirmation: asrPreparationConfirmation,
       retranscription_confirmation: { type: "string", minLength: 64, maxLength: 64 } }, ["job_id", "request_id"], false,
     { destructiveHint: true, openWorldHint: true, idempotentHint: true }),
-  tool("resume_batch", "资源已恢复时继续暂停的完整批次。复用已保存的重转结果，继续原批次尚未完成的操作。如果 get_job 返回 retranscription_warning，请向用户说明并取得明确同意，然后传入其中的 confirmation。可能继续调用 AI。",
+  tool("resume_batch", "资源已恢复时继续暂停的批次。复用已保存的重转结果，继续原批次尚未完成的操作。如果 get_job 返回 retranscription_warning，请向用户说明并取得明确同意，然后传入其中的 confirmation。可能继续调用 AI。",
     { job_id: { type: "string", minLength: 1, maxLength: 100, pattern: "^[a-zA-Z0-9_-]+$" },
       request_id: requestId, asr_preparation_confirmation: asrPreparationConfirmation,
       retranscription_confirmation: { type: "string", minLength: 64, maxLength: 64 } }, ["job_id", "request_id"], false,
     { destructiveHint: true, openWorldHint: true, idempotentHint: true }),
-  tool("get_job", "查询课程纯转写、顺序处理或完整批次的进度、结果和失败原因。返回 retranscription_warning 时，重试或续跑前需向用户说明覆盖风险并取得明确同意。顺序任务与完整批次的逐项结果可用 limit/offset 分页。",
+  tool("get_job", "查询课程处理批次和历史任务的进度、逐视频步骤及失败原因。返回 retranscription_warning 时，重试或续跑前需向用户说明覆盖风险并取得明确同意。逐项结果可用 limit/offset 分页。",
     { job_id: { type: "string", maxLength: 100 }, limit: { ...pagination.limit, default: 50 },
       offset: pagination.offset }, ["job_id"]),
-  tool("cancel_job", "请求停止课程纯转写、顺序处理或完整批次，保留已保存结果。顺序任务不再启动后续步骤。正在停止不等于已经停止；继续查询终态。",
+  tool("cancel_job", "请求停止课程处理批次或历史课程任务，保留已保存结果。正在停止不等于已经停止；继续查询终态。",
     { job_id: { type: "string", maxLength: 100 } }, ["job_id"], false, { idempotentHint: true }),
   tool("list_slides", "列出指定时间范围内已提取的 PPT 状态及其实际可见区间，时间为秒。不会启动提取；先选 slide_id 再用 read_slide 看图，不能把某页精选图说成当时画面。",
     { video_id: id, start_seconds: seconds, end_seconds: seconds, ...pagination },
@@ -355,7 +367,7 @@ const allCourseTools = [
       analysis_mode: { type: "string", pattern: "^(high_recall|medium_recall|low_recall|question_extraction|strict_exam_intent|custom_[a-f0-9]{32})$" },
       limit: { type: "integer", minimum: 1, maximum: 1000, default: 1000 }, offset: pagination.offset },
     [], true, {}, { oneOf: ["video_id", "video_ids", "course_id"].map(name => ({ required: [name] })) }),
-  tool("list_jobs", "查找当前库纯转写、顺序处理和完整批次，活动任务优先，便于换聊天后找回任务 ID。可按状态与包含的视频筛选，不启动或恢复任务。",
+  tool("list_jobs", "查找当前库的课程处理批次和历史任务，活动任务优先，便于换聊天后找回任务 ID。可按状态与包含的视频筛选，不启动或恢复任务。",
     { status: { type: "string", enum: ["all", "active", "finished"], default: "all" }, video_id: id, ...pagination }),
   tool("get_processing_status", "读取当前库保存的召回方案、ASR 选择、已有就绪检查缓存及 AI 模型配置。unknown 表示尚未检查，不等于未准备；不验证密钥、不下载模型、不发起模型请求。工具连接可自动启动本地服务。",
     {}),

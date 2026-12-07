@@ -208,6 +208,7 @@ files = [
     "classcue/video_processing/__init__.py",
     "classcue/video_processing/batch.py",
     "classcue/video_processing/recovery.py",
+    "classcue/video_processing/selected_batch.py",
     "classcue/video_processing/transcription.py",
     "api/__init__.py",
     "api/questions.py",
