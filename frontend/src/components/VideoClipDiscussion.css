@@ -6,7 +6,6 @@
 .codex-clip-dialog header p { margin: 4px 0 0; font-size: 12px; color: var(--ui-muted); overflow-wrap: anywhere; }
 .codex-clip-content { padding: 18px 20px; overflow-y: auto; min-height: 0; }
 .codex-clip-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.video-clip-actions { margin-bottom: 10px; }
 .codex-clip-time, .codex-clip-range output { font-size: 13px; font-variant-numeric: tabular-nums; }
 .codex-clip-range { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border); }
 .codex-clip-range-time { display: grid; gap: 2px; min-width: 0; }
