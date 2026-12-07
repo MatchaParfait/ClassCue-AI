@@ -17,7 +17,11 @@ function readDenoisePreference(fallback = false) {
   catch { return fallback; }
 }
 
-export function AudioChannelControl({ videoRef }: { videoRef: RefObject<HTMLMediaElement> }) {
+export function AudioChannelControl({ videoRef, outputGain = 1, onGainUnavailable }: {
+  videoRef: RefObject<HTMLMediaElement>;
+  outputGain?: number;
+  onGainUnavailable?: () => void;
+}) {
   const id = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -106,6 +110,23 @@ export function AudioChannelControl({ videoRef }: { videoRef: RefObject<HTMLMedi
     if (aliveRef.current && activeElement.current === element) routerRef.current = router;
     return router;
   };
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element) return;
+    if (routerRef.current) {
+      routerRef.current.setOutputGain(outputGain);
+      return;
+    }
+    const pending = outputGain > 1 ? getRouter(element) : routers.current.get(element);
+    let active = true;
+    void pending?.then(router => {
+      if (active) router.setOutputGain(outputGain);
+    }).catch(() => {
+      if (active && outputGain > 1) onGainUnavailable?.();
+    });
+    return () => { active = false; };
+  }, [videoRef, outputGain, onGainUnavailable]);
 
   useEffect(() => {
     if (!open) return;

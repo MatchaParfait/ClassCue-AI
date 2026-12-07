@@ -1,6 +1,6 @@
 # 课堂片段分享
 
-用户在桌面复习页圈选视频区间，预览两端的字幕和可见的精选 PPT。勾选需要的图片后复制讲解指令，再粘贴到配置了片段 MCP 的 Agent 聊天中。 [桌面复习入口](../../frontend/src/components/VideoClipDiscussion.tsx) · [使用与连接说明](../../integrations/agent/docs/clip-discussion.md)
+用户在桌面应用或本机网页版的复习页圈选视频区间，预览两端的字幕和可见的精选 PPT。勾选需要的图片后复制讲解指令，再粘贴到配置了片段 MCP 的 Agent 聊天中。 [复习页入口](../../frontend/src/components/VideoClipDiscussion.tsx) · [使用与连接说明](../../integrations/agent/docs/clip-discussion.md)
 
 | 文件 | 负责什么 |
 | --- | --- |

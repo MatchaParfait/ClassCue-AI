@@ -592,12 +592,12 @@ function ReviewSession({ videoId, demo }: { videoId: number; demo: boolean }) {
               onStudyProgress={savedStudy.save}
               clipRange={clipRange}
               onClipRangeChange={setClipRange}
-            />
-            {!mockMode && video.library_id && <div className="review-study-tools">
-              <VideoClipDiscussion videoId={videoId} title={video.display_name}
+              clipAction={!mockMode && video.library_id ? <VideoClipDiscussion videoId={videoId} title={video.display_name}
                 durationMs={Math.floor(Math.min(video.duration_ms, duration > 0 ? duration * 1000 : video.duration_ms))}
                 getCurrentTimeMs={() => (getPlayerTime() ?? currentTime) * 1000}
-                range={clipRange} onRangeChange={setClipRange} />
+                range={clipRange} onRangeChange={setClipRange} /> : undefined}
+            />
+            {!mockMode && video.library_id && <div className="review-study-tools">
               <button type="button" className="secondary-button compact" aria-haspopup="dialog" onClick={() => {
                 const time = getPlayerTime();
                 if (!timelineRef.current?.isReady() || time === undefined || !Number.isFinite(time)) {

@@ -5,6 +5,7 @@ export type AudioChannelMode = "original" | "left" | "right";
 export interface AudioChannelRouter {
   setMode: (mode: AudioChannelMode) => void;
   setDenoise: (enabled: boolean) => Promise<void>;
+  setOutputGain: (gain: number) => void;
   resume: () => Promise<void>;
   dispose: () => void;
 }
@@ -23,14 +24,17 @@ export async function createAudioChannelRouter(
     stereo.channelInterpretation = "speakers";
     const splitter = context.createChannelSplitter(2);
     const merger = context.createChannelMerger(2);
+    // Apply playback gain after channel mapping and denoise so neither changes its level.
+    const output = context.createGain();
+    output.connect(context.destination);
     const source = context.createMediaElementSource(element);
-    source.connect(context.destination);
+    source.connect(output);
     let denoise: Awaited<ReturnType<typeof createDenoiseStream>> | null = null;
     let currentMode: AudioChannelMode = "original";
     let disposed = false;
 
     const route = (mode: AudioChannelMode) => {
-      const destination = denoise?.node ?? context.destination;
+      const destination = denoise?.node ?? output;
       source.disconnect();
       stereo.disconnect();
       splitter.disconnect();
@@ -59,10 +63,13 @@ export async function createAudioChannelRouter(
           const stream = await createDenoiseStream(context, element, onDenoiseError);
           if (disposed) { stream.dispose(); throw new Error("播放器已关闭"); }
           denoise = stream;
-          denoise.node.connect(context.destination);
+          denoise.node.connect(output);
           route(currentMode);
         }
         await denoise?.setEnabled(enabled);
+      },
+      setOutputGain(gain) {
+        output.gain.value = gain;
       },
       async resume() {
         if (context.state !== "running") await context.resume();
@@ -74,6 +81,7 @@ export async function createAudioChannelRouter(
         stereo.disconnect();
         splitter.disconnect();
         merger.disconnect();
+        output.disconnect();
         void context.close().catch(() => undefined);
       },
     };

@@ -23,7 +23,7 @@ def app_clip(clip):
             return "synthetic"
 
     app = FastAPI()
-    app.include_router(router(Provider(), RLock(), lambda: slide_root, desktop=lambda: True, token="synthetic"))
+    app.include_router(router(Provider(), RLock(), lambda: slide_root, token="synthetic"))
     return TestClient(app), store, video_id, slide_root
 
 
@@ -132,16 +132,22 @@ def test_application_can_share_from_a_library_with_retired_bindings(app_clip, mo
             INSERT INTO dsh_bridge_requests (request_id, question_id, content_version, instance_id, snapshot, receipt)
                 VALUES ('old-test-id', 'question', 1, 'example-instance', '{}', '{"status":"bound"}');
         """)
-    monkeypatch.setenv("CLASSROOM_DESKTOP_MODE", "1")
+    monkeypatch.delenv("CLASSROOM_DESKTOP_MODE", raising=False)
     monkeypatch.setattr(asr_storage, "slide_directory", lambda *_: slide_root)
     reopened = VideoStore(store.path)
-    with TestClient(create_app(reopened)) as client:
+    origin = "http://127.0.0.1:8765"
+    with TestClient(create_app(reopened), base_url=origin, headers={"Origin": origin}) as client:
         sample = (client, reopened, video_id, slide_root)
         clip_id = share(sample)
+        for action in ("preview", "share"):
+            assert client.post(f"/api/clip-discussion/{action}", json={}, headers={
+                "Origin": "https://untrusted.example",
+            }).status_code == 403
         library_id = client.get("/api/health").json()["library_id"]
-        result = client.post("/api/clip-discussion/read", json={
-            "library_id": library_id, "arguments": {"clip_id": clip_id},
-        }, headers={"Authorization": f"Bearer {connection_token()}"})
+        request = {"library_id": library_id, "arguments": {"clip_id": clip_id}}
+        assert client.post("/api/clip-discussion/read", json=request).status_code == 403
+        result = client.post("/api/clip-discussion/read", json=request,
+                             headers={"Authorization": f"Bearer {connection_token()}"})
         assert [part["type"] for part in result.json()["content"]] == ["text", "image", "text"]
         assert client.get("/api/codex-bridge/settings").status_code == 404
         assert client.get("/api/dsh-bridge/status").status_code == 404

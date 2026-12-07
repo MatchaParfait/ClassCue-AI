@@ -42,7 +42,9 @@ h1, h2, p { margin: 0; }
 .player-control.is-active { color: var(--ui-accent); box-shadow: inset 0 -2px var(--ui-shadow-ink); }
 .player-control:disabled { opacity: .35; }
 .player-controls :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.player-volume { width: 62px; min-width: 0; margin: 0 4px 0 0; accent-color: var(--ui-accent); cursor: pointer; }
+.player-volume-control { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 4px; }
+.player-volume { width: 72px; min-width: 0; margin: 0; accent-color: var(--ui-accent); cursor: pointer; }
+.player-volume-value { width: 4ch; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .player-toolbar-spacer { flex: 1; }
 .audio-channel-control { position: relative; flex: 0 0 auto; }
 .audio-channel-button { position: relative; }
@@ -108,7 +110,7 @@ h1, h2, p { margin: 0; }
   .video-section h1 { font-size: 21px; }
   .player-controls { padding-right: 8px; padding-left: 8px; }
   .player-toolbar { gap: 3px; }
-  .player-volume { display: none; }
+  .player-volume { width: 56px; }
   .player-control { width: 28px; height: 32px; }
   .player-time { font-size: 11px; }
   .player-speed { width: 48px; font-size: 11px; }
