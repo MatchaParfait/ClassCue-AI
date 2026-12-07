@@ -8,12 +8,6 @@
 
 [下载软件](https://github.com/MatchaParfait/ClassCue-AI/releases/latest) · [反馈问题](https://github.com/MatchaParfait/ClassCue-AI/issues) · [MIT 许可证](LICENSE)
 
-<p align="center">
-  <a href="docs/screenshots/review.webp"><img src="docs/screenshots/review.webp" width="720" alt="高等数学示例：用泰勒公式求极限，视频、字幕与考点同屏"></a>
-</p>
-
-截图来自实际界面，使用示例课程与演示数据，不代表实际识别效果或处理速度。
-
 ## 能做什么
 
 - **自动生成字幕**：在本机识别课堂视频，语音模型按需下载，不必全部安装。
@@ -23,44 +17,20 @@
 - **让 Agent 找课和讲题**。通过课程 MCP 查找自己的课堂讲解，也可以安装 B 站插件找同题型的例题。[MCP 与 Skill](#用-mcp-和-skill-找课与讲题)
 - **整理多门课程**：用文件夹管理视频库，支持批量导入、子文件夹和全库搜索。
 - **处理中断后继续**：复用已有字幕和成功的 AI 处理结果，减少重复识别与请求。
-- **有线传送到平板**：通过 USB 把视频和学习资料发到平板，两端可同步考点和考题修改。见[使用说明](docs/features/device-transfers.md)。
+- **有线传送到平板**：通过 USB 把视频和学习资料发到平板，两端可同步考点和考题修改。
 - **按自己的习惯配置**：选择语音模型和 AI 服务，调整存储位置；播放时可开启实时降噪。
 
 AI 筛选可能遗漏重点或产生误判，请结合原视频、课程大纲和教师要求复习。
 
-开发、功能设计、后续计划与验收记录见[文档索引](docs/README.md)。
-
-## 界面一览
-
-### 整理课程
-
-按课程建立文件夹，集中管理课堂录像，随时找到想复习的内容。
-
-<p align="center">
-  <a href="docs/screenshots/library.webp"><img src="docs/screenshots/library.webp" width="640" alt="视频库：按文件夹整理课程，查看视频封面与处理状态"></a>
-</p>
-
-### 导入并提取重点
-
-导入视频后，选择语音模型和考点提取方案，开始处理。想多找一些重点，或只保留更明确的考点，都可以按需要选择。
-
-<p align="center">
-  <a href="docs/screenshots/import.webp"><img src="docs/screenshots/import.webp" width="640" alt="导入与处理：预览课程视频，选择考点提取方案"></a>
-</p>
-
-### 按老师的习惯筛选
-
-把“这个阶数一定要保留”“这部分了解即可”等课堂常用表达加入自定义方案，让重点筛选更贴近课程。
-
-<p align="center">
-  <a href="docs/screenshots/recall-scheme.webp"><img src="docs/screenshots/recall-scheme.webp" width="640" alt="自定义考点方案：设置教师常用表达与复习偏好"></a>
-</p>
-
-### 跨视频快速检索关键词
+## 跨视频快速检索关键词
 
 只记得老师说过「泰勒公式」，想不起是哪节课？点击顶栏的「搜索所有视频的字幕」，输入关键词，就能在已生成的字幕中跨视频查找。结果会显示视频名、命中的字幕和时间，点一下就能跳过去回看。
 
 可以把范围缩到一个课程文件夹及其子文件夹。在视频复习页打开搜索时，本视频的命中会优先显示，也可以从结果直接跳到其他视频。
+
+## 用 USB 把课程发到平板
+
+在平板打开「连接电脑」并按提示授权接收目录。用支持数据传输的 USB 线连接设备，在平板上选择「文件传输」。在电脑的视频库打开「连接平板」，选择设备并在两端确认配对码，再选择课程文件夹或视频发送。传输时让平板保持在连接页面。需要合并两端修改时，在连接窗口使用「学习修改同步」。
 
 ## 用 MCP 和 Skill 找课与讲题
 
@@ -74,13 +44,27 @@ MCP 让 Agent 调用工具，例如查找 ClassCue 视频库里的字幕，或�
 
 > 帮我找高等数学里老师讲「泰勒公式求极限」的地方。重点解释为什么要保留到三次项，再给我回看链接。
 
-[课程 MCP 连接说明](docs/features/clip-discussion-mcp.md#首次连接) · [课程工具说明](docs/features/codex-course-tools.md) · [课程学习 Skill](integrations/agent/skills/classcue-courses/SKILL.md)
+[连接课程 MCP](#连接-classcue-mcp) · [课程学习 Skill](integrations/agent/skills/classcue-courses/SKILL.md)
 
 ### 讲解你框选的课堂片段
 
 已经知道想问的是哪一段时，在复习页点击「讲解片段」，框选时间并勾选要分享的 PPT，再把「复制讲解指令」生成的内容发给 Codex 或 DeepSeek Harness。**片段 MCP** 提供这段字幕和选中的 PPT，`classcue-clip` Skill 指引 Agent 结合材料回答，也可以在允许的范围内补读前后字幕。
 
-[片段 MCP 连接与用法](docs/features/clip-discussion-mcp.md) · [片段讲解 Skill](integrations/agent/skills/classcue-clip/SKILL.md)
+[连接片段 MCP](#连接-classcue-mcp) · [片段讲解 Skill](integrations/agent/skills/classcue-clip/SKILL.md)
+
+### 连接 ClassCue MCP
+
+先启动一次 ClassCue，并安装可在 PowerShell 中调用的 Node.js 24 或更新版本。在 ClassCue 安装目录（便携版为解压目录）打开 PowerShell：
+
+| 要连接的工具 | 生成配置 |
+| --- | --- |
+| 课程 MCP | `.\integrations\agent\connect.ps1 -Scope Courses` |
+| 片段 MCP | `.\integrations\agent\connect.ps1` |
+
+- **Codex**：运行表中对应的命令，把输出的配置块加入用户的 `config.toml`（通常在 `~/.codex/`），保留其他配置，再重启 Codex。
+- **DeepSeek Harness**：在命令后加上 `-Client DeepSeek`，把输出的列表项加入 `~/.dsh/profiles/desktop/cordis.patch.yml`。如果设置了 `DSH_HOME`，从该目录下找 `profiles/desktop/cordis.patch.yml`。保留已有条目，完全退出客户端后再重新打开。
+
+课程连接配置好后，可以问「用 ClassCue 课程 MCP 列出我视频库里的课程」。片段连接配置好后，发送复习页复制的讲解指令。完整指南见[仓库中的 ClassCue MCP 文档](https://github.com/MatchaParfait/ClassCue-AI/tree/main/integrations/agent)。
 
 ### 在 B 站找同题型的例题
 
@@ -88,7 +72,7 @@ MCP 让 Agent 调用工具，例如查找 ClassCue 视频库里的字幕，或�
 
 > 在 B 站找一道用泰勒公式处理分子低阶项抵消的极限题，给我讲解的起始时间，再对照这道题讲一遍。
 
-[B 站插件安装与用法](integrations/bilibili/README.md) · [B 站讲解检索 Skill](integrations/bilibili/skills/bilibili-question-search/SKILL.md)
+[B 站插件快速安装](integrations/bilibili/README.md#快速安装) · [源码开发与测试](integrations/bilibili/DEVELOPMENT.md)
 
 ### 通过对话准备模型和处理课程
 
@@ -96,7 +80,7 @@ MCP 让 Agent 调用工具，例如查找 ClassCue 视频库里的字幕，或�
 
 > 帮我初始化 ClassCue 的本地转写，模型你来决定。准备好后，给高等数学里还没有字幕的视频补字幕。
 
-[本地转写初始化 Skill](integrations/agent/skills/classcue-setup/SKILL.md) · [课程后台处理说明](docs/features/codex-course-tools.md#使用)
+[本地转写初始化 Skill](integrations/agent/skills/classcue-setup/SKILL.md)
 
 ## 下载与安装
 
@@ -120,7 +104,7 @@ MCP 让 Agent 调用工具，例如查找 ClassCue 视频库里的字幕，或�
 >
 > 帮我连接课程 MCP，按本机硬件选择并准备本地转写模型，再用我已有的 AI 服务配置考点提取。能自动完成的步骤请直接做。遇到只有我能完成的操作时，请告诉我在哪里操作。配置完成后，带我走一遍怎么导入课程、生成字幕和回看考点。
 
-首次配置通常由 Agent 代办。如果 AI 服务需要你登录或提供 API Key，让 Agent 指给你看在哪里操作。之后遇到任何用法问题，也可以直接问它，比如「怎么给一整门课补字幕？」或「我只记得一个关键词，怎么找到老师讲的那一段？」[课程 MCP 连接说明](docs/features/clip-discussion-mcp.md#首次连接) · [本地转写初始化 Skill](integrations/agent/skills/classcue-setup/SKILL.md)
+首次配置通常由 Agent 代办。如果 AI 服务需要你登录或提供 API Key，让 Agent 指给你看在哪里操作。之后遇到任何用法问题，也可以直接问它，比如「怎么给一整门课补字幕？」或「我只记得一个关键词，怎么找到老师讲的那一段？」[连接课程 MCP](#连接-classcue-mcp) · [本地转写初始化 Skill](integrations/agent/skills/classcue-setup/SKILL.md)
 
 **导入会将视频移入软件的视频库**，复制并校验成功后才删除原文件。
 

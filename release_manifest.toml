@@ -86,7 +86,6 @@ files = [
     "integrations/agent/skills/classcue-courses/SKILL.md",
     "integrations/agent/skills/classcue-setup/SKILL.md",
     "integrations/agent/skills/classcue-clip/SKILL.md",
-    "docs/features/clip-discussion-mcp.md",
     "classcue/study_material_library/__init__.py",
     "classcue/study_material_library/archive.py",
     "classcue/course_identity/__init__.py",

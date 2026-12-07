@@ -36,7 +36,7 @@ Node.js；首次启动仍需联网准备 Python 和锁定依赖，模型也需�
 软件包内的 `integrations/codex-desktop/` 包含 ClassCue 课程 MCP、讨论配套及本机安装器，
 插件版本为 `0.13.0`。插件与 APP 分别安装，使用插件需要 Codex Desktop 和 Node.js 24。
 
-也可按仓库中的 `docs/features/codex-plugin-install.md` 使用 GitHub marketplace 安装。
+也可按[该测试版的插件安装说明](https://github.com/MatchaParfait/ClassCue-AI/blob/test-0.2.3/docs/features/codex-plugin-install.md)使用 GitHub marketplace 安装。
 在 APP 的“设置 → 讨论工具”中选择 Codex，保存学习工作区后再使用；
 全新安装更换 APP 目录后，需要重新保存连接。
 独立的 `study-recall` 讨论检索 MCP 不包含在本次软件包中。

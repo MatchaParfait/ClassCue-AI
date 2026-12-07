@@ -68,7 +68,7 @@ jobs:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: pwsh
         run: |
-          if (-not $env:RELEASE_SIGNING_KEY) { throw "Set repository Actions secret RELEASE_SIGNING_KEY. See docs/releases.md." }
+          if (-not $env:RELEASE_SIGNING_KEY) { throw "Set repository Actions secret RELEASE_SIGNING_KEY. See release/README.md." }
           python -m pip install cryptography filelock
           python -c "from scripts.release import signed, ROOT; signed(ROOT, {'schema': 1})"
       - uses: actions/setup-node@v4
@@ -185,7 +185,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release view update-feed 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create update-feed --target main --prerelease --latest=false --title "Signed update and announcement feed" --notes "Machine-readable signed feed; see docs/releases.md."
+            gh release create update-feed --target main --prerelease --latest=false --title "Signed update and announcement feed" --notes "Machine-readable signed update and announcement feed."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           gh release upload update-feed .runtime/feed.json --clobber

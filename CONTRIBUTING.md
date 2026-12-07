@@ -5,12 +5,10 @@
 应用的 Python 模块位于 `classcue/`；`api/` 存放 HTTP 路由；`scripts/` 存放
 启动、准备和发行工具。请使用类似
 `from classcue.video_store import VideoStore` 的包导入方式，并将新的应用模块
-放在对应的包目录中，不要放在仓库根目录。入口和相对于安装目录的资源位置请
-参阅开发指南中的目录说明。
+放在对应的包目录中。前端位于 `frontend/`，回归测试位于 `tests/`。
 
-本地环境、启动命令、API、模型实现和测试说明见[开发指南](docs/development.md)。
-模块说明、开发计划及验收记录统一从[文档索引](docs/README.md)查找。
-维护者还应阅读[发行与公告维护指南](docs/releases.md)。
+模块入口和约束见相应目录的 README。应用启动见[项目 README](README.md)，
+独立启动后端见 [API README](api/README.md)，签名和打包见[发行 README](release/README.md)。
 
 请使用与 CI 一致的 Windows、Python 3.12 和 Node.js 24 环境。先安装 `uv`，
 然后运行：
@@ -38,9 +36,8 @@ PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整�
 ## 拉取请求
 
 - 保持改动聚焦，并为变更后的持久化逻辑或处理流水线补充测试。
-- 新增或退役功能、调整模块职责、公共入口、共用依赖、数据归属或启用状态时，
-  同步更新[功能、代码与依赖对照](docs/architecture.md)及相关功能文档；
-  边界不变的内部实现调整无需登记全部函数。
+- 功能、公共入口或模块边界变化时，更新对应 README 的现行说明。
+  参数以工具定义为准，改动历史查 Git。
 - 不要提交 `data/`、`projects/`、`.env`、提取出的音频、视频、模型或 API Key。
 - 问题报告、测试、截图和文档只能使用匿名化或合成的媒体与字幕。
 - 生成图片、恢复的资源、ASR 运行结果、日志和任务缓存保留在本机；
@@ -55,13 +52,11 @@ PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整�
 - 新增运行时文件时更新 `release_manifest.toml`。公开测试、文档和构建辅助工具
   不会自动包含在便携应用中。
 
-公共与私有备份边界，以及已发布敏感材料的处理方式，见[仓库维护指南](docs/repository-maintenance.md)。
-
 ## 可选的浏览器回归测试
 
-测试输出按运行时间归入独立目录，入口及清理说明见
-[测试产物目录](docs/testing-artifacts.md)。浏览器验证使用本轮构建，
-例如 `node tests/run_validation.cjs --build -- node tests/frontend_review_sidebar.cjs`。
+测试输出按运行时间归入仓库外的独立目录，可用 `CLASSCUE_TEST_RUNS_ROOT` 指定根目录。
+浏览器验证使用本轮构建，例如 `node tests/run_validation.cjs --build -- node tests/frontend_review_sidebar.cjs`。
+按命令输出找到结果和报告，进程退出后可按轮清理。
 
 在 `frontend` 中安装 Playwright：
 
@@ -75,5 +70,6 @@ npm install --no-save --package-lock=false playwright
 
 ## 安全与隐私
 
-发现凭据泄露时，请私下报告给仓库维护者。不要在公开问题中发布真实的
-DeepSeek Key 或课堂录音。
+发现凭据泄露时，请私下报告给仓库维护者。不要在公开问题中发布真实的信息
+用独立目录保存私人档案。整理公开仓库前，备份可达 Git 历史和需要保留的工作区文件并验证备份。
+已经公开的凭据应先撤销或轮换。改写历史需要单独协调。

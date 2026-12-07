@@ -68,7 +68,7 @@ def keygen(root):
     cfg = config(root)
     path = root / ".runtime/release-signing/private-key.txt"
     if cfg["public_key"] or path.exists():
-        raise ValueError("签名身份已存在，拒绝覆盖。密钥轮换请参阅 docs/releases.md")
+        raise ValueError("签名身份已存在，拒绝覆盖。请从安全备份恢复与当前公钥匹配的私钥，参阅 release/README.md")
     key = Ed25519PrivateKey.generate()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="ascii") as output:
