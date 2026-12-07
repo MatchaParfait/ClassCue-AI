@@ -43,6 +43,11 @@ def call(f, name, **args):
     return f.service.call(name, args)
 
 
+def settle(f, identity):
+    f.app.state.jobs.executor.submit(lambda: None).result(timeout=30)
+    return call(f, "get_job", job_id=identity)
+
+
 @pytest.mark.parametrize("port,scope", [(8765, "preferred"), (9999, "temporary")])
 @pytest.mark.parametrize("tool,arguments,position", [
     ("list_videos", {}, 0),
