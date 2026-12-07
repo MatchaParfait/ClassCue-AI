@@ -7,8 +7,6 @@ import { VideoClipDialog, VideoClipDiscussion } from "./VideoClipDiscussion";
 import type { ClipRange } from "./ClipRangeSelector";
 import * as api from "../api/clipDiscussion";
 
-const desktop = vi.hoisted(() => ({ enabled: true }));
-vi.mock("../hooks/useDesktopAPI", () => ({ useDesktopAPI: () => desktop.enabled ? {} : null }));
 vi.mock("../api/clipDiscussion", () => ({ previewClip: vi.fn(), shareClip: vi.fn() }));
 const preview: api.ClipPreview = {
   video_id: 9, start_ms: 60_000, end_ms: 120_000, video_title: "合成课堂", fingerprint: "a".repeat(64),
@@ -22,7 +20,7 @@ const writeText = vi.fn(async (_text: string) => {});
 const instruction = { clip_id: "clip_test", instruction: "请调用 read_clip 读取 clip_test" };
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.clearAllMocks(); desktop.enabled = true;
+  vi.clearAllMocks();
   vi.mocked(api.previewClip).mockResolvedValue(preview);
   vi.mocked(api.shareClip).mockResolvedValue(instruction);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -86,7 +84,7 @@ function ClipTools({ now = 120_000, durationMs = props.durationMs }: { now?: num
     {range && <button onClick={() => setRange({ startMs: 90_000, endMs: 150_000 })}>模拟拖动进度条</button>}
   </>;
 }
-it("selects on the player first, previews automatically, and discards old materials after adjusting the range", async () => {
+it("selects in a regular browser, previews automatically, and discards old materials after adjusting the range", async () => {
   await mount(<ClipTools />);
   await click("讲解片段");
   expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -145,11 +143,6 @@ it("shows manual copying on clipboard failure and reuses the share on retry", as
   await click("复制讲解指令");
   expect(document.querySelector("textarea")).toBeNull();
   expect(api.shareClip).toHaveBeenCalledTimes(1);
-});
-it("does not show the desktop entry in a browser", async () => {
-  desktop.enabled = false;
-  await mount(<ClipTools />);
-  expect(host.textContent).toBe("");
 });
 it("locks duplicate requests and keeps Escape from closing during preparation", async () => {
   let resolve: (value: typeof instruction) => void = () => {};

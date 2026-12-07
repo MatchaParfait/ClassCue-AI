@@ -1,6 +1,6 @@
 import { useShortcuts, matchesShortcut, shortcutTitle, shortcutAria } from "../shortcuts";
 import { AnimatePresence, AnimatedPopup, useEntryMotion } from "./Motion";
-import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Captions, Check, ChevronDown, Maximize, Minimize, Pause, Play, RotateCcw, Type, Volume2, VolumeX } from "lucide-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
@@ -23,6 +23,7 @@ export interface PlayerTimeline {
 
 interface VideoPanelProps {
   headingAction?: ReactNode;
+  clipAction?: ReactNode;
   onSecondaryRemoved?: () => void;
   onSaveSecondarySetting?: (id: number, change: import("../api/client").SecondarySetting) => Promise<SecondaryView>;
   replayedSecondary?: { view: SecondaryView };
@@ -73,7 +74,7 @@ function readSubtitlePreferences() {
 
 export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false, currentTime, onTimeUpdate, onDurationChange, videoRef, timelineRef, navigationSeek, autoPlay = false,
   studyProgressReady = true, studyPositionMs, studyObservedAt, onStudyProgress, clipRange, onClipRangeChange,
-  headingAction, onSecondaryRemoved, onSaveSecondarySetting, replayedSecondary }: VideoPanelProps) {
+  headingAction, clipAction, onSecondaryRemoved, onSaveSecondarySetting, replayedSecondary }: VideoPanelProps) {
   const shortcuts = useShortcuts();
   const headingRef = useRef<HTMLDivElement>(null);
   useEntryMotion(headingRef, { duration: .14 });
@@ -132,6 +133,13 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [outputGain, setOutputGain] = useState(1);
+  const [gainUnavailable, setGainUnavailable] = useState(false);
+  const handleGainUnavailable = useCallback(() => {
+    setOutputGain(1);
+    setGainUnavailable(true);
+  }, []);
+  const volumePercent = muted ? 0 : Math.round(volume * outputGain * 100);
   const audioSettings = useRef({ volume, muted });
   audioSettings.current = { volume, muted };
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -152,7 +160,8 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
   const activeSubtitle = subtitles.find((subtitle) => currentTime * 1000 >= subtitle.start_ms && currentTime * 1000 < subtitle.end_ms);
   const progress = duration > 0 ? Math.min(100, currentTime / duration * 100) : 0;
   const clipMaxMs = Math.floor(Math.min(video.duration_ms, duration * 1000));
-  const visiblePlaybackError = playbackError ?? (usePrimaryAudio ? primaryAudioError : null);
+  const visiblePlaybackError = playbackError ?? (usePrimaryAudio ? primaryAudioError : null)
+    ?? (gainUnavailable ? "暂时无法放大音量，已恢复到 100%。" : null);
 
   const publishTime = (time: number) => {
     lastPrimaryTime.current = time;
@@ -479,6 +488,10 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
     const silent = usePrimaryAudio ? muted || volume === 0 : element.muted || element.volume === 0;
     if (element.volume === 0) element.volume = 0.5;
     element.muted = usePrimaryAudio || !silent;
+    if (pendingSource.current) {
+      pendingSource.current.volume = element.volume;
+      pendingSource.current.muted = !silent;
+    }
     setMuted(!silent);
     setVolume(element.volume);
   };
@@ -667,6 +680,7 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
           {headingAction}
         </div>
       </div>
+      {clipAction && <div className="video-clip-actions">{clipAction}</div>}
       <div ref={frameRef} className="video-frame" tabIndex={0} aria-label="视频播放器"
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) finishKeyboardLongPress(false);
@@ -837,26 +851,39 @@ export function VideoPanel({ video, subtitles, videoId, libraryId, demo = false,
             <button className="player-control" type="button" aria-label={muted || volume === 0 ? "取消静音" : "静音"} title={shortcutTitle(muted || volume === 0 ? "取消静音" : "静音", shortcuts, "mute")} aria-keyshortcuts={shortcutAria(shortcuts, "mute")} onClick={toggleMute}>
               {muted || volume === 0 ? <VolumeX size={19} /> : <Volume2 size={19} />}
             </button>
-            <input
-              className="player-volume"
-              type="range"
-              aria-label="音量"
-              min={0} max={1} step={0.05} value={muted ? 0 : volume}
-              onChange={(event) => {
-                if (!videoRef.current) return;
-                const next = Number(event.target.value);
-                videoRef.current.volume = next;
-                videoRef.current.muted = usePrimaryAudio || next === 0;
-                setVolume(next);
-                setMuted(next === 0);
-              }}
-              onPointerUp={event => { if (event.button === 0) focusPlayer(); }}
-            />
+            <div className="player-volume-control">
+              <input
+                className="player-volume"
+                type="range"
+                aria-label="音量"
+                aria-valuetext={muted ? "已静音" : `${volumePercent}%`}
+                min={0} max={typeof AudioContext === "undefined" ? 100 : 200} step={5} value={volumePercent}
+                title="视频音量，100% 为原始音量"
+                onChange={(event) => {
+                  const element = videoRef.current;
+                  if (!element) return;
+                  const next = Number(event.target.value) / 100;
+                  const nativeVolume = Math.min(1, next);
+                  element.volume = nativeVolume;
+                  element.muted = usePrimaryAudio || next === 0;
+                  if (pendingSource.current) {
+                    pendingSource.current.volume = nativeVolume;
+                    pendingSource.current.muted = next === 0;
+                  }
+                  setVolume(nativeVolume);
+                  setMuted(next === 0);
+                  setOutputGain(Math.max(1, next));
+                  setGainUnavailable(false);
+                }}
+              />
+              <span className="player-volume-value" aria-hidden="true">{volumePercent}%</span>
+            </div>
             <span className="player-time">
               <span>{formatTime(currentTime * 1000)}</span><span className="player-time-separator"> / </span><span>{formatTime(duration * 1000)}</span>
             </span>
             <div className="player-toolbar-spacer" />
-            <AudioChannelControl videoRef={usePrimaryAudio ? primaryAudioRef : videoRef} />
+            <AudioChannelControl videoRef={usePrimaryAudio ? primaryAudioRef : videoRef}
+              outputGain={outputGain} onGainUnavailable={handleGainUnavailable} />
             <button
               className={`player-control${preferences.enabled && subtitles.length ? " is-active" : ""}`}
               type="button"

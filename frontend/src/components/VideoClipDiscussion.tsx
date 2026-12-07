@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Copy, LoaderCircle, MessageSquare, Pencil, RotateCcw, X } from "lucide-react";
 import { previewClip, shareClip, type ClipPreview } from "../api/clipDiscussion";
-import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { useModalFocus } from "../hooks/useModalFocus";
 import { formatTime } from "../utils";
 import "./VideoClipDiscussion.css";
@@ -12,19 +11,17 @@ export function VideoClipDiscussion({ videoId, title, durationMs, getCurrentTime
   videoId: number; title: string; durationMs: number; getCurrentTimeMs: () => number;
   range: ClipRange | null; onRangeChange: (range: ClipRange | null) => void;
 }) {
-  const desktop = useDesktopAPI();
   const [previewing, setPreviewing] = useState(false);
   const limitMs = Number.isFinite(durationMs) ? Math.floor(durationMs) : 0;
   useEffect(() => {
-    if (!desktop || !range) return;
+    if (!range) return;
     if (limitMs < 1) {
       setPreviewing(false);
       onRangeChange(null);
     } else if (range.endMs > limitMs) {
       onRangeChange({ startMs: Math.min(range.startMs, limitMs - 1), endMs: limitMs });
     }
-  }, [desktop, range, limitMs, onRangeChange]);
-  if (!desktop) return null;
+  }, [range, limitMs, onRangeChange]);
   return <div className="codex-clip-tools">
     {!range ? <button type="button" className="secondary-button compact" disabled={limitMs < 1} onClick={() => {
       const now = getCurrentTimeMs();

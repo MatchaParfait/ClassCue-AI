@@ -2,7 +2,6 @@
 为应用提供片段分享，为已连接的本机 MCP 提供读取入口。
 """
 
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException
@@ -40,7 +39,7 @@ class ClipRead(BaseModel):
     cursor: str | None = Field(default=None, max_length=95)
 
 
-def router(provider, lock, slide_root, *, desktop=None, token=None):
+def router(provider, lock, slide_root, *, token=None):
     routes = APIRouter(prefix="/api/clip-discussion", tags=["clip-discussion"])
 
     def use(operation):
@@ -53,14 +52,8 @@ def router(provider, lock, slide_root, *, desktop=None, token=None):
         except KeyError:
             raise HTTPException(404, "视频不存在") from None
 
-    def require_desktop():
-        if not (desktop() if desktop else os.getenv("CLASSROOM_DESKTOP_MODE") == "1"):
-            raise HTTPException(404, "此功能仅在桌面应用中启用")
-
     @routes.post("/preview")
     def preview(payload: ClipRange):
-        require_desktop()
-
         def load():
             store = provider.get()
             value = preview_clip(store, **payload.model_dump())
@@ -72,7 +65,6 @@ def router(provider, lock, slide_root, *, desktop=None, token=None):
 
     @routes.post("/share", status_code=201)
     def share(payload: ClipShare):
-        require_desktop()
         return use(lambda: save_clip(provider.get(), provider.library_id(), **payload.model_dump()))
 
     @routes.post("/read")

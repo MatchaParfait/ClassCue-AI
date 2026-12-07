@@ -23,17 +23,19 @@ let source: ReturnType<typeof node>;
 let stereo: ReturnType<typeof node>;
 let splitter: ReturnType<typeof node>;
 let merger: ReturnType<typeof node>;
+let output: ReturnType<typeof node> & { gain: { value: number } };
 
 beforeEach(() => {
   source = node();
   stereo = node();
   splitter = node();
   merger = node();
+  output = { ...node(), gain: { value: 1 } };
   context = {
     state: "running", sampleRate: 16000, destination: node(),
     resume: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
-    createGain: vi.fn(() => stereo),
+    createGain: vi.fn().mockReturnValueOnce(stereo).mockReturnValueOnce(output),
     createChannelSplitter: vi.fn(() => splitter),
     createChannelMerger: vi.fn(() => merger),
     createMediaElementSource: vi.fn(() => source),
@@ -56,7 +58,8 @@ describe("audio channel routing", () => {
     expect(source.connect).toHaveBeenLastCalledWith(stereo);
     expect(stereo.connect).toHaveBeenCalledWith(splitter);
     expect(splitter.connect.mock.calls).toEqual([[merger, channel, 0], [merger, channel, 1]]);
-    expect(merger.connect).toHaveBeenCalledWith(context.destination);
+    expect(merger.connect).toHaveBeenCalledWith(output);
+    expect(output.connect).toHaveBeenCalledWith(context.destination);
     expect([element.volume, element.muted, element.playbackRate, element.currentTime]).toEqual([0.4, true, 1.5, 12]);
   });
 
@@ -74,7 +77,19 @@ describe("audio channel routing", () => {
     router.setMode("original");
     expect(context.createMediaElementSource).toHaveBeenCalledTimes(1);
     for (const audioNode of [source, stereo, splitter, merger]) expect(audioNode.disconnect).toHaveBeenCalledTimes(3);
-    expect(source.connect).toHaveBeenLastCalledWith(context.destination);
+    expect(source.connect).toHaveBeenLastCalledWith(output);
+  });
+
+  it("boosts the same output in original and mapped modes without changing native volume", async () => {
+    const element = document.createElement("video");
+    const router = await createAudioChannelRouter(element);
+    router.setOutputGain(2);
+    expect(source.connect).toHaveBeenLastCalledWith(output);
+    expect(output.gain.value).toBe(2);
+    router.setMode("left");
+    expect(merger.connect).toHaveBeenLastCalledWith(output);
+    expect(output.gain.value).toBe(2);
+    expect(element.volume).toBe(1);
   });
 
   it("does not capture native audio if the browser refuses activation", async () => {
@@ -102,7 +117,7 @@ describe("audio channel routing", () => {
   it("disconnects every node and releases the context when disposed", async () => {
     const router = await createAudioChannelRouter(document.createElement("video"));
     router.dispose();
-    for (const audioNode of [source, stereo, splitter, merger]) expect(audioNode.disconnect).toHaveBeenCalledTimes(1);
+    for (const audioNode of [source, stereo, splitter, merger, output]) expect(audioNode.disconnect).toHaveBeenCalledTimes(1);
     expect(context.close).toHaveBeenCalledTimes(1);
   });
 });

@@ -21,7 +21,8 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("AudioContext", vi.fn());
   vi.stubGlobal("AudioWorkletNode", vi.fn());
-  router = { setMode: vi.fn(), setDenoise: vi.fn().mockResolvedValue(undefined), resume: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() };
+  router = { setMode: vi.fn(), setDenoise: vi.fn().mockResolvedValue(undefined), setOutputGain: vi.fn(),
+    resume: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() };
   vi.mocked(createAudioChannelRouter).mockReset().mockResolvedValue(router);
   container = document.createElement("div");
   document.body.append(container);
