@@ -25,14 +25,19 @@ folder is registered as a logical library folder, and its videos are processed
 sequentially in one durable job. The job can be inspected through
 `GET /api/jobs/{job_id}` or its SSE endpoint.
 
+课程 MCP 的 `start_batch_processing` 使用同一个任务队列。一次提交按视频保存所选步骤，
+任务详情的 `batch_entries[].steps` 提供各步骤状态及结果数量。追加的提交按任务排队。
+发生资源暂停或部分失败时，通过现有继续和重试入口补做剩余步骤。参见
+[视频处理模块](../classcue/video_processing/README.md)。
+
 Video responses include `file_change_block_reason` (`null` when unlocked).
 `PATCH /api/videos/{video_id}/filename` checks only that video's membership in
 queued, running or resource-paused jobs, including every member of durable or
 legacy batch queues. Unrelated files can be renamed while processing continues.
 The backend rechecks under the submission lock; a disabled frontend control is
 not the safety boundary. Completed, failed, stopped and `awaiting_api` jobs no
-longer reserve files. Storage relocation still locks all files, and import/new
-processing requests retain their existing global exclusion.
+longer reserve files. Storage relocation still locks all files. Web batch and
+interactive import requests retain their existing global exclusion.
 
 Cross-video subtitle search is available at `GET /api/library/search?q=...`.
 It returns matching subtitle text, video metadata, millisecond jump positions,

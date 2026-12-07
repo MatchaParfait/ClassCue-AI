@@ -5,24 +5,25 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
+from os.path import normcase
 from pathlib import Path
+from stat import S_ISREG
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from classcue import course_identity
-from classcue.video_transcription.models import frozen_selection, selection_snapshot, get_model
+from classcue.video_transcription.models import selection_snapshot
 from classcue.diagnostics import redact_text
 from classcue.library_search.unified import LibrarySearch, search_library
-from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing.control import ProcessingCancelled
 from classcue.playback.links import PREFERRED_PLAYBACK_ORIGIN, playback_url
 from classcue.recall_analysis.schemes import ModeId
 from classcue.slides.read import encode_mcp_image, list_saved_slides, locate_slide_image
-from classcue.video_transcription.transcriber import check_asr_preparation_consent, require_prepared_asr_model
-from classcue.video_transcription.execution import ensure_video_transcript
 
 
 JOB_TYPE = "course_transcribe"
@@ -160,21 +161,6 @@ class SemanticTarget(SemanticScope):
         return self
 
 
-class Start(Arguments):
-    asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
-    course_id: str | None = Field(default=None, max_length=100)
-    video_ids: list[Annotated[int, Field(strict=True, gt=0, le=MAX_INTEGER)]] | None = Field(
-        default=None, min_length=1, max_length=500)
-
-    @model_validator(mode="after")
-    def target(self):
-        if (self.course_id is None) == (self.video_ids is None):
-            raise ValueError("请只提供 course_id 或 video_ids 中的一项")
-        if self.video_ids and any(type(v) is not int or not 0 < v <= MAX_INTEGER for v in self.video_ids):
-            raise ValueError("视频 ID 必须为正整数")
-        return self
-
-
 class Job(Arguments):
     job_id: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
 
@@ -189,26 +175,46 @@ class BatchOptions(Arguments):
     force_retranscribe: bool = Field(default=False, strict=True)
 
 
-class BatchTarget(Arguments):
-    course_id: str | None = Field(default=None, max_length=100)
+BatchOperation = Literal["transcribe", "extract_slides", "analyze"]
+BATCH_OPERATIONS: tuple[BatchOperation, ...] = ("transcribe", "extract_slides", "analyze")
+
+
+class BatchGroup(Arguments):
+    course_id: str | None = Field(default=None, min_length=1, max_length=100)
     video_ids: list[Annotated[int, Field(strict=True, gt=0, le=MAX_INTEGER)]] | None = Field(
         default=None, min_length=1, max_length=500)
-    folders: list[Annotated[str, Field(min_length=1, max_length=1000)]] | None = Field(
-        default=None, min_length=1, max_length=20)
+    input_directory: str | None = Field(default=None, min_length=1, max_length=1000)
+    operations: list[BatchOperation] = Field(default_factory=list, max_length=3)
+    only_missing: Literal["slides"] | None = None
+
+    @model_validator(mode="after")
+    def target(self):
+        if sum(value is not None for value in (self.course_id, self.video_ids, self.input_directory)) != 1:
+            raise ValueError("每组请只提供 course_id、video_ids 或 input_directory 中的一项")
+        if self.input_directory and not Path(self.input_directory).is_absolute():
+            raise ValueError("input_directory 必须是用户指定的本机绝对目录")
+        if len(set(self.operations)) != len(self.operations):
+            raise ValueError("同组处理步骤不能重复")
+        if self.only_missing == "slides" and "extract_slides" not in self.operations:
+            raise ValueError("only_missing: slides 需要 extract_slides 操作")
+        return self
+
+
+class BatchTarget(Arguments):
+    groups: list[BatchGroup] = Field(min_length=1, max_length=20)
     options: BatchOptions = Field(default_factory=BatchOptions)
     import_only: bool = Field(default=False, strict=True)
     expected_recall_revision: int | None = Field(default=None, ge=0, strict=True)
 
     @model_validator(mode="after")
-    def target(self):
-        if sum(value is not None for value in (self.course_id, self.video_ids, self.folders)) != 1:
-            raise ValueError("请只提供 course_id、video_ids 或 folders 中的一项")
-        if self.import_only and not self.folders:
-            raise ValueError("仅导入只适用于本机 folders")
-        if self.import_only and self.options.force_retranscribe:
-            raise ValueError("仅导入不能同时要求重新转写")
-        if self.folders and any(not Path(path).is_absolute() for path in self.folders):
-            raise ValueError("folders 必须是用户指定的本机绝对目录")
+    def validate_operations(self):
+        if self.import_only:
+            if any(group.input_directory is None or group.operations for group in self.groups):
+                raise ValueError("仅导入需要指定 input_directory，并省略处理步骤")
+        elif any(not group.operations for group in self.groups):
+            raise ValueError("每组至少需要指定一个处理步骤")
+        if self.options.force_retranscribe and not any("transcribe" in group.operations for group in self.groups):
+            raise ValueError("重新转写需要明确指定 transcribe 操作")
         return self
 
 
@@ -253,22 +259,13 @@ class BatchStart(BatchTarget):
     asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
 
 
+    retranscription_confirmation: str | None = Field(default=None, min_length=64, max_length=64)
+
+
 class BatchCommand(Job):
     request_id: RequestId
     asr_preparation_confirmation: str | None = Field(default=None, min_length=1, max_length=120)
     retranscription_confirmation: str | None = Field(default=None, min_length=64, max_length=64)
-
-
-class SequenceStart(Start):
-    request_id: RequestId
-    steps: list[Literal["transcribe", "extract_slides"]] = Field(
-        default_factory=lambda: ["transcribe", "extract_slides"], min_length=1, max_length=2)
-
-    @model_validator(mode="after")
-    def unique_steps(self):
-        if len(set(self.steps)) != len(self.steps):
-            raise ValueError("处理步骤不能重复")
-        return self
 
 
 class JobQuery(Job):
@@ -283,10 +280,10 @@ class CourseLibrarySearch(LibrarySearch):
 SCHEMAS = {"list_courses": Page, "list_videos": ScopedPage, "search_library": CourseLibrarySearch,
            "search_subtitles": Search,
            "search_bookmarks": BookmarkSearch,
-           "read_transcript": Read, "open_video": Open, "start_transcription": Start,
+           "read_transcript": Read, "open_video": Open,
            "get_job": JobQuery, "cancel_job": Job, "preview_batch": BatchTarget,
            "start_batch_processing": BatchStart, "retry_batch": BatchCommand,
-           "resume_batch": BatchCommand, "start_processing_sequence": SequenceStart,
+           "resume_batch": BatchCommand,
            "list_slides": SlidePage, "read_slide": SlideImage, "read_video_frame": Open,
            "read_analysis": AnalysisPage, "list_jobs": JobsPage, "get_processing_status": Arguments,
            "get_semantic_status": SemanticScope, "start_semantic_index": SemanticTarget,
@@ -324,13 +321,17 @@ class CourseTools:
         elif name == "plan_setup":
             library_id = expected_library_id or self.provider.library_id()
             result = {"library_id": library_id, **self.plan_setup(args, library_id)}
+        elif name in {"preview_batch", "start_batch_processing"}:
+            library_id = expected_library_id or self.provider.library_id()
+            result = {"library_id": library_id, **getattr(self, name)(args, library_id=library_id)}
         else:
             result = {"library_id": self.provider.library_id(), **getattr(self, name)(args)}
         if name in PLAYBACK_TOOLS:
             result["play_url_scope"] = self.play_url_scope
         return result
 
-    def _folder(self, course_id):
+    def _folder(self, course_id, *, store=None):
+        store = store if store is not None else self.store
         if course_id is None:
             return None
         if course_id == "root":
@@ -341,22 +342,24 @@ class CourseTools:
                 raise ValueError("无效课程 ID")
             folder_id = int(value)
         else:
-            with self.store.connect() as db:
+            with store.connect() as db:
                 folder_id = course_identity.folder_for_course(db, course_id)
             if folder_id is None:
                 raise KeyError("课程不存在或尚未绑定视频文件夹")
-        if not self.store.get_folder(folder_id):
+        if not store.get_folder(folder_id):
             raise KeyError("课程文件夹不存在")
         return folder_id
 
-    def _videos(self, course_id=None):
-        folder = self._folder(course_id)
+    def _videos(self, course_id=None, *, store=None):
+        store = store if store is not None else self.store
+        folder = self._folder(course_id, store=store)
         if folder is None:
-            return self.store.list_videos()
-        return self.store.list_folder_videos(None if folder == "root" else folder, recursive=folder != "root")
+            return store.list_videos()
+        return store.list_folder_videos(None if folder == "root" else folder, recursive=folder != "root")
 
-    def _video(self, video_id):
-        row = self.store.get_video(video_id)
+    def _video(self, video_id, *, store=None):
+        store = store if store is not None else self.store
+        row = store.get_video(video_id)
         if row is None or row["is_secondary"]:
             raise KeyError("视频不存在或不是独立课程视频")
         return row
@@ -364,9 +367,10 @@ class CourseTools:
     def _url(self, video_id, seconds=0):
         return playback_url(self.origin, video_id, round(seconds * 1000), self.provider.library_id())
 
-    def _coverage(self, rows):
+    def _coverage(self, rows, *, store=None):
+        store = store if store is not None else self.store
         available = sum(bool(row["has_transcript"]) if "has_transcript" in row.keys()
-                        else bool(self.store.has_transcript(row["id"])) for row in rows)
+                        else bool(store.has_transcript(row["id"])) for row in rows)
         return {"video_count": len(rows), "with_subtitles": available, "missing_subtitles": len(rows) - available}
 
     @staticmethod
@@ -427,16 +431,18 @@ class CourseTools:
         coverage = self._coverage(rows)
         active = {}
         for job in [*self.store.list_active_jobs(), *self.store.list_paused_jobs()]:
-            if job["job_type"] not in {JOB_TYPE, SEQUENCE_TYPE}:
+            if job["job_type"] not in {JOB_TYPE, SEQUENCE_TYPE, "batch_video_process"}:
                 continue
             state = json.loads(job["request_json"] or "{}")
             for entry in state.get("entries", []):
-                if entry["status"] in {"pending", "running"}:
-                    if job["job_type"] == JOB_TYPE or any(
-                        step["name"] == "transcribe" and step["status"] in {"pending", "running"}
-                        for step in entry.get("steps", [])
-                    ):
-                        active[entry["video_id"]] = job["id"]
+                video_id = entry.get("video_id")
+                if not video_id:
+                    continue
+                old_transcription = job["job_type"] == JOB_TYPE and entry["status"] in {"pending", "running"}
+                pending_step = any(step["name"] == "transcribe" and step["status"] in {"pending", "running"}
+                                   for step in entry.get("steps", []))
+                if old_transcription or pending_step:
+                    active[video_id] = job["id"]
         items = []
         for row in rows:
             has = self.store.has_transcript(row["id"])
@@ -840,192 +846,6 @@ class CourseTools:
         return {"video_id": args.video_id, "start_seconds": args.start_seconds,
                 "play_url": self._url(args.video_id, args.start_seconds), "navigation": "requested"}
 
-    def start_transcription(self, args):
-        with self.jobs._lock:
-            rows = self._videos(args.course_id) if args.course_id is not None else [
-                self._video(v) for v in sorted(set(args.video_ids))]
-            ids = sorted(row["id"] for row in rows)
-            for job in [*self.store.list_active_jobs(), *self.store.list_paused_jobs()]:
-                if job["job_type"] == JOB_TYPE:
-                    state = json.loads(job["request_json"] or "{}")
-                    if state.get("target_ids") == ids:
-                        return {**self._job(job), "reused": True}
-            self.ensure_changes()
-            entries = [{"video_id": row["id"], "status": "skipped" if self.store.has_transcript(row["id"])
-                        else "pending", "error": ""} for row in rows]
-            pending = [e for e in entries if e["status"] == "pending"]
-            for entry in pending:
-                row = self._video(entry["video_id"])
-                if not Path(row["video_path"]).is_file():
-                    raise ValueError(f"视频 {row['id']} 文件已不存在")
-            if not pending:
-                return {"job_id": None, "status": "completed", "message": "没有缺字幕的视频",
-                        "summary": {"completed": 0, "skipped": len(entries), "failed": 0, "pending": 0}}
-            selection = selection_snapshot()
-            allow_preparation = self._check_transcription_setup(selection, args.asr_preparation_confirmation)
-            state = {"kind": JOB_TYPE, "target_ids": ids, "selection": selection, "entries": entries,
-                     "allow_asr_preparation": allow_preparation}
-            job_id = uuid4().hex
-            self.jobs.submit(JOB_TYPE, None, self._operation(job_id, state),
-                             request=state, job_id=job_id)
-            return {**self.get_job(Job(job_id=job_id)), "reused": False}
-
-    def _operation(self, job_id, state):
-        store = self.store
-
-        def save():
-            store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False))
-
-        def operation(update, should_cancel):
-            saved_transcript = False
-            for index, entry in enumerate(state["entries"]):
-                if entry["status"] == "skipped":
-                    continue
-                if should_cancel():
-                    raise ProcessingCancelled("用户已停止转写")
-                video_id = entry["video_id"]
-                try:
-                    row = store.get_video(video_id)
-                    if row is None or row["is_secondary"] or not Path(row["video_path"]).is_file():
-                        raise ValueError("视频文件不可用")
-                    if store.has_transcript(video_id):
-                        entry["status"] = "skipped"
-                        save()
-                        continue
-                    entry["status"] = "running"
-                    save()
-                    transcript = self._transcribe_video(video_id, state["selection"], should_cancel,
-                        lambda value, message: update(
-                            (index + value) / len(state["entries"]), message, "transcribing"),
-                        allow_preparation=state.get("allow_asr_preparation", False))
-                    if transcript.newly_saved:
-                        saved_transcript = True
-                    entry["status"] = "completed" if transcript.newly_saved else "skipped"
-                except (ProcessingCancelled, ResourcePaused) as exc:
-                    if not store.has_transcript(video_id):
-                        store.set_status(video_id, "failed")
-                    entry["status"] = "pending"
-                    if isinstance(exc, ResourcePaused):
-                        state["interruption_reason"] = (
-                            f"资源不足，请释放资源后重新提交缺字幕项：{redact_text(exc)[:500]}")
-                    save()
-                    raise ProcessingCancelled(state.get(
-                        "interruption_reason", "转写已中断；重新提交缺字幕项可以继续")) from None
-                except Exception as exc:
-                    if store.get_video(video_id) is not None and not store.has_transcript(video_id):
-                        store.set_status(video_id, "failed")
-                    entry.update(status="failed", error=redact_text(exc)[:500])
-                save()
-            failures = sum(e["status"] == "failed" for e in state["entries"])
-            return {"job_status": "failed" if failures else "completed",
-                    "message": f"转写结束，{failures} 个视频失败", "committed": saved_transcript}
-        return operation
-
-    @staticmethod
-    def _check_transcription_setup(selection, confirmation):
-        with frozen_selection(selection, allow_preparation=False):
-            model_id = selection["model_id"]
-            return check_asr_preparation_consent(model_id, confirmation, check_ready=require_prepared_asr_model)
-
-    def _transcribe_video(self, video_id, selection, should_cancel, progress, *, allow_preparation=False):
-        from classcue.slides.runtime import release_idle_worker
-        row = self._video(video_id)
-        if not Path(row["video_path"]).is_file():
-            raise ValueError("视频文件不可用")
-        if should_cancel():
-            raise ProcessingCancelled("用户已停止转写")
-        release_idle_worker("video_transcribe")
-        if should_cancel():
-            raise ProcessingCancelled("用户已停止转写")
-        with frozen_selection(selection, allow_preparation=allow_preparation):
-            if not allow_preparation:
-                require_prepared_asr_model(selection["model_id"])
-            return ensure_video_transcript(
-                self.store, row, asr_model_id=selection["model_id"], should_stop=should_cancel, progress=progress,
-            )
-
-    def start_processing_sequence(self, args):
-        def submit(marker):
-            self.ensure_changes()
-            if self.batch is None:
-                raise RuntimeError("顺序处理连接不可用，请更新 ClassCue")
-            rows = self._videos(args.course_id) if args.course_id is not None else [
-                self._video(v) for v in dict.fromkeys(args.video_ids)]
-            if not rows:
-                raise ValueError("所选范围没有视频")
-            for row in rows:
-                if not Path(row["video_path"]).is_file():
-                    raise ValueError(f"视频 {row['id']} 文件不可用")
-            needs_asr = "transcribe" in args.steps and any(
-                not self.store.has_transcript(row["id"]) for row in rows)
-            selection = selection_snapshot() if "transcribe" in args.steps else None
-            allow_preparation = (
-                self._check_transcription_setup(selection, args.asr_preparation_confirmation) if needs_asr else False
-            )
-            state = {"kind": SEQUENCE_TYPE, "target_ids": [row["id"] for row in rows],
-                     "selection": selection, "mcp_request": marker, "allow_asr_preparation": allow_preparation,
-                     "entries": [{"video_id": row["id"], "label": row["display_name"] or row["filename"],
-                                  "status": "pending", "error": "", "steps": [
-                                      {"name": step, "status": "pending"} for step in args.steps]} for row in rows]}
-            if "extract_slides" in args.steps:
-                state["slide_selection"] = self.batch["slide_selection"]()
-            job_id = uuid4().hex
-            self.jobs.submit(SEQUENCE_TYPE, None, self._sequence_operation(job_id, state),
-                             request=state, job_id=job_id)
-            return {"job_id": job_id}
-        return self._batch_request("start_processing_sequence", args, submit)
-
-    def _sequence_operation(self, job_id, state):
-        def save():
-            self.store.update_job(job_id, request_json=json.dumps(state, ensure_ascii=False))
-
-        def operation(update, should_cancel):
-            total = sum(len(entry["steps"]) for entry in state["entries"])
-            done = 0
-            for entry in state["entries"]:
-                video_id = entry["video_id"]
-                for step in entry["steps"]:
-                    try:
-                        if should_cancel():
-                            raise ProcessingCancelled("用户已停止顺序处理")
-                        entry["status"] = step["status"] = "running"
-                        save()
-                        def progress(value, message, stage=None):
-                            update((done + value) / total, message, stage or step["name"])
-                        if step["name"] == "transcribe":
-                            if self.store.has_transcript(video_id):
-                                step["status"] = "skipped"
-                            else:
-                                transcript = self._transcribe_video(
-                                    video_id, state["selection"], should_cancel, progress,
-                                    allow_preparation=state.get("allow_asr_preparation", False),
-                                )
-                                step["status"] = "completed" if transcript.newly_saved else "skipped"
-                        else:
-                            result = self.batch["slides"](video_id, progress, should_cancel, state["slide_selection"])
-                            step.update(status="skipped" if result.get("status") == "cached" else "completed",
-                                        count=result.get("count", 0))
-                        done += 1
-                        save()
-                    except (ProcessingCancelled, ResourcePaused) as exc:
-                        entry["status"] = step["status"] = "pending"
-                        state["interruption_reason"] = redact_text(exc)[:500]
-                        if step["name"] == "transcribe" and not self.store.has_transcript(video_id):
-                            self.store.set_status(video_id, "failed")
-                        save()
-                        raise ProcessingCancelled("顺序任务已中断，已保存结果保留；重新提交原步骤可复用") from None
-                    except Exception as exc:
-                        step["status"] = entry["status"] = "failed"
-                        entry["error"] = redact_text(exc)[:500]
-                        if step["name"] == "transcribe" and not self.store.has_transcript(video_id):
-                            self.store.set_status(video_id, "failed")
-                        save()
-                        return {"job_status": "failed", "message": "顺序任务失败，后续步骤未执行"}
-                entry["status"] = "completed"
-                save()
-            return {"message": "顺序任务完成", "committed": True}
-        return operation
-
     def _job(self, row, *, offset=0, limit=50):
         if row is not None and row["job_type"] == "asr_prepare":
             state = json.loads(row["request_json"] or "{}")
@@ -1085,6 +905,19 @@ class CourseTools:
             self.jobs.cancel(args.job_id)
             return self.get_job(args)
 
+    @staticmethod
+    def _batch_entry(entry):
+        def public_fields(record, keys):
+            return {key: value[:1000] if isinstance(value, str) else value
+                    for key in keys if (value := record.get(key)) is not None}
+
+        public = {"video_id": entry.get("video_id"), **public_fields(
+            entry, ("label", "status", "error", "warning", "completed_modes", "operations"),
+        )}
+        if "steps" in entry:
+            public["steps"] = [public_fields(step, ("name", "status", "count", "error")) for step in entry["steps"]]
+        return public
+
     def _batch_job(self, row, *, offset=0, limit=50):
         from classcue.video_processing.batch import batch_summary, normalize_batch
         from classcue.video_processing.recovery import batch_recovery_warnings, batch_retry_block_reason
@@ -1105,9 +938,7 @@ class CourseTools:
             "import_only": bool(state.get("import_only")), "summary": summary, "can_retry": can_retry,
             **batch_recovery_warnings(self.store, state, status=row["status"], job_id=row["id"], can_retry=can_retry),
             "current_video_id": current, "total_entries": len(entries),
-            "entries": [{key: (entry.get(key)[:1000] if isinstance(entry.get(key), str) else entry.get(key)) for key in
-                         ("video_id", "label", "status", "error", "warning", "completed_modes")}
-                        for entry in entries[offset:offset + limit]],
+            "entries": [self._batch_entry(entry) for entry in entries[offset:offset + limit]],
             "has_more": offset + limit < len(entries),
             "next_offset": offset + limit if offset + limit < len(entries) else None,
             "api_error": state.get("api_error", "")[:2000],
@@ -1115,62 +946,273 @@ class CourseTools:
                             "retry_batch" if can_retry else None),
         }
 
-    def _batch_payload(self, args):
+    @staticmethod
+    def _batch_file_stamp(path):
+        from classcue.video_processing.pipeline import _file_identity
+
+        try:
+            info = Path(path).stat()
+            return _file_identity(info) if S_ISREG(info.st_mode) else None
+        except OSError:
+            return None
+
+    @staticmethod
+    def _batch_has_analysis(store, video_id, options):
+        return all((run := store.get_analysis_run(video_id, mode)) is not None
+                   and run["status"] == "completed"
+                   and run["scheme_revision"] == options.get("analysis_schemes", {}).get(mode, {}).get("revision", 0)
+                   for mode in options.get("analysis_modes", []))
+
+    def _batch_plan(self, args, store):
+        from classcue.video_import.managed_library import hash_video_source
+        from classcue.video_processing.batch import preview_directories
+        from classcue.video_processing.pipeline import _file_identity
+
         if self.batch is None:
             raise RuntimeError("批处理连接不可用，请更新 ClassCue")
-        rows = self._videos(args.course_id) if args.course_id is not None else [
-            self._video(identity) for identity in dict.fromkeys(args.video_ids or [])]
-        saved = self.store.get_recall_selection()
+        rows, registered_ops, sources, source_directories, selected, known_slides = {}, {}, {}, {}, {}, {}
+        inspected, groups, errors, folders, matched = {}, [], [], [], set()
+        course_members, video_refs, file_stamps, filter_publications = {}, {}, {}, {}
+        requested_slides = any("extract_slides" in group.operations for group in args.groups)
+        slide_selection = self.batch["slide_selection"]() if requested_slides else None
+        slide_filters = any(group.only_missing for group in args.groups)
+        slide_root = self.batch["slide_root"]() if slide_filters else None
+
+        def publication(video_id):
+            return tuple((row["id"], row["cache_identity"], row["image_path"])
+                         for row in store.list_slides(video_id, include_auxiliary=True))
+
+        def remember_video(row):
+            video_refs[row["id"]] = tuple(row[key] for key in ("video_path", "content_hash", "is_secondary"))
+            path = row["video_path"]
+            if path not in file_stamps:
+                file_stamps[path] = self._batch_file_stamp(path)
+
+        def slides_cached(row, *, filtering=False):
+            video_id = row["id"]
+            if filtering and video_id not in filter_publications:
+                remember_video(row)
+                rows_before_check = publication(video_id)
+                filter_publications[video_id] = rows_before_check
+                for _, _, image_path in rows_before_check:
+                    path = str(slide_root / image_path)
+                    if path not in file_stamps:
+                        file_stamps[path] = self._batch_file_stamp(path)
+            if video_id not in known_slides:
+                try:
+                    known_slides[video_id] = self.batch["slides_cached"](video_id, slide_selection)
+                except (OSError, ValueError):
+                    known_slides[video_id] = False
+            return known_slides[video_id]
+
+        for index, group in enumerate(args.groups):
+            matching = {}
+            selected_count = 0
+            if group.input_directory is None:
+                target = (self._videos(group.course_id, store=store) if group.course_id is not None else
+                          [self._video(video_id, store=store) for video_id in dict.fromkeys(group.video_ids)])
+                if group.course_id is not None:
+                    course_members[group.course_id] = frozenset(row["id"] for row in target)
+                for row in target:
+                    video_id = row["id"]
+                    matching[video_id] = row
+            else:
+                folder = preview_directories([group.input_directory])["folders"][0]
+                folders.append({key: folder[key] for key in
+                                ("path", "video_count", "non_video_count", "subfolder_count", "valid", "error")})
+                if not folder["valid"]:
+                    errors.append(f"{folder['path']}：{folder['error']}")
+                else:
+                    root = folder["path"]
+                    for directory in folder["directories"]:
+                        key = normcase(directory)
+                        if key not in source_directories or len(root) < len(source_directories[key]["root"]):
+                            source_directories[key] = {"path": directory, "root": root}
+                    for source in folder["videos"]:
+                        key = normcase(source)
+                        if key not in inspected:
+                            try:
+                                digest, info = hash_video_source(store, Path(source))
+                                file_stamps[source] = _file_identity(info)
+                                row = store.get_video_by_hash(digest)
+                                if row is not None and (row["is_secondary"] or not Path(row["video_path"]).is_file()):
+                                    row = None
+                                inspected[key] = (digest, row)
+                            except (OSError, ValueError) as exc:
+                                errors.append(f"{source}：{exc}")
+                                inspected[key] = None
+                        if inspected[key] is None:
+                            continue
+                        digest, row = inspected[key]
+                        identity = row["id"] if row is not None else digest
+                        matching[identity] = row
+                        operations = set(group.operations)
+                        if group.only_missing == "slides" and row is not None and slides_cached(row, filtering=True):
+                            operations.remove("extract_slides")
+                        if not operations and not args.import_only:
+                            continue
+                        entry = sources.setdefault(key, {"video_id": None, "source_path": source,
+                                                          "source_root": root, "content_hash": digest,
+                                                          "operations": set()})
+                        if row is not None:
+                            entry["matched_video_id"] = row["id"]
+                        if len(root) < len(entry["source_root"]):
+                            entry["source_root"] = root
+                        entry["operations"].update(operations)
+            matched.update(matching)
+            group_operations = Counter()
+            for identity, row in matching.items():
+                operations = set(group.operations)
+                if group.only_missing == "slides" and row is not None and slides_cached(row, filtering=True):
+                    operations.remove("extract_slides")
+                if not operations and not args.import_only:
+                    continue
+                selected_count += 1
+                if group.input_directory is None:
+                    rows[identity] = row
+                    registered_ops.setdefault(identity, set()).update(operations)
+                group_operations.update(operations)
+                item = selected.setdefault(identity, {"video_id": row["id"] if row is not None else None,
+                                                       "name": (row["display_name"] or row["filename"]
+                                                                if row is not None else ""),
+                                                       "row": row, "operations": set()})
+                item["operations"].update(operations)
+            groups.append({"index": index, **group.model_dump(exclude_none=True), "match_count": len(matching),
+                           "selected_count": selected_count, "operation_counts": dict(group_operations)})
+
+        analyzed = any("analyze" in item["operations"] for item in selected.values())
+        saved = store.get_recall_selection() if analyzed else None
         explicit = "analysis_modes" in args.options.model_fields_set
-        if (not args.import_only and not explicit and args.expected_recall_revision is not None
+        if (saved and not explicit and args.expected_recall_revision is not None
                 and saved["revision"] != args.expected_recall_revision):
             raise ValueError("APP 处理方案在预览后已变化，请重新预览")
-        payload = {"video_ids": [row["id"] for row in rows], "folders": args.folders or [],
-                   "import_only": args.import_only, **args.options.model_dump(exclude_unset=True)}
+        payload = {**args.options.model_dump(exclude_unset=True),
+                   "analyze": analyzed, "import_only": args.import_only,
+                   "transcribe": any("transcribe" in item["operations"] for item in selected.values())}
         options = self.batch["options"](payload)
-        payload.update(options)
-        payload["analysis_modes_source"] = ("not_used" if args.import_only else "explicit" if explicit
-                                            else "app_saved" if saved["initialized"] else "first_use_default")
-        payload["recall_selection_revision"] = saved["revision"]
-        return rows, payload
+        # The preview uses a logical union. At execution the importer contributes its
+        # operations only after verifying that the selected local file still matches.
+        entries = [{"video_id": video_id, "operations": operations} for video_id, operations in registered_ops.items()]
+        entries.extend(sources.values())
+        for entry in entries:
+            entry["operations"] = [name for name in BATCH_OPERATIONS if name in entry["operations"]]
+        warning = self.batch["retranscription_warning"](entries, options) if args.options.force_retranscribe else None
 
-    def preview_batch(self, args):
-        from classcue.video_processing.batch import preview_directories
-        rows, payload = self._batch_payload(args)
-        inspection = preview_directories(payload["folders"]) if args.folders else {"valid": True, "folders": []}
-        missing = [row["id"] for row in rows if not Path(row["video_path"]).is_file()]
-        imports = sum(folder["video_count"] for folder in inspection["folders"])
-        return {
-            "valid": inspection["valid"] and not missing and bool(rows or imports),
-            "total": len(rows) + imports, "registered_count": len(rows), "import_count": imports,
-            "coverage": self._coverage(rows), "missing_video_ids": missing[:50],
-            "videos": [{"video_id": row["id"], "name": row["display_name"] or row["filename"]}
-                       for row in rows[:50]], "videos_truncated": len(rows) > 50,
-            "folders": [{key: folder[key] for key in
-                         ("path", "video_count", "non_video_count", "subfolder_count", "valid", "error")}
-                        for folder in inspection["folders"]],
-            "options": {key: payload[key] for key in (*BatchOptions.model_fields, "import_only")},
-            "analysis_modes_source": payload["analysis_modes_source"],
-            "recall_selection_revision": payload["recall_selection_revision"],
-            "available_analysis_modes": self.batch["modes"](),
+        missing_videos, missing_subtitles, videos = [], [], []
+        existing_counts, work_counts = Counter(), Counter()
+        first_source = {}
+        for entry in sources.values():
+            first_source.setdefault(entry.get("matched_video_id", entry["content_hash"]), entry["source_path"])
+        for identity, item in selected.items():
+            row, video_id, operations = item["row"], item["video_id"], item["operations"]
+            if row is not None:
+                remember_video(row)
+            has_subtitle = bool(video_id and store.has_transcript(video_id))
+            replaces = "transcribe" in operations and args.options.force_retranscribe
+            needs_asr = "transcribe" in operations and (replaces or not has_subtitle)
+            has_slides = row is not None and ("extract_slides" in operations or video_id in known_slides) and slides_cached(row)
+            has_analysis = (row is not None and has_subtitle and "analyze" in operations and not replaces
+                            and self._batch_has_analysis(store, video_id, options))
+            analysis_reusable = (row is not None and has_subtitle and "analyze" in operations and not replaces
+                                 and "analysis_cached" in self.batch
+                                 and self.batch["analysis_cached"](video_id, options))
+            source_path = first_source.get(identity)
+            display = {"video_id": video_id, "name": item["name"] or Path(source_path or "").name}
+            if video_id is None and source_path:
+                display["source_path"] = source_path
+            if row is not None and file_stamps[row["video_path"]] is None:
+                missing_videos.append(video_id)
+            blocked_analysis = "analyze" in operations and not (has_subtitle or "transcribe" in operations)
+            if blocked_analysis:
+                missing_subtitles.append(display)
+            existing = (("transcribe", has_subtitle), ("extract_slides", has_slides),
+                        ("analyze", has_analysis or analysis_reusable))
+            work = (("transcribe", needs_asr), ("extract_slides", "extract_slides" in operations and not has_slides),
+                    ("analyze", "analyze" in operations and not (blocked_analysis or analysis_reusable)))
+            existing_counts.update(name for name, exists in existing if exists)
+            work_counts.update(name for name, pending in work if pending)
+            videos.append({**display, "operations": [name for name in BATCH_OPERATIONS if name in operations],
+                           "existing": [name for name, exists in existing if exists],
+                           "pending_operations": [name for name, pending in work if pending]})
+
+        moves = bool(sources) and self.batch["moves_sources"]()
+        existing_counts["extract_slides"] = sum(known_slides.values())
+        preview = {
+            "valid": bool(matched) and not (errors or missing_videos or missing_subtitles),
+            "total": len(selected), "registered_count": len(rows), "import_count": len(sources),
+            "groups": groups, "coverage": self._coverage(rows.values(), store=store),
+            "existing_counts": {name: existing_counts[name] for name in BATCH_OPERATIONS},
+            "work_counts": {name: work_counts[name] for name in BATCH_OPERATIONS},
+            "errors": errors[:50], "missing_video_ids": missing_videos[:50],
+            "missing_subtitles": missing_subtitles[:50], "missing_subtitles_count": len(missing_subtitles),
+            "videos": videos[:50], "videos_truncated": len(videos) > 50, "folders": folders,
+            "options": {**{key: options.get(key) for key in BatchOptions.model_fields}, "import_only": args.import_only},
+            "analysis_modes_source": ("not_used" if not saved else "explicit" if explicit else
+                                      "app_saved" if saved["initialized"] else "first_use_default"),
+            "recall_selection_revision": saved["revision"] if saved else None,
+            "available_analysis_modes": self.batch["modes"]() if analyzed else [],
             "effects": {
-                "calls_ai_service": not args.import_only,
-                "ai_notice": "将使用应用当前 AI 连接发送字幕并分析，可能产生 API 费用" if not args.import_only else "",
-                "moves_imported_sources": bool(args.folders) and self.batch["moves_sources"](),
-                "import_notice": (
-                    ("沿用应用导入：归档校验成功后删除来源文件，重复视频保留来源"
-                     if self.batch["moves_sources"]() else "沿用应用导入：复制到视频库，保留来源文件")
-                    if args.folders else ""
-                ),
-                "replaces_existing_transcripts": args.options.force_retranscribe,
-                "may_prepare_asr": not args.import_only and (
-                    args.options.force_retranscribe or bool(imports) or any(
-                        not self.store.has_transcript(row["id"]) for row in rows)),
+                "calls_ai_service": bool(work_counts["analyze"]),
+                "ai_notice": ("若无法复用与当前配置及字幕匹配的结果，将发送字幕到当前 AI 服务并可能产生费用"
+                              if work_counts["analyze"] else ""),
+                "imports_sources": bool(sources), "moves_imported_sources": moves,
+                "import_notice": ("沿用应用导入：归档校验成功后删除来源文件，重复视频保留来源" if moves else
+                                  "沿用应用导入：复制到视频库，保留来源文件" if sources else ""),
+                "replaces_existing_transcripts": bool(warning), "may_prepare_asr": bool(work_counts["transcribe"]),
                 "asr_notice": "缺字幕时检查模型和设备环境，缺少权重或依赖时需先取得用户确认",
             },
         }
+        if warning:
+            preview["retranscription_warning"] = warning
+        needed_directories = {}
+        for entry in sources.values():
+            parent, root = Path(entry["source_path"]).parent, Path(entry["source_root"])
+            while parent.is_relative_to(root):
+                key = normcase(str(parent))
+                if key not in needed_directories or len(str(root)) < len(needed_directories[key]["root"]):
+                    needed_directories[key] = {"path": str(parent), "root": str(root)}
+                if parent == root:
+                    break
+                parent = parent.parent
+        directories = source_directories if args.import_only else needed_directories
 
-    def _batch_request(self, action, args, operation):
+        def verify():
+            if saved and not explicit and store.get_recall_selection()["revision"] != saved["revision"]:
+                raise ValueError("APP 处理方案在规划后已变化，请重新预览")
+            for course_id, members in course_members.items():
+                if frozenset(row["id"] for row in self._videos(course_id, store=store)) != members:
+                    raise ValueError("所选课程范围已变化，请重新预览")
+            with store.connect() as db:
+                for video_id, expected in video_refs.items():
+                    current = db.execute(
+                        "SELECT video_path, content_hash, is_secondary FROM videos WHERE id = ?", (video_id,),
+                    ).fetchone()
+                    if current is None or tuple(current) != expected:
+                        raise ValueError("视频记录已变化，请重新预览")
+            if any(self._batch_file_stamp(path) != stamp for path, stamp in file_stamps.items()):
+                raise ValueError("视频来源或 PPT 文件已变化，请重新预览")
+            if any(publication(video_id) != expected for video_id, expected in filter_publications.items()):
+                raise ValueError("若干视频的 PPT 结果已变化，请重新预览")
+            if slide_selection is not None and self.batch["slide_selection"]() != slide_selection:
+                raise ValueError("PPT 设置已变化，请重新预览")
+
+        return preview, entries, options, list(directories.values()), slide_selection, verify
+
+    def _confirm_batch_library(self, expected_id, expected_store=None):
+        store = self.store
+        if self.provider.library_id() != expected_id or (expected_store is not None and store is not expected_store):
+            raise ValueError("视频库身份已变化，请重新连接")
+        return store
+
+    def preview_batch(self, args, *, library_id):
+        with self.jobs._lock:
+            store = self._confirm_batch_library(library_id)
+        preview, *_ = self._batch_plan(args, store)
+        with self.jobs._lock:
+            self._confirm_batch_library(library_id, store)
+        return preview
+
+    def _batch_request(self, action, args, operation, *, prepare=None, library_id=None):
         body = args.model_dump(exclude={"request_id"})
         if body.get("asr_preparation_confirmation") is None:
             body.pop("asr_preparation_confirmation", None)
@@ -1182,8 +1224,21 @@ class CourseTools:
         if hasattr(args, "options"):
             body["analysis_modes_explicit"] = "analysis_modes" in args.options.model_fields_set
         digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        with self.jobs._lock:
-            with self.store.connect() as db:
+        version = 2
+        if action == "start_batch_processing":
+            version = 3
+            for field in ("expected_recall_revision", "asr_preparation_confirmation", "retranscription_confirmation"):
+                body.pop(field, None)
+            for group in body["groups"]:
+                group["operations"] = sorted(group["operations"])
+                if group["video_ids"] is not None:
+                    group["video_ids"] = sorted(set(group["video_ids"]))
+                if group["input_directory"]:
+                    group["input_directory"] = normcase(str(Path(group["input_directory"])))
+            body["groups"].sort(key=lambda group: json.dumps(group, sort_keys=True))
+            digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        def find_existing(store):
+            with store.connect() as db:
                 candidates = db.execute(
                     "SELECT * FROM processing_jobs WHERE (job_type IN "
                     "('batch_video_process','course_sequence','semantic_prepare','semantic_setup') "
@@ -1196,22 +1251,57 @@ class CourseTools:
             if candidates:
                 row = candidates[0]
                 saved = json.loads(row["request_json"])["mcp_request"]
-                expected = digest if saved.get("version") == 2 else legacy_digest
+                expected = digest if saved.get("version") in {2, 3} else legacy_digest
                 if saved["action"] != action or saved["digest"] != expected:
                     raise ValueError("request_id 已用于其他参数或动作；新操作请使用新的 request_id")
                 return {**self._job(row), "reused": True}
-            marker = {"version": 2, "request_id": args.request_id, "action": action, "digest": digest}
-            result = operation(marker)
+
+        marker = {"version": version, "request_id": args.request_id, "action": action, "digest": digest}
+
+        def submit(*prepared):
+            result = operation(marker, *prepared)
             job_id = result.get("job_id") or result["id"]
             return {**self.get_job(Job(job_id=job_id)), "reused": False}
 
-    def start_batch_processing(self, args):
-        def operation(marker):
-            rows, payload = self._batch_payload(args)
-            if not args.folders and not rows:
-                raise ValueError("所选课程中没有可处理的视频")
-            return self.batch["start"](payload, marker, args.asr_preparation_confirmation)
-        return self._batch_request("start_batch_processing", args, operation)
+        with self.jobs._lock:
+            store = self._confirm_batch_library(library_id) if library_id is not None else self.store
+            if replay := find_existing(store):
+                return replay
+            if prepare is None:
+                return submit()
+        # Directory hashes, video probes and AI cache signatures can take time.
+        try:
+            prepared = prepare(store)
+        except (KeyError, OSError, ValueError, RuntimeError):
+            with self.jobs._lock:
+                self._confirm_batch_library(library_id, store)
+                if replay := find_existing(store):
+                    return replay
+            raise
+        with self.jobs._lock:
+            self._confirm_batch_library(library_id, store)
+            if replay := find_existing(store):
+                return replay
+            return submit(prepared)
+
+    def start_batch_processing(self, args, *, library_id):
+        def operation(marker, prepared):
+            preview, entries, options, source_directories, slide_selection, verify = prepared
+            if not preview["valid"]:
+                if preview["missing_subtitles"]:
+                    videos = "、".join(str(item["video_id"] or item["name"]) for item in preview["missing_subtitles"])
+                    raise ValueError(f"以下视频缺字幕，无法分析：{videos}。请明确增加转写操作或调整范围")
+                if preview["missing_video_ids"]:
+                    raise ValueError(f"视频文件已被移动或删除：{preview['missing_video_ids']}")
+                raise ValueError("；".join(preview["errors"]) or "所选范围没有可处理的视频")
+            verify()
+            return self.batch["start"](
+                entries, options, mcp_request=marker, asr_confirmation=args.asr_preparation_confirmation,
+                source_directories=source_directories, retranscription_confirmation=args.retranscription_confirmation,
+                slide_selection=slide_selection,
+            )
+        return self._batch_request("start_batch_processing", args, operation, library_id=library_id,
+                                   prepare=lambda store: self._batch_plan(args, store))
 
     def _batch_command(self, name, args):
         def operation(marker):

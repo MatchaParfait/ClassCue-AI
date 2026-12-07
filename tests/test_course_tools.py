@@ -1,7 +1,6 @@
 """Synthetic course-tool regression; no real services or user library."""
 
 import json
-from threading import Event
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
-from classcue.video_transcription import media as transcription_media
 import classcue.course_mcp.tools as tools
 from classcue.core import TranscriptSegment
 from classcue.course_mcp.connection import connection_token
@@ -43,23 +41,6 @@ def video(f, name, folder=None, text=None):
 
 def call(f, name, **args):
     return f.service.call(name, args)
-
-
-def settle(f, identity):
-    f.app.state.jobs.executor.submit(lambda: None).result(timeout=30)
-    return call(f, "get_job", job_id=identity)
-
-
-def fake_asr(monkeypatch, callback=None):
-    monkeypatch.setattr(tools, "require_prepared_asr_model", lambda _: None)
-    calls = []
-    def run(path, *_args, **kwargs):
-        calls.append((path.name, kwargs["asr_model_id"]))
-        if callback:
-            callback(kwargs)
-        return [TranscriptSegment(1, 1000, 2000, "第三范式消除传递依赖")], 2000
-    monkeypatch.setattr(transcription_media, "transcribe_video_audio", run)
-    return calls
 
 
 @pytest.mark.parametrize("port,scope", [(8765, "preferred"), (9999, "temporary")])
@@ -271,214 +252,6 @@ def test_root_search_keeps_match_in_long_snippet_and_paginates(fixture):
     assert len(last["items"]) == 1 and not last["has_more"]
 
 
-def test_resource_exhaustion_reason_is_not_lost_as_user_cancellation(fixture, monkeypatch):
-    f = fixture
-    identity = video(f, "资源不足")
-    def fail(_):
-        raise tools.ResourcePaused("synthetic CUDA OOM")
-    fake_asr(monkeypatch, fail)
-    result = call(f, "start_transcription", video_ids=[identity])
-    job = settle(f, result["job_id"])
-    assert job["status"] == "interrupted"
-    assert "synthetic CUDA OOM" in job["error_message"]
-    assert "释放资源" in job["message"] and job["summary"]["pending"] == 1
-
-
-def test_transcribe_skips_saved_and_never_calls_analysis(fixture, monkeypatch):
-    f = fixture
-    one, two = video(f, "已转写", text="原文"), video(f, "待转写")
-    calls = fake_asr(monkeypatch)
-    monkeypatch.setattr(api_main, "create_judge", lambda *_a, **_k: pytest.fail("No AI"))
-    result = call(f, "start_transcription", video_ids=[one, two])
-    job = settle(f, result["job_id"])
-    assert job["status"] == "completed"
-    assert job["summary"] == {"completed": 1, "skipped": 1, "failed": 0, "pending": 0}
-    assert len(calls) == 1 and f.store.get_segments(one)[0].text == "原文"
-    assert f.store.list_markers(two) == []
-    assert call(f, "start_transcription", video_ids=[one, two])["job_id"] is None
-
-
-@pytest.mark.parametrize("cancel_during_release", [False, True])
-def test_cancelled_resource_handoff_never_initializes_asr(fixture, monkeypatch, cancel_during_release):
-    from classcue.slides import runtime as slides
-
-    f = fixture
-    identity = video(f, "cancelled-handoff")
-    original_status = f.store.get_video(identity)["status"]
-    cancelled = Event()
-    released = []
-    calls = fake_asr(monkeypatch)
-    if not cancel_during_release:
-        cancelled.set()
-
-    def release(_job_type):
-        released.append(True)
-        cancelled.set()
-
-    monkeypatch.setattr(slides, "release_idle_worker", release)
-    with pytest.raises(tools.ProcessingCancelled):
-        f.service._transcribe_video(identity, {"model_id": "whisper-turbo"},
-                                    cancelled.is_set, lambda *_: None)
-    assert released == ([True] if cancel_during_release else [])
-    assert calls == [] and not f.store.has_transcript(identity)
-    assert f.store.get_video(identity)["status"] == original_status
-
-
-def test_course_task_is_visible_with_entries_and_model_in_desktop_api(fixture, monkeypatch):
-    f = fixture
-    one, two = video(f, "已转写", text="原文"), video(f, "待转写")
-    fake_asr(monkeypatch)
-    job_id = call(f, "start_transcription", video_ids=[one, two])["job_id"]
-    finished = settle(f, job_id)
-    desktop = f.client.get(f"/api/jobs/{job_id}").json()
-    recent = f.client.get("/api/jobs/recent").json()[0]
-    assert desktop["model_id"] == finished["model_id"]
-    assert desktop["job_type"] == recent["job_type"] == "course_transcribe"
-    assert desktop["batch_summary"] == {
-        "total": 2, "completed": 1, "skipped": 1, "failed": 0, "awaiting_ai": 0, "pending_asr": 0,
-    }
-    assert {entry["label"] for entry in desktop["batch_entries"]} == {"已转写", "待转写"}
-    assert recent["batch_summary"] == desktop["batch_summary"]
-
-
-def test_empty_transcription_is_failed_and_later_video_still_completes(fixture, monkeypatch):
-    f = fixture
-    silent, spoken = video(f, "无语音"), video(f, "有语音")
-    fake_asr(monkeypatch)
-    def run(path, *_args, **_kwargs):
-        if path.stem == "无语音":
-            return [], 0
-        return [TranscriptSegment(1, 1000, 2000, "有效语音")], 2000
-    monkeypatch.setattr(transcription_media, "transcribe_video_audio", run)
-    job_id = call(f, "start_transcription", video_ids=[silent, spoken])["job_id"]
-    job = settle(f, job_id)
-    assert job["status"] == "failed"
-    assert job["summary"] == {"completed": 1, "skipped": 0, "failed": 1, "pending": 0}
-    assert job["failures"][0]["video_id"] == silent
-    assert "未识别到可保存的字幕" in job["failures"][0]["error"]
-    assert not f.store.has_transcript(silent)
-    assert f.store.get_video(silent)["status"] == "failed"
-    assert f.store.get_segments(spoken)[0].text == "有效语音"
-
-
-@pytest.mark.parametrize("has_next_video", [False, True])
-def test_stop_after_subtitles_are_saved_only_interrupts_remaining_videos(fixture, monkeypatch, has_next_video):
-    f = fixture
-    first = video(f, "先转写")
-    other = video(f, "后转写") if has_next_video else None
-    ids = [first, other] if other is not None else [first, video(f, "已有字幕", text="可复用")]
-    entered, release = Event(), Event()
-    calls = fake_asr(monkeypatch)
-
-    def record_metrics(identity, _elapsed):
-        assert f.store.has_transcript(identity)
-        entered.set()
-        assert release.wait(5)
-
-    monkeypatch.setattr(f.store, "record_transcription_metrics", record_metrics)
-    submitted = call(f, "start_transcription", video_ids=ids)
-    try:
-        assert entered.wait(5)
-        call(f, "cancel_job", job_id=submitted["job_id"])
-    finally:
-        release.set()
-    result = settle(f, submitted["job_id"])
-    assert result["status"] == ("interrupted" if has_next_video else "completed")
-    assert len(calls) == 1 and f.store.has_transcript(first)
-    if other is not None:
-        assert not f.store.has_transcript(other)
-
-
-def test_duplicate_start_cancel_and_file_lock(fixture, monkeypatch):
-    f = fixture
-    one, two = video(f, "甲"), video(f, "乙")
-    entered, release = Event(), Event()
-    def block(kwargs):
-        entered.set()
-        release.wait(10)
-        if kwargs["should_stop"]():
-            from classcue.video_processing.control import ProcessingCancelled
-            raise ProcessingCancelled("stop")
-    fake_asr(monkeypatch, block)
-    try:
-        first = call(f, "start_transcription", video_ids=[one, two])
-        assert entered.wait(5)
-        again = call(f, "start_transcription", video_ids=[two, one])
-        assert again["job_id"] == first["job_id"] and again["reused"]
-        assert f.client.patch(f"/api/videos/{two}/filename", json={"filename": "changed.mp4"}).status_code == 409
-        call(f, "cancel_job", job_id=first["job_id"])
-    finally:
-        release.set()
-    assert settle(f, first["job_id"])["status"] == "interrupted"
-    assert not f.store.has_transcript(one)
-
-
-def test_selection_frozen_and_failure_is_visible(fixture, monkeypatch):
-    f = fixture
-    import classcue.video_transcription.models as models
-    monkeypatch.setattr(models, "SETTINGS_PATH", f.root / "selection.json")
-    models.SETTINGS_PATH.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"cpu"}')
-    one, two = video(f, "甲"), video(f, "乙")
-    devices = []
-    def callback(_):
-        devices.append(models.selected_dolphin_device())
-        models.SETTINGS_PATH.write_text('{"model_id":"whisper-turbo","dolphin_device":"gpu"}')
-    fake_asr(monkeypatch, callback)
-    job = settle(f, call(f, "start_transcription", video_ids=[one, two])["job_id"])
-    assert devices == ["cpu", "cpu"] and job["model_id"] == "dolphin-small-cn"
-    assert models.selected_model_id() == "whisper-turbo"
-
-
-def test_rejects_missing_media_unready_model_unknown_scope_and_other_jobs(fixture, monkeypatch):
-    f = fixture
-    identity = video(f, "目标")
-    with pytest.raises(KeyError):
-        call(f, "list_videos", course_id="folder:999")
-    monkeypatch.setattr(tools, "require_prepared_asr_model", lambda _: (_ for _ in ()).throw(RuntimeError("未就绪")))
-    with pytest.raises(RuntimeError, match="未就绪"):
-        call(f, "start_transcription", video_ids=[identity])
-    assert f.store.list_active_jobs() == []
-    from pathlib import Path
-    Path(f.store.get_video(identity)["video_path"]).unlink()
-    with pytest.raises(ValueError, match="文件"):
-        call(f, "start_transcription", video_ids=[identity])
-    f.store.create_job("other", "video_process", identity)
-    with pytest.raises(KeyError):
-        call(f, "cancel_job", job_id="other")
-
-
-def test_mcp_requires_confirmation_for_the_reported_model_and_device(fixture, monkeypatch):
-    from classcue.video_transcription import models as asr_models, transcriber
-
-    f = fixture
-    identity = video(f, "缺少运行环境")
-    settings = f.root / "selection.json"
-    monkeypatch.setattr(asr_models, "SETTINGS_PATH", settings)
-    settings.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"gpu"}')
-    monkeypatch.setattr(transcriber, "model_is_downloaded", lambda _: False)
-    monkeypatch.setattr(transcriber, "dolphin_runtime_is_ready", lambda **_: False)
-    preparations = []
-
-    def transcribe(*_args, **_kwargs):
-        if asr_models.asr_preparation_allowed():
-            preparations.append(asr_models.selected_dolphin_device())
-        return [TranscriptSegment(1, 0, 1000, "合成字幕")], 1000
-
-    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
-    with pytest.raises(transcriber.ASRPreparationRequired, match="运行环境.*GPU.*dolphin-small-cn:gpu"):
-        call(f, "start_transcription", video_ids=[identity])
-    assert not f.store.list_active_jobs() and not preparations
-
-    settings.write_text('{"model_id":"dolphin-small-cn","dolphin_device":"cpu"}')
-    with pytest.raises(transcriber.ASRPreparationRequired, match="设备已改变"):
-        call(f, "start_transcription", video_ids=[identity], asr_preparation_confirmation="dolphin-small-cn:gpu")
-    assert not preparations
-
-    job = call(f, "start_transcription", video_ids=[identity], asr_preparation_confirmation="dolphin-small-cn:cpu")
-    assert settle(f, job["job_id"])["status"] == "completed"
-    assert preparations == ["cpu"]
-
-
 def test_http_authorization_library_and_validation(fixture):
     f = fixture
     identity = video(f, "课", text="原文")
@@ -492,10 +265,10 @@ def test_http_authorization_library_and_validation(fixture):
                                  json={**payload, "arguments": {"query": "原文", "limit": 100}}, headers=headers)
     assert invalid_limit.status_code == 422
     assert "limit" in invalid_limit.json()["detail"] and "50" in invalid_limit.json()["detail"]
-    for args in [{"video_ids": [True]}, {"video_ids": ["1"]}, {"course_id": "root", "video_ids": [identity]}]:
-        response = f.client.post("/api/course-tools/start_transcription", json={**payload, "arguments": args},
-                                 headers=headers)
-        assert response.status_code == 422
+    for removed in ("start_transcription", "start_processing_sequence"):
+        assert removed not in SCHEMAS
+        response = f.client.post(f"/api/course-tools/{removed}", json=payload, headers=headers)
+        assert response.status_code == 409 and "未知课程工具" in response.json()["detail"]
     assert call(f, "open_video", video_id=identity, start_seconds=10)["navigation"] == "requested"
 
 

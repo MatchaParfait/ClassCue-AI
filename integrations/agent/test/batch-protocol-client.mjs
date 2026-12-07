@@ -20,7 +20,7 @@ try {
   assert.equal(tool.annotations.idempotentHint, true);
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.ok(tool.outputSchema.required.includes("job_id"));
-  const args = { video_ids: [Number(videoId)] };
+  const args = { groups: [{ video_ids: [Number(videoId)], operations: ["transcribe", "analyze"] }] };
   const call = (name, arguments_) => client.callTool({ name, arguments: arguments_ });
   const plan = await call("plan_setup", { goal: "initialize", activation: "prepare_only" });
   assert.equal(plan.isError, undefined);
@@ -59,19 +59,24 @@ try {
     ...request, options: { analysis_modes: ["high_recall"] },
   });
   evidence.requestConflict = conflict.isError === true;
-  const sequenceRequest = { ...args, steps: ["transcribe", "extract_slides"],
+  const courses = await call("list_courses", { query: "synthetic protocol course" });
+  assert.equal(courses.structuredContent.items.length, 1);
+  const sequenceRequest = { groups: [{ course_id: courses.structuredContent.items[0].course_id,
+    operations: ["extract_slides"] },
+    { video_ids: [Number(videoId)], operations: ["transcribe"] }],
     request_id: "stdio-sequence-request-001" };
-  const sequence = await call("start_processing_sequence", sequenceRequest);
+  const sequence = await call("start_batch_processing", sequenceRequest);
   assert.equal(sequence.isError, undefined);
   let sequenceState = sequence.structuredContent;
   for (let attempt = 0; attempt < 60 && ["queued", "running"].includes(sequenceState.status); attempt++) {
     await new Promise(resolve => setTimeout(resolve, 100));
     sequenceState = (await call("get_job", { job_id: sequenceState.job_id })).structuredContent;
   }
+  const processedVideo = sequenceState.entries.find(item => item.video_id === Number(videoId));
   evidence.sequenceCompleted = sequenceState.status === "completed"
-    && sequenceState.entries[0].steps[0].status === "skipped"
-    && sequenceState.entries[0].steps[1].count === 2;
-  const sequenceReplay = await call("start_processing_sequence", sequenceRequest);
+    && processedVideo.steps.find(step => step.name === "transcribe").status === "skipped"
+    && processedVideo.steps.find(step => step.name === "extract_slides").count === 2;
+  const sequenceReplay = await call("start_batch_processing", sequenceRequest);
   evidence.sequenceReused = sequenceReplay.structuredContent.reused
     && sequenceReplay.structuredContent.job_id === sequenceState.job_id;
   const search = await call("search_library", { video_id: Number(videoId),

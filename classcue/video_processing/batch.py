@@ -14,6 +14,7 @@ from classcue.ai_connection.failure import api_failure
 from classcue.diagnostics import get_logger, log_exception, redact_text
 from classcue.recall_analysis.events import before_analysis_publication
 from classcue.video_processing.control import ProcessingCancelled, ResourcePaused
+from classcue.video_processing import selected_batch
 from classcue.video_processing.pipeline import (
     SUPPORTED_VIDEO_SUFFIXES, analyze_prepared_video_once,
     prepare_video_for_analysis,
@@ -186,6 +187,8 @@ def initialize_batch_retranscription(store: VideoStore, state: dict, job_id: str
     for entry in state["entries"]:
         if not entry.get("video_id") or entry["status"] in DONE or entry["status"] == "failed":
             continue
+        if state["version"] == 3 and "transcribe" not in entry["operations"]:
+            continue
         if "retranscription_input" not in entry:
             if snapshot := batch_transcript_input(store, entry["video_id"], replacing=not entry.get("retranscribed")):
                 entry["retranscription_input"] = snapshot
@@ -193,6 +196,11 @@ def initialize_batch_retranscription(store: VideoStore, state: dict, job_id: str
 
 def batch_entry_needs_transcription(store: VideoStore, entry: dict, force_retranscribe: bool) -> bool:
     video_id = entry.get("video_id")
+    if "operations" in entry:
+        step = next((step for step in entry["steps"] if step["name"] == "transcribe"), None)
+        if not step or step["status"] in DONE or entry.get("duplicate") or entry.get("skipped_by_user"):
+            return False
+        video_id = video_id or entry.get("matched_video_id")
     return (
         batch_entry_needs_retranscription(entry, force_retranscribe)
         or not video_id
@@ -228,6 +236,23 @@ def batch_pending_entries(
     pending = []
     entries = state.get("entries", [])
     for entry in entries:
+        if state.get("version") == 3:
+            if store is not None:
+                selected_batch.reconcile_entry(store, entry, publications, options, state.get("slide_root"))
+            if entry["status"] not in DONE:
+                blocked = ""
+                if entry.get("retranscription_unconfirmed_duplicate"):
+                    blocked = UNCONFIRMED_DUPLICATE
+                elif any(step.get("error") == selected_batch.CHANGED_TRANSCRIPT for step in entry["steps"]):
+                    # Independent steps can still run on a successor.
+                    if all(step["status"] in DONE or step.get("error") == selected_batch.CHANGED_TRANSCRIPT
+                           for step in entry["steps"]):
+                        blocked = selected_batch.CHANGED_TRANSCRIPT
+                if not blocked and store is not None:
+                    video = store.get_video(entry["video_id"]) if entry.get("video_id") else None
+                    blocked = _entry_retry_error(store, entry, video)
+                pending.append((entry, blocked))
+            continue
         if entry["status"] in DONE:
             continue
         if entry.get("retranscription_unconfirmed_duplicate"):
@@ -284,7 +309,7 @@ def _entry_retry_error(store: VideoStore, entry: dict, video) -> str:
     if entry.get("source_root") and entry.get("source_path"):
         if is_file(entry["source_path"]):
             return ""
-        if digest := entry.get("content_hash"):
+        if (digest := entry.get("content_hash")) and "operations" not in entry:
             existing = store.get_video_by_hash(digest)
             if existing is not None and is_file(existing["video_path"]):
                 return ""
@@ -293,6 +318,8 @@ def _entry_retry_error(store: VideoStore, entry: dict, video) -> str:
 
 def batch_summary(state: dict, store: VideoStore | None = None, *, source_job_id: str | None = None) -> dict:
     pending = batch_pending_entries(state, store, source_job_id=source_job_id)
+    if state.get("version") == 3:
+        return selected_batch.selected_summary(state, pending)
     counts = Counter(entry["status"] for entry in state.get("entries", []))
     combined = state.get("process_transcript", True) and state.get("extract_slides")
     awaiting_ai = counts["pending_ai"]
@@ -313,7 +340,7 @@ def batch_summary(state: dict, store: VideoStore | None = None, *, source_job_id
 
 
 def normalize_batch(request: dict, store: VideoStore, *, restore_completed: bool = True) -> dict:
-    if request.get("version") == 2:
+    if request.get("version") in {2, 3}:
         return request
     entries = []
     for video_id, _path in request.get("items", []):
@@ -339,11 +366,12 @@ def normalize_batch(request: dict, store: VideoStore, *, restore_completed: bool
 def run_web_batch(
     store: VideoStore, state: dict, options, *,
     save: Callable[[], None], update, should_cancel, import_video, judge_factory, slide_step=None,
-    assign_slide_images=None,
+    assign_slide_images=None, slide_cached=None, analysis_cache=None,
 ) -> dict:
     entries = state["entries"]
     process_transcript = state.get("process_transcript", True)
     combined = process_transcript and slide_step is not None
+    selected = state.get("version") == 3
     report_job = update
     persistence_failure = None
 
@@ -440,7 +468,7 @@ def run_web_batch(
                     verified_source[1].st_size, verified_source[1].st_mtime_ns,
                 ]:
                     raise ValueError("待导入视频在确认后已变化，保留当前结果")
-                expected_hash = entry.get("content_hash") if options.force_retranscribe else None
+                expected_hash = entry.get("content_hash") if options.force_retranscribe or selected else None
                 if expected_hash and verified_source[0] != expected_hash:
                     raise ValueError("待导入视频在确认后已变化，保留当前结果")
                 entry["content_hash"] = verified_source[0]
@@ -450,7 +478,10 @@ def run_web_batch(
             existing = store.get_video_by_hash(entry.get("content_hash", ""))
             registration_source = source
             if not source.is_file():
-                if existing is None:
+                # In a selected batch a planned hash cannot authorize processing
+                # an existing library video. The registration callback persists
+                # the verified ID and operations before the importer can move it.
+                if selected or existing is None:
                     raise ValueError("待导入视频已被移动或删除")
                 registration_source = Path(existing["video_path"])
                 verified_source = hash_video_source(store, registration_source)
@@ -462,7 +493,33 @@ def run_web_batch(
                     store.set_video_folder(video_id, folder_id)
                 entry.update(video_id=video_id, status="pending_asr" if process_transcript else "pending_ppt")
                 entry["video_path"] = store.get_video(video_id)["video_path"]
-                if options.force_retranscribe and state.get("retranscription_origin"):
+                if selected:
+                    previous = next((item for item in entries if item is not entry and item.get("video_id") == video_id
+                                     and not item.get("duplicate")), None)
+                    target = previous if previous is not None else entry
+                    if options.force_retranscribe and "transcribe" in entry["operations"] and not (
+                        "retranscription_input" in target
+                    ):
+                        snapshot = store.transcript_input(video_id, replacing=True)
+                        if existing is not None and (snapshot["revision"] is not None or snapshot["has_review"]):
+                            if "retranscription_input" in entry:
+                                target["retranscription_input"] = entry["retranscription_input"]
+                            else:
+                                target.update(status="failed", error=UNCONFIRMED_DUPLICATE,
+                                              retranscription_unconfirmed_duplicate=True)
+                        else:
+                            target["retranscription_input"] = snapshot
+                    if "analyze" in entry["operations"] and "analysis_input" in entry:
+                        target.setdefault("analysis_input", entry["analysis_input"])
+                    selected_batch.set_operations(target, {*target["operations"], *entry["operations"]})
+                    if target.get("retranscription_unconfirmed_duplicate"):
+                        step = next(step for step in target["steps"] if step["name"] == "transcribe")
+                        step.update(status="failed", error=UNCONFIRMED_DUPLICATE)
+                        selected_batch.refresh_entry(target)
+                    if previous is not None:
+                        entry["duplicate"] = True
+                        selected_batch.refresh_entry(entry)
+                elif options.force_retranscribe and state.get("retranscription_origin"):
                     snapshot = store.transcript_input(video_id, replacing=True)
                     if legacy_confirmation:
                         acknowledged = legacy_confirmation["input"] if legacy_confirmation["video_id"] == video_id else None
@@ -478,7 +535,7 @@ def run_web_batch(
                 registration_source, on_registered=registered, _verified_source=verified_source,
             )
             entry["warning"] = warning or ""
-            if entry["status"] != "failed" and any(
+            if not selected and entry["status"] != "failed" and any(
                 previous.get("video_id") == entry["video_id"] for previous in entries[:index]
             ):
                 entry["status"] = "skipped"
@@ -498,6 +555,25 @@ def run_web_batch(
         if failed:
             message += f"，{failed} 个视频导入失败"
         return {"job_status": "completed", "message": message, "committed": True}
+
+    if selected:
+        selected_batch.run_selected_steps(
+            store, state, options, save=checkpoint, update=update, stop=stop, should_cancel=should_cancel,
+            judge_factory=judge_factory, slide_step=slide_step, slide_cached=slide_cached, analysis_cache=analysis_cache,
+            checkpoint_error=BatchCheckpointError,
+        )
+        summary = batch_summary(state)
+        waiting = summary["awaiting_ai"] > 0
+        status = "awaiting_api" if waiting else "completed"
+        message = (f"批处理结束：{summary['completed']} 个完成，{summary['skipped']} 个跳过，"
+                   f"{summary['failed']} 个失败，{summary['awaiting_ai']} 个待 AI")
+        committed = summary["retryable"] == 0
+        try:
+            update(1, message, status)
+        except ProcessingCancelled:
+            if not committed:
+                raise
+        return {"job_status": status, "message": message, "summary": summary, "committed": committed}
 
     judges = {}
     modes = options.analysis_modes or [options.analysis_mode]

@@ -118,6 +118,7 @@ from classcue.video_import.operation import ImportOperation, VideoImports
 from classcue.video_import.upload import UploadTooLarge, stage_upload, upload_io_context
 from classcue.playback.thumbnail import ThumbnailUnavailable, video_thumbnail, video_preview_frame
 from classcue.ai_connection.failure import ApiUnavailable
+from classcue.video_processing import selected_batch
 from classcue.video_processing.batch import (
     batch_entry_needs_transcription, batch_summary, initialize_batch_retranscription, make_batch,
     normalize_batch, preview_directories, run_web_batch,
@@ -706,7 +707,7 @@ class JobManager:
         if row["job_type"] != "batch_video_process":
             return {}
         state = json.loads(row["request_json"] or "{}")
-        if state.get("version") != 2:
+        if state.get("version") not in {2, 3}:
             if store is None or (state.get("kind") != "batch" and "items" not in state):
                 return {"can_retry": False}
             state = normalize_batch(state, store)
@@ -714,6 +715,16 @@ class JobManager:
         can_retry = not batch_retry_block_reason(row["status"], state, has_work=summary["retryable"] > 0)
 
         def batch_entry_payload(entry):
+            if state.get("version") == 3:
+                steps = [
+                    {key: ("pending" if key == "status" and value == "running" and row["status"] != "running" else value)
+                     for key, value in step.items() if key in {"name", "status", "count", "error"}}
+                    for step in entry["steps"]
+                ]
+                return {
+                    **{key: entry.get(key) for key in ("video_id", "source_path", "label", "status", "error", "warning")},
+                    "operations": entry["operations"], "steps": steps,
+                }
             steps = [entry["ppt_result"]] if entry.get("ppt_result") else []
             errors = entry.get("step_errors", {})
             steps.extend({"name": step, "status": "failed"} for step in errors)
@@ -3248,14 +3259,16 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def batch_operation(state: dict, options: VideoProcessPayload, job_id: str):
         process_transcript = state.get("process_transcript", True)
         combined = process_transcript and state.get("extract_slides")
+        selected = state.get("version") == 3
+        will_analyze = state.get("analyze") if selected else process_transcript and state.get("batch_phase") != "slides"
         profile = key = ai_config_error = None
-        if process_transcript and state.get("batch_phase") != "slides":
+        if will_analyze:
             try:
                 settings = load_provider_settings()
                 profile = settings.active_profile.model_copy(deep=True)
                 key = resolve_interface_key(profile, settings)
             except (ValueError, OSError) as exc:
-                if not combined:
+                if not combined and not selected:
                     raise
                 ai_config_error = redact_text(exc)
         slide_selection = SlideSelection(**state["slide_selection"]) if state.get("extract_slides") else None
@@ -3300,6 +3313,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                     judge_factory=judge_factory,
                     slide_step=extract_slides if state.get("extract_slides") else None,
                     assign_slide_images=assign_slide_images if combined else None,
+                    slide_cached=(lambda video_id: course_slides_cached(video_id, state["slide_selection"]))
+                    if selected and slide_selection is not None else None,
+                    analysis_cache=(lambda video_id, mode: matching_analysis_run(
+                        store, video_id, mode, options.model_dump(), profile,
+                    )) if selected and will_analyze else None,
                 )
             if process_transcript:
                 with frozen_selection(state["asr_selection"], allow_preparation=state["allow_asr_preparation"]):
@@ -3318,6 +3336,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                            resume_from: str | None = None, mcp_request: dict | None = None,
                            asr_confirmation: str | None = None, source_job_id: str | None = None) -> str:
         process_transcript = state.get("process_transcript", True)
+        selected = state.get("version") == 3
         if state.get("extract_slides") and "slide_selection" not in state:
             if "slide_backend" in state:
                 # Batches saved before duration was configurable used a fixed two seconds.
@@ -3325,15 +3344,16 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             else:
                 state["slide_selection"] = slide_selection_snapshot()
         selection = None
-        if process_transcript:
+        if (state.get("analyze") if selected else process_transcript):
             options = freeze_processing_options(options, restore=restore)
+        if process_transcript:
             selection = state.get("asr_selection") or selection_snapshot(options.asr_model_id or selected_model_id())
             options = options.model_copy(update={"asr_model_id": selection["model_id"]})
         restricted = mcp_request is not None or state.get("asr_preparation_requires_consent", False)
         allow_preparation = restricted and (
             state.get("asr_preparation_requires_consent", False) and state.get("allow_asr_preparation", False)
         )
-        if not state["entries"]:
+        if not state["entries"] and not selected:
             raise HTTPException(status_code=400, detail="所选文件夹中没有可处理的视频")
         store = provider.get()
         if selection is not None and not state.get("import_only") and any(
@@ -3350,6 +3370,11 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         state["options"] = options.model_dump()
+        if selected and not state.get("analyze"):
+            for key in ("analysis_mode", "analysis_modes", "analysis_schemes"):
+                state["options"].pop(key, None)
+        if selected and state.get("extract_slides"):
+            state["slide_root"] = str(asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()))
         state["asr_selection"] = selection
         state["asr_preparation_requires_consent"] = restricted
         state["allow_asr_preparation"] = allow_preparation
@@ -3360,7 +3385,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         try:
             return jobs.submit(
                 "batch_video_process", None, batch_operation(state, options, job_id),
-                request=state, job_id=job_id, resume_from=resume_from,
+                request=state, job_id=job_id, resume_from=resume_from, allow_queue=selected,
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3434,6 +3459,66 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
                 "job_id": job_id, "status": "queued", "job_type": "batch_video_process",
                 "video_ids": [entry["video_id"] for entry in registered], "total": len(state["entries"]), "errors": [],
             }
+
+    def start_mcp_batch(entries, options, *, mcp_request=None, asr_confirmation=None,
+                        source_directories=None, retranscription_confirmation=None, slide_selection=None):
+        with jobs._lock:
+            if imports.has_conflicts() or storage_migrating.is_set() or updating.is_set():
+                raise HTTPException(status_code=409, detail="请先完成导入、清理或目录迁移")
+            store = provider.get()
+            warning, snapshots = selected_batch.replacement_warning(store, entries, options)
+            if warning and retranscription_confirmation != warning["confirmation"]:
+                raise HTTPException(status_code=409, detail=warning["message"] + " 请重新预览并确认后再提交。")
+            options_model = VideoProcessPayload.model_validate({
+                key: value for key, value in options.items() if key in VideoProcessPayload.model_fields
+                and (key != "analysis_modes" or value)
+            })
+            state = make_batch({"folders": []}, options_model.model_dump())
+            operations = {op for entry in entries for op in entry["operations"]}
+            known_transcriptions = {
+                entry.get("video_id") or entry.get("matched_video_id") for entry in entries
+                if "transcribe" in entry["operations"]
+            } - {None}
+            incoming_transcriptions = {
+                entry["content_hash"] for entry in entries
+                if entry.get("content_hash") and "transcribe" in entry["operations"]
+            }
+            state.update(version=3, process_transcript="transcribe" in operations,
+                         extract_slides="extract_slides" in operations, analyze="analyze" in operations,
+                         import_only=bool(options.get("import_only")), source_directories=source_directories or [])
+            if state["extract_slides"] and slide_selection is not None:
+                if slide_selection != slide_selection_snapshot():
+                    raise HTTPException(status_code=409, detail="PPT 设置在预览后已改变，请重新预览")
+                state["slide_selection"] = slide_selection
+            # Registered matches are canonical when an imported copy has the same hash.
+            for item in sorted(entries, key=lambda entry: not entry.get("video_id")):
+                video_id = item.get("video_id")
+                matched_id = video_id or item.get("matched_video_id")
+                entry = {"video_id": video_id, "source_path": item.get("source_path", ""),
+                         "source_root": item.get("source_root", ""), "status": "pending_import", "error": ""}
+                if video_id:
+                    video = _video_or_404(store, video_id)
+                    entry.update(video_path=video["video_path"], label=video["display_name"] or video["filename"])
+                else:
+                    entry["label"] = Path(entry["source_path"]).name
+                    if item.get("content_hash"):
+                        entry["content_hash"] = item["content_hash"]
+                    if matched_id is not None:
+                        entry["matched_video_id"] = matched_id
+                if "transcribe" in item["operations"] and matched_id in snapshots:
+                    entry["retranscription_input"] = snapshots[matched_id]
+                if "analyze" in item["operations"] and "transcribe" not in item["operations"]:
+                    snapshot = selected_batch.transcript_input(store, matched_id) if matched_id else None
+                    # A local and a registered record can share the same transcript step.
+                    batch_transcribes = (matched_id in known_transcriptions
+                                         or item.get("content_hash") in incoming_transcriptions)
+                    if not batch_transcribes and (snapshot is None or snapshot["revision"] is None):
+                        raise HTTPException(status_code=400, detail=f"{entry['label']}：AI 分析需要已有字幕或转写操作")
+                    entry["analysis_input"] = snapshot
+                selected_batch.set_operations(entry, item["operations"])
+                state["entries"].append(entry)
+            job_id = submit_batch_state(state, options_model, mcp_request=mcp_request, asr_confirmation=asr_confirmation)
+            return {"job_id": job_id}
 
     @api.post("/api/folders/{folder_id}/process", status_code=202)
     def process_folder(folder_id: int, payload: VideoProcessPayload | None = None) -> dict[str, object]:
@@ -4047,6 +4132,48 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         from classcue.slides.runtime import load_selection
         return asdict(load_selection(DIRECTORY_PROJECT_ROOT))
 
+    def course_slides_cached(video_id, selection=None):
+        from classcue.slides.extraction import has_cached_slides
+
+        return has_cached_slides(
+            provider.get(), video_id, asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+            SlideSelection(**(selection or slide_selection_snapshot())),
+        )
+
+    def matching_analysis_run(store, video_id, mode, options, profile):
+        from classcue.recall_analysis.exam_point_judge import ExamPointJudge
+
+        previous = store.get_analysis_run(video_id, mode)
+        if not previous or previous["status"] != "completed":
+            return None
+        if mode == "strict_exam_intent":
+            video = store.get_video(video_id)
+            return previous if video is not None and video["status"] == "review_ready" else None
+        if profile is None:
+            return None
+        try:
+            judge = ExamPointJudge(profile, "", mode=mode,
+                                   scheme_snapshot=options["analysis_schemes"].get(mode))
+            if judge.has_cached_result(
+                store, video_id, previous,
+                use_keyword_prefilter=options["use_keyword_prefilter"],
+                trigger_groups={"custom": {"用户关键词": options["keywords"]}},
+                filter_formula_noise=options["filter_formula_noise"], filter_formula=options["filter_formula"],
+            ):
+                return previous
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def course_analysis_cached(video_id, options):
+        try:
+            profile = load_provider_settings().active_profile
+        except (OSError, ValueError):
+            profile = None
+        store = provider.get()
+        modes = options["analysis_modes"]
+        return bool(modes) and all(matching_analysis_run(store, video_id, mode, options, profile) for mode in modes)
+
     def run_course_slide_step(video_id, update, should_cancel, selection):
         _, operation = prepare_slide_task(video_id, selection=SlideSelection(**selection))
         return operation(update, should_cancel)
@@ -4493,16 +4620,26 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def mcp_batch_options(payload):
         from classcue.course_mcp.tools import BatchOptions
         values = {key: value for key, value in payload.items() if key in BatchOptions.model_fields}
-        if "analysis_modes" not in values:
-            modes = ["medium_recall"] if payload.get("import_only") else provider.get().get_recall_selection()["analysis_modes"]
-            if not modes and not payload.get("import_only"):
+        will_analyze = payload.get("analyze", False)
+        will_transcribe = payload.get("transcribe", bool(values.get("asr_model_id") or values.get("force_retranscribe")))
+        if will_analyze and "analysis_modes" not in values:
+            modes = provider.get().get_recall_selection()["analysis_modes"]
+            if not modes:
                 raise ValueError("APP 当前未选择分析方案，请先选择或显式提供 analysis_modes")
-            values["analysis_modes"] = modes or ["medium_recall"]
+            values["analysis_modes"] = modes
         options = VideoProcessPayload.model_validate(values).model_copy(
-            update={"asr_model_id": values.get("asr_model_id") or selected_model_id()},
+            update={"asr_model_id": (values.get("asr_model_id") or selected_model_id()) if will_transcribe else None},
         )
-        get_model(options.asr_model_id)
-        return freeze_processing_options(options).model_dump()
+        if will_transcribe:
+            get_model(options.asr_model_id)
+        if will_analyze:
+            options = freeze_processing_options(options)
+        result = options.model_dump()
+        if not will_analyze:
+            result.update(analysis_modes=[], analysis_schemes={})
+        if payload.get("import_only"):
+            result["import_only"] = True
+        return result
 
     def course_processing_status():
         model_id = selected_model_id()
@@ -4533,6 +4670,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         "frame_reader": course_frame_reader,
         "processing_status": course_processing_status,
         "slides": run_course_slide_step,
+        "slides_cached": course_slides_cached,
+        "analysis_cached": course_analysis_cached,
         "slide_selection": slide_selection_snapshot,
         "moves_sources": lambda: asr_storage.delete_source_after_import(DIRECTORY_PROJECT_ROOT, provider.data_root()),
         "options": mcp_batch_options,
@@ -4541,8 +4680,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             ("high_recall", "medium_recall", "low_recall", "question_extraction", "strict_exam_intent")
         ] + [{"id": scheme["id"], "name": scheme["name"]}
              for scheme in provider.get().list_recall_schemes() if not scheme["archived"]],
-        "start": lambda payload, marker, confirmation: start_batch(
-            BatchProcessPayload.model_validate(payload), mcp_request=marker, asr_confirmation=confirmation),
+        "start": start_mcp_batch,
+        "retranscription_warning": lambda entries, options: selected_batch.replacement_warning(
+            provider.get(), entries, options,
+        )[0],
         "retry": lambda job_id, marker, confirmation, **extra: retry_batch_task(
             job_id, mcp_request=marker, asr_confirmation=confirmation, **extra),
         "resume": lambda job_id, marker, confirmation, **extra: resume_job_task(

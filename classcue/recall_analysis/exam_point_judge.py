@@ -25,6 +25,13 @@ RECALL_VARIANTS = {
 QUESTION_EXTRACTION_MODE = "question_extraction"
 
 
+def assign_analysis_images(mode, store, video_id, should_stop):
+    if mode == QUESTION_EXTRACTION_MODE:
+        from classcue.question_evidence.visuals import assign_after_extraction
+
+        assign_after_extraction(store, video_id, should_cancel=should_stop or (lambda: False))
+
+
 class ExamPointJudge:
     def __init__(self, profile: ProviderProfile, api_key: str, *, mode: str, client=None, scheme_snapshot=None):
         if mode not in RECALL_VARIANTS and mode != QUESTION_EXTRACTION_MODE and not mode.startswith("custom_"):
@@ -98,6 +105,18 @@ class ExamPointJudge:
         self._early_extraction = stream
         return stream
 
+    def _production_snapshot(self, store, video_id, config):
+        snapshot = prepare_snapshot(
+            store, video_id, config, self.profile, bundle=self.bundle, allow_empty=True,
+        )
+        # The production request supplies authorization, both for a cache
+        # comparison and when a new run is needed.
+        return authorize_snapshot(snapshot, self.mode)
+
+    def has_cached_result(self, store, video_id, previous, **options) -> bool:
+        snapshot = self._production_snapshot(store, video_id, self._config(**options))
+        return previous["analysis_signature"] == snapshot["snapshot_hash"]
+
     def analyze_video(
         self, store: VideoStore, video_id: int, *, progress=None,
         use_keyword_prefilter=False, trigger_groups=None, filter_formula_noise=True,
@@ -110,11 +129,7 @@ class ExamPointJudge:
         early = self._early_extraction
         if early is not None:
             early.finish()
-        snapshot = prepare_snapshot(
-            store, video_id, config, self.profile, bundle=self.bundle, allow_empty=True,
-        )
-        # Production authorization is the user's processing request, not a lab preview review.
-        authorize_snapshot(snapshot, self.mode)
+        snapshot = self._production_snapshot(store, video_id, config)
         signature = snapshot["snapshot_hash"]
         previous = store.get_analysis_run(video_id, self.mode)
         if (
@@ -130,7 +145,7 @@ class ExamPointJudge:
                           ])
             if progress:
                 progress(1.0, "已复用相同提示词、配置和字幕的结果")
-            self._assign_images(store, video_id, should_stop)
+            assign_analysis_images(self.mode, store, video_id, should_stop)
             return "skipped", int(previous["candidate_count"])
         if should_stop and should_stop():
             raise ProcessingCancelled("用户已请求停止处理")
@@ -167,10 +182,5 @@ class ExamPointJudge:
         except Exception:
             store.set_analysis_run(video_id, self.mode, "failed", preserve_completed=True)
             raise
-        self._assign_images(store, video_id, should_stop)
+        assign_analysis_images(self.mode, store, video_id, should_stop)
         return "completed", report["candidate_count"]
-
-    def _assign_images(self, store, video_id, should_stop):
-        if self.mode == QUESTION_EXTRACTION_MODE:
-            from classcue.question_evidence.visuals import assign_after_extraction
-            assign_after_extraction(store, video_id, should_cancel=should_stop or (lambda: False))

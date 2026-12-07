@@ -14,6 +14,6 @@
 
 **找回课堂讲解。** 用户按课程范围查找教师提到的术语，再读取命中视频的字幕和相关 PPT。当字幕超过返回容量时，Agent 可从上一次的位置续读。回放链接带有视频库身份与原视频时间。 [课程搜索](../../tests/test_course_retrieval.py) · [字幕续读与回放链接](../../tests/test_course_tools.py)
 
-**先转写，再提取 PPT。** Agent 提交顺序任务，通过任务 ID 查询进度。如果 PPT 提取失败，本次已经保存的字幕可在重新提交时复用。若提交的回执丢失，带着相同的 `request_id` 和参数重试，可以找回原任务。 [顺序任务回归](../../tests/test_course_sequence.py) · [持久请求回归](../../tests/test_course_batch.py)
+**一批处理不同范围。** `preview_batch` 和 `start_batch_processing` 使用相同的 `groups`，每组指定课程、视频集合或本机目录，并选择转写、提 PPT 或分析。重叠范围按视频合并操作，提交后用 `get_job` 查询各视频的步骤状态。重试操作可复用已保存结果，回执丢失时用相同的 `request_id` 和参数找回原任务。 [批处理回归](../../tests/test_course_batch.py) · [操作参数与示例](../../integrations/agent/docs/course-tools-reference.md#按范围提交处理批次)
 
 **从聊天打开一段回放。** `open_video` 请求定位到已验证的本机应用。桌面仍在启动时等待就绪，有未保存修改时先唤起窗口并提示用户。 [连接与桌面导航回归](../../tests/test_course_connection.py)

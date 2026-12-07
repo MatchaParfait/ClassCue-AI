@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from classcue.video_processing import selected_batch
 from classcue.video_processing.batch import (
     DONE, batch_entry_needs_transcription, batch_has_pending_slides, batch_pending_entries,
     batch_transcript_input,
@@ -113,6 +114,17 @@ def prepare_batch_retry(
     pending = batch_pending_entries(state, store, source_job_id=source_job_id)
     if reason := batch_retry_block_reason(status, state, has_work=any(not error for _, error in pending)):
         raise ValueError(reason)
+    if state.get("version") == 3:
+        for entry, error in pending:
+            if error:
+                entry.update(status="failed", error=error, blocked_error=True)
+            else:
+                selected_batch.reopen_entry(entry)
+        state["api_error"] = ""
+        state.pop("batch_phase", None)
+        state["current_index"] = None
+        _clear_previous_submission(state)
+        return
     _require_retranscription_confirmation(
         _legacy_retranscription_warning(store, state, pending, source_job_id, freeze=True), confirmation,
     )
@@ -147,7 +159,15 @@ def _skip_current_batch_entry(state: dict) -> bool:
     if index is None:
         index = next((i for i, entry in enumerate(state["entries"]) if entry["status"] not in DONE | {"failed"}), None)
     if index is not None:
-        state["entries"][index]["status"] = "skipped"
+        entry = state["entries"][index]
+        if state.get("version") == 3:
+            entry["skipped_by_user"] = True
+            for step in entry["steps"]:
+                if step["status"] in {"pending", "running"}:
+                    step.update(status="skipped", error="")
+            selected_batch.refresh_entry(entry)
+        else:
+            entry["status"] = "skipped"
         return True
     return False
 
@@ -158,6 +178,13 @@ def prepare_batch_resume(
     """Apply the requested skip and report whether the batch has work left."""
     settled = DONE | {"failed"}
     skipped = skip_current and _skip_current_batch_entry(state)
+    if state.get("version") == 3:
+        pending = batch_pending_entries(state, store, source_job_id=source_job_id)
+        _clear_previous_submission(state)
+        return skipped or any(
+            step["status"] in {"pending", "running"} or entry["status"] == "pending_import"
+            for entry, blocked in pending if not blocked for step in entry["steps"]
+        ) or any(entry["status"] == "pending_import" and not blocked for entry, blocked in pending)
     pending_slides = state.get("extract_slides") and any(map(batch_has_pending_slides, state["entries"]))
     if state.get("batch_phase") == "slides":
         _clear_previous_submission(state)

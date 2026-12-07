@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -349,6 +350,250 @@ def register_library_videos(batch, count=3):
         batch.client.post("/api/videos/register", json={"path": str(path)}).json()["video_id"]
         for path in sorted(root.glob("*.mp4"))
     ]
+
+
+def start_operations(batch, entries, **overrides):
+    callbacks = batch.application.state.course_batch_tools
+    operations = {name for entry in entries for name in entry["operations"]}
+    options = callbacks["options"]({
+        "transcribe": "transcribe" in operations, "analyze": "analyze" in operations, **overrides,
+    })
+    return callbacks["start"](entries, options)["job_id"]
+
+
+def test_explicit_batch_releases_asr_before_all_35_slide_jobs_without_ai(batch, monkeypatch):
+    ids = register_library_videos(batch, count=36)
+    operations = (["transcribe", "extract_slides"],) * 30 + (["extract_slides"],) * 5 + (["transcribe"],)
+    entries = [{"video_id": video_id, "operations": steps} for video_id, steps in zip(ids, operations)]
+    events = []
+    original = transcription_media.transcribe_video_audio
+
+    def transcribe(*args, **kwargs):
+        if transcriber._loaded_model is None:
+            events.append("load")
+            monkeypatch.setattr(transcriber, "_loaded_model", object())
+            monkeypatch.setattr(transcriber, "_loaded_session", transcriber._SESSION.get())
+        events.append("ASR")
+        return original(*args, **kwargs)
+
+    original_unload = transcriber.unload_model
+
+    def unload(*args, **kwargs):
+        events.append("release")
+        original_unload(*args, **kwargs)
+
+    def prepare(_store, video_id, *_args, selection, **_kwargs):
+        def extract(_progress, _stop):
+            assert transcriber._loaded_model is None
+            events.append(("PPT", video_id))
+            return {"status": "completed", "count": 0}
+        return selection, extract
+
+    def unexpected_ai():
+        pytest.fail("ASR/PPT-only batch attempted to read AI provider settings")
+
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    monkeypatch.setattr(transcriber, "unload_model", unload)
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    monkeypatch.setattr(api_main, "load_provider_settings", unexpected_ai)
+    job = wait(batch, start_operations(batch, entries))
+    assert job["batch_summary"]["completed"] == 36
+    assert events == ["load", *["ASR"] * 31, "release", *(("PPT", video_id) for video_id in ids[:35])]
+    assert job["batch_entries"][-1]["steps"][0]["name"] == "transcribe"
+    assert job["batch_entries"][-2]["steps"] == [
+        {"name": "extract_slides", "status": "completed", "error": "", "count": 0},
+    ]
+
+
+@pytest.mark.parametrize(("phase", "signal", "action"), [
+    ("transcript", ResourcePaused, "resume"), ("slides", ResourcePaused, "resume"),
+    ("slides", ProcessingCancelled, "retry"),
+])
+def test_explicit_batch_recovers_only_unfinished_steps(batch, monkeypatch, phase, signal, action):
+    a, b, c = register_library_videos(batch)
+    batch.store.mark_transcribed(c, [TranscriptSegment(1, 0, 1000, "预先保存的字幕")])
+    events = []
+    original = transcription_media.transcribe_video_audio
+
+    def transcribe(*args, **kwargs):
+        events.append("ASR")
+        if phase == "transcript" and events.count("ASR") == 2:
+            raise signal("模拟转写暂停")
+        return original(*args, **kwargs)
+
+    def prepare(_store, video_id, *_args, selection, **_kwargs):
+        def extract(_progress, _stop):
+            events.append(("PPT", video_id))
+            if phase == "slides" and video_id == b and events.count(("PPT", b)) == 1:
+                raise signal("模拟 PPT 暂停")
+            return {"status": "completed", "count": 1}
+        return selection, extract
+
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", transcribe)
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    entries = [
+        {"video_id": a, "operations": ["transcribe", "extract_slides"]},
+        {"video_id": b, "operations": ["transcribe", "extract_slides"]},
+        {"video_id": c, "operations": ["analyze"]},
+    ]
+    first = wait(batch, start_operations(batch, entries))
+    assert first["status"] == ("resource_paused" if action == "resume" else "interrupted")
+    assert first["batch_phase"] == phase
+    assert not batch.ai
+    followup = batch.client.post(f"/api/jobs/{first['id']}/{action}")
+    assert followup.status_code == 202, followup.text
+    completed = wait(batch, followup.json().get("job_id") or followup.json()["id"])
+    assert completed["batch_summary"]["completed"] == 3
+    assert batch.ai == [c]
+    expected = ["ASR", "ASR", "ASR", ("PPT", a), ("PPT", b)] if phase == "transcript" else [
+        "ASR", "ASR", ("PPT", a), ("PPT", b), ("PPT", b),
+    ]
+    assert events == expected
+
+
+def test_explicit_batch_retries_a_ppt_publication_with_a_missing_image(batch, monkeypatch):
+    video_id, = register_library_videos(batch, 1)
+    slide_root = api_main.asr_storage.slide_directory(
+        api_main.DIRECTORY_PROJECT_ROOT, batch.application.state.jobs.provider.data_root(),
+    )
+    image = slide_root / "synthetic.jpg"
+    slide_root.mkdir(parents=True, exist_ok=True)
+    calls = []
+
+    def prepare(store, _video_id, *_args, selection, **_kwargs):
+        def extract(_progress, _stop):
+            calls.append(video_id)
+            image.write_bytes(b"synthetic screenshot")
+            store.replace_video_slides(video_id, [{
+                "start_ms": 0, "end_ms": 2000, "representative_ms": 1000,
+                "image_path": image.name, "image_hash": "fixture", "cache_identity": "published",
+                "duration_ms": 2000, "retention_class": "stable", "confidence": 1.0,
+                "roi_json": "{}", "extraction_version": "fixture",
+            }])
+            return {"status": "completed", "count": 1}
+        return selection, extract
+
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    job = wait(batch, start_operations(batch, [{"video_id": video_id, "operations": ["extract_slides"]}]))
+    assert job["batch_entries"][0]["steps"][0]["status"] == "completed", job
+    assert not job["can_retry"]
+    image.unlink()
+    response = batch.client.post(f"/api/jobs/{job['id']}/retry")
+    assert response.status_code == 202, response.text
+    resumed = wait(batch, response.json()["id"])
+    assert resumed["batch_summary"]["completed"] == 1
+    assert calls == [video_id, video_id] and image.is_file()
+
+
+def test_explicit_queued_force_retranscription_preserves_a_later_subtitle(batch, monkeypatch):
+    active_id, requested_id = register_library_videos(batch, 2)
+    batch.store.mark_transcribed(requested_id, [TranscriptSegment(1, 0, 1000, "原字幕")])
+    started, proceed = Event(), Event()
+
+    def prepare(_store, _video_id, *_args, selection, **_kwargs):
+        def extract(_progress, _stop):
+            started.set()
+            assert proceed.wait(timeout=30)
+            return {"status": "completed", "count": 1}
+        return selection, extract
+
+    monkeypatch.setattr(api_main, "prepare_extraction", prepare)
+    first = start_operations(batch, [{"video_id": active_id, "operations": ["extract_slides"]}])
+    callbacks = batch.application.state.course_batch_tools
+    entries = [{"video_id": requested_id, "operations": ["transcribe"]}]
+    options = callbacks["options"]({"transcribe": True, "force_retranscribe": True})
+    try:
+        assert started.wait(timeout=10)
+        warning = callbacks["retranscription_warning"](entries, options)
+        with pytest.raises(api_main.HTTPException) as denied:
+            callbacks["start"](entries, options)
+        assert denied.value.status_code == 409
+        second = callbacks["start"](entries, options, retranscription_confirmation=warning["confirmation"])["job_id"]
+        assert first != second and batch.store.get_job(second)["status"] == "queued"
+        batch.store.mark_transcribed(requested_id, [TranscriptSegment(1, 0, 1000, "更新后的字幕")])
+    finally:
+        proceed.set()
+    result = wait(batch, second)
+    assert result["batch_entries"][0]["steps"][0]["status"] == "failed"
+    assert "已改变" in result["batch_entries"][0]["error"]
+    assert batch.store.get_segments(requested_id)[0].text == "更新后的字幕"
+    assert not batch.asr and not result["can_retry"]
+
+
+def test_explicit_matched_import_reuses_saved_subtitles_without_asr_preparation(batch, monkeypatch):
+    video_id, = register_library_videos(batch, 1)
+    video = batch.store.get_video(video_id)
+    batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "已有字幕")])
+    source_root = batch.root / "duplicate"
+    source_root.mkdir()
+    duplicate = source_root / "same-content.mp4"
+    duplicate.write_bytes(Path(video["video_path"]).read_bytes())
+    callbacks = batch.application.state.course_batch_tools
+    monkeypatch.setattr(api_main, "require_selectable_model", lambda _: pytest.fail("cached ASR needs no preparation"))
+    entries = [{
+        "video_id": None, "matched_video_id": video_id, "content_hash": video["content_hash"],
+        "source_path": str(duplicate), "source_root": str(source_root), "operations": ["transcribe"],
+    }]
+    start = callbacks["start"](
+        entries, callbacks["options"]({"transcribe": True}),
+        mcp_request={"request_id": "duplicate-using-cached-asr"},
+    )
+    job = wait(batch, start["job_id"])
+    assert job["batch_entries"][0]["steps"] == [
+        {"name": "transcribe", "status": "skipped", "error": "", "count": 1},
+    ]
+    assert not batch.asr and duplicate.is_file()
+
+
+@pytest.mark.parametrize(("uncached_first", "mode"), [(False, "medium_recall"), (True, "question_extraction")])
+def test_explicit_analysis_reuses_matching_publication_without_api_key(batch, monkeypatch, uncached_first, mode):
+    from classcue.recall_analysis.exam_point_judge import ExamPointJudge
+
+    uncached, cached = register_library_videos(batch, 2)
+    for video_id in (uncached, cached):
+        batch.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "合成字幕")])
+    profile = api_main.load_provider_settings().active_profile
+    judge = ExamPointJudge(profile, "", mode=mode)
+    config = judge._config(filter_formula_noise=False)
+    signature = judge._production_snapshot(batch.store, cached, config)["snapshot_hash"]
+    batch.store.publish_exam_results(cached, mode, [], signature, "published-fixture")
+    monkeypatch.setattr(api_main, "resolve_interface_key", lambda *_: "")
+    assigned_images = []
+    monkeypatch.setattr("classcue.question_evidence.visuals.assign_after_extraction",
+                        lambda _store, video_id, **_kwargs: assigned_images.append(video_id))
+    callbacks = batch.application.state.course_batch_tools
+    options = {"analyze": True, "analysis_modes": [mode]}
+    assert callbacks["analysis_cached"](cached, callbacks["options"](options))
+    ids = [uncached, cached] if uncached_first else [cached]
+    entries = [{"video_id": item, "operations": ["analyze"]} for item in ids]
+    result = wait(batch, start_operations(batch, entries, **options))
+    assert result["status"] == ("awaiting_api" if uncached_first else "completed")
+    assert result["batch_entries"][-1]["steps"][0]["status"] == "skipped"
+    assert assigned_images == ([cached] if mode == "question_extraction" else [])
+    assert not batch.ai and not batch.asr
+
+
+def test_explicit_import_resume_uses_the_checkpoint_after_source_is_moved(batch, monkeypatch):
+    root = folder(batch, name="import-resume", count=1)
+    source = next(root.iterdir())
+    callbacks = batch.application.state.course_batch_tools
+    entries = [{"video_id": None, "source_path": str(source), "source_root": str(root),
+                "content_hash": batch.store.file_hash(source), "operations": ["transcribe"]}]
+    original = transcription_media.transcribe_video_audio
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourcePaused("录音资源不足")))
+    result = wait(batch, callbacks["start"](entries, callbacks["options"]({"transcribe": True}))["job_id"])
+    assert result["status"] == "resource_paused", result
+    assert not source.is_file()
+    video_id = result["batch_entries"][0]["video_id"]
+    assert video_id is not None and Path(batch.store.get_video(video_id)["video_path"]).is_file()
+    monkeypatch.setattr(transcription_media, "transcribe_video_audio", original)
+    response = batch.client.post(f"/api/jobs/{result['id']}/resume")
+    assert response.status_code == 202, response.text
+    resumed = wait(batch, response.json()["job_id"])
+    assert resumed["batch_entries"][0]["video_id"] == video_id
+    assert resumed["batch_entries"][0]["steps"][0]["status"] == "completed"
+    assert len(batch.asr) == 1
 
 
 def test_selected_video_ids_use_durable_batch_order_and_leave_unselected_videos_untouched(batch):

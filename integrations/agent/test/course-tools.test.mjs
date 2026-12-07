@@ -5,7 +5,7 @@ import { courseTools, legacyCourseTools, callCourseTool } from "../course-tools.
 test("course tools are independent from bound discussion metadata", () => {
   assert.deepEqual(courseTools.map(t => t.name), ["list_courses", "list_videos", "search_library",
     "get_semantic_status", "start_semantic_prepare", "start_semantic_setup", "start_semantic_index",
-    "read_transcript", "open_video", "plan_setup", "start_setup", "start_transcription", "start_processing_sequence", "preview_batch",
+    "read_transcript", "open_video", "plan_setup", "start_setup", "preview_batch",
     "start_batch_processing", "retry_batch", "resume_batch", "get_job", "cancel_job",
     "list_slides", "read_slide", "read_video_frame", "read_analysis", "list_jobs", "get_processing_status"]);
   for (const tool of courseTools) {
@@ -17,7 +17,7 @@ test("course tools are independent from bound discussion metadata", () => {
       assert.equal(tool.outputSchema, undefined);
     else assert.equal(tool.outputSchema.type, "object");
   }
-  assert.equal(courseTools.find(t => t.name === "start_transcription").annotations.readOnlyHint, false);
+  assert.equal(courseTools.find(t => t.name === "start_batch_processing").annotations.readOnlyHint, false);
   assert.equal(courseTools.find(t => t.name === "plan_setup").annotations.readOnlyHint, true);
   const setup = courseTools.find(t => t.name === "start_setup");
   assert.equal(setup.annotations.idempotentHint, true);

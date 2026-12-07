@@ -94,11 +94,11 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       <li key={`${entry.video_id}:${index}`}><div><strong>{entry.label || `视频 ${entry.video_id ?? index + 1}`}</strong>
         <span>{job.job_type === "course_sequence" && ["pending", "running"].includes(entry.status)
           ? entry.status === "pending" ? "待处理" : "处理中"
-          : ({ completed: "已完成", skipped: "已复用", failed: "失败", pending: "尚未转写", running: "转写中", pending_ai: "待 AI", awaiting_api: "待 AI", pending_asr: "尚未转写", pending_ppt: "待提取 PPT" } as Record<string, string>)[entry.status] ?? entry.status}</span></div>
+          : ({ completed: "已完成", skipped: "已复用", failed: "失败", pending: "尚未转写", running: "转写中", pending_ai: "待 AI", awaiting_api: "待 AI", pending_asr: "尚未转写", pending_ppt: "待提取 PPT", pending_import: "待导入" } as Record<string, string>)[entry.status] ?? entry.status}</span></div>
         {entry.steps && <ul>{entry.steps.map(step => <li key={step.name}>
-          {step.name === "transcribe" ? "字幕转写" : step.name === "ai" ? "AI 分析" : "PPT 提取"}：
+          {step.name === "transcribe" ? "字幕转写" : ["ai", "analyze"].includes(step.name) ? "AI 分析" : "PPT 提取"}：
           {({ pending: "待处理", running: "处理中", skipped: "已复用", completed: "已完成", failed: "失败" } as Record<string, string>)[step.status] ?? step.status}
-          {step.count !== undefined && `（${step.count} 张）`}
+          {step.count !== undefined && `（${step.count} ${step.name === "transcribe" ? "段" : ["ai", "analyze"].includes(step.name) ? "条考点" : "张"}）`}
         </li>)}</ul>}
         {entry.error && <p className="field-error">{entry.error}</p>}</li>)}</ul>}
   </div>;
