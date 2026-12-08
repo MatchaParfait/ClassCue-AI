@@ -28,19 +28,32 @@ on:
   schedule:
     - cron: "23 4 * * 1"
 
-permissions:
-  contents: write
-
-concurrency:
-  group: signed-public-release
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
+  schedule-feed:
+    # Scheduled runs start on main. The signing job runs on product.
+    if: github.event_name == 'schedule' && github.repository == 'MatchaParfait/ClassCue-AI' && vars.ENABLE_SIGNED_RELEASES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref product -f action=refresh-feed
+
   publish:
     if: >-
       github.repository == 'MatchaParfait/ClassCue-AI' &&
       vars.ENABLE_SIGNED_RELEASES == 'true' &&
+      github.event_name != 'schedule' &&
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/product')
+    environment: stable-release
+    permissions:
+      contents: write
+    concurrency:
+      group: signed-public-release
+      cancel-in-progress: false
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -61,8 +74,7 @@ jobs:
           if ($env:EXPECTED_SETUP_SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Reviewed Setup.exe SHA-256 required" }
       - uses: actions/checkout@v4
         with:
-          # Scheduled workflows start on the default branch, but the feed uses product.
-          ref: ${{ inputs.action == 'finalize' && inputs.expected_commit || github.event_name == 'schedule' && 'refs/heads/product' || github.ref }}
+          ref: ${{ inputs.action == 'finalize' && inputs.expected_commit || github.ref }}
           fetch-depth: 0
       - name: Verify stable release source
         if: startsWith(github.ref, 'refs/tags/v') || inputs.action == 'finalize'

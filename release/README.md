@@ -9,9 +9,11 @@
 3. 在 Actions 中查看发行草稿。下载 ZIP、安装器和签名描述文件，确认签名后用隔离环境验证安装、启动和兼容版本的更新。
 4. 在 Actions 的 **Release And Announcements** 中选择 `product`，运行 `finalize`，填写标签、待发布提交及经核对的 ZIP 和安装器 SHA-256。发布后用旧正式包检查更新。
 
-签名需要与 `release_config.json` 公钥匹配的私钥。CI 使用 Secret `RELEASE_SIGNING_KEY`，并设置变量 `ENABLE_SIGNED_RELEASES=true`。已有发行身份从安全备份恢复私钥。私钥应留在受保护的存储中。
+签名需要与 `release_config.json` 公钥匹配的私钥。将 `RELEASE_SIGNING_KEY` 保存到 GitHub 的 `stable-release` 环境，仅允许 `product` 分支和 `v*` 标签使用，并设置仓库变量 `ENABLE_SIGNED_RELEASES=true`。已有发行身份从安全备份恢复私钥。
 
-仅刷新签名更新源时，选择 `product` 并运行 `refresh-feed`。公告在 `product` 的 `release/announcements.json` 中维护，合并后会刷新更新源。定时刷新同样读取 `product`。仅供全新安装的测试包使用 [Test Release 工作流](../.github/workflows/test-release.yml) 和 `test-notes.md`。
+仅刷新签名更新源时，选择 `product` 并运行 `refresh-feed`。公告在 `product` 的 `release/announcements.json` 中维护，合并后会刷新更新源。`main` 上的定时任务会请求 `product` 执行同一刷新操作。
+
+仅供全新安装的测试包使用 [Test Release 工作流](../.github/workflows/test-release.yml) 和 `test-notes.md`。每个测试包有独立的签名身份，需要解压到新目录测试，不支持接入正式版自动更新。
 
 ## 验证与恢复
 

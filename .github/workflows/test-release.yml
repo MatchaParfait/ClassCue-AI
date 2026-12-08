@@ -21,7 +21,6 @@ jobs:
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
       EXPECTED_COMMIT: ${{ inputs.expected_commit }}
       PYTHONUTF8: "1"
     steps:
@@ -51,15 +50,15 @@ jobs:
           gh release view "$Tag" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "Test release already exists; do not overwrite published assets" }
           exit 0
-      - name: Check signing configuration and repository contents
+      - name: Check repository contents and create an isolated preview signing identity
         shell: pwsh
         run: |
-          if (-not $env:RELEASE_SIGNING_KEY) { throw "Release signing identity is not configured" }
           python -m pip install cryptography filelock
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_repository_hygiene.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "from scripts.release import signed, ROOT; signed(ROOT, {'schema': 1})"
+          python -c "from scripts.release import ROOT, config, keygen, write_json; cfg = config(ROOT); cfg['public_key'] = ''; write_json(ROOT / 'release_config.json', cfg); keygen(ROOT)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build frontend and signed installation package
         shell: pwsh
