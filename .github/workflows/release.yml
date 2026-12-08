@@ -3,7 +3,7 @@ name: Release And Announcements
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+    branches: [product]
     paths: ["release/announcements.json"]
   workflow_dispatch:
     inputs:
@@ -37,7 +37,10 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'MatchaParfait/ClassCue-AI' && vars.ENABLE_SIGNED_RELEASES == 'true'
+    if: >-
+      github.repository == 'MatchaParfait/ClassCue-AI' &&
+      vars.ENABLE_SIGNED_RELEASES == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/product')
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -58,8 +61,21 @@ jobs:
           if ($env:EXPECTED_SETUP_SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Reviewed Setup.exe SHA-256 required" }
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'finalize' && inputs.expected_commit || github.ref }}
+          # Scheduled workflows start on the default branch, but the feed uses product.
+          ref: ${{ inputs.action == 'finalize' && inputs.expected_commit || github.event_name == 'schedule' && 'refs/heads/product' || github.ref }}
           fetch-depth: 0
+      - name: Verify stable release source
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.action == 'finalize'
+        shell: pwsh
+        run: |
+          $Tag = if ($env:FINALIZE_TAG) { $env:FINALIZE_TAG } else { $env:RELEASE_TAG }
+          if ($Tag -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Invalid release tag" }
+          $Tagged = git rev-parse --verify "refs/tags/$Tag^{commit}"
+          if ($LASTEXITCODE -ne 0) { throw "Cannot resolve release tag" }
+          $Commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $Commit -cne $Tagged) { throw "Release tag does not match the checked out commit" }
+          git merge-base --is-ancestor $Commit refs/remotes/origin/product
+          if ($LASTEXITCODE -ne 0) { throw "Stable release commit must be on product" }
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -164,6 +180,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release edit "$env:FINALIZE_TAG" --draft=false --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Read current product announcements after finalization
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'finalize'
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/product
       - name: Sign And Publish Feed
         if: "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
         env:
@@ -185,7 +206,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release view update-feed 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create update-feed --target main --prerelease --latest=false --title "Signed update and announcement feed" --notes "Machine-readable signed update and announcement feed."
+            gh release create update-feed --target product --prerelease --latest=false --title "Signed update and announcement feed" --notes "Machine-readable signed update and announcement feed."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           gh release upload update-feed .runtime/feed.json --clobber
