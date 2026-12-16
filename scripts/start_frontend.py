@@ -454,11 +454,20 @@ def main(action: str = "start") -> int:
                     if service in previous_pids
                 }
                 process_records = {}
+                service_snapshot = None
                 for service, process in owned:
-                    if webui_process.creation_time(process.pid):
+                    created = webui_process.creation_time(process.pid)
+                    if created:
+                        # Both services are ready. Reuse this snapshot for their
+                        # ownership records and verify each root against it.
+                        if service_snapshot is None:
+                            service_snapshot = webui_process.snapshot()
+                        if service_snapshot.get(process.pid, {}).get("created") != created:
+                            raise RuntimeError(f"Unable to verify {service} process ownership")
                         process_records[service] = webui_process.service_records(
                             process.pid, service, PROJECT_ROOT,
                             api_port if service == "api" else frontend_port,
+                            records=service_snapshot,
                         )
                         if not process_records[service]:
                             raise RuntimeError(f"Unable to record {service} process ownership")

@@ -118,9 +118,8 @@ def descendants(roots: list[int], records: dict[int, dict]) -> list[int]:
     return ordered
 
 
-def service_records(pid: int, service: str, root: Path, port: int) -> list[dict]:
+def service_records(pid: int, service: str, root: Path, port: int, *, records: dict[int, dict]) -> list[dict]:
     """Remember descendants too: a venv wrapper can exit before its Python child."""
-    records = snapshot()
     return [
         {"pid": member, "created": records[member]["created"]}
         for member in descendants([pid], records)

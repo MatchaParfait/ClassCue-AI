@@ -1234,7 +1234,8 @@ def test_duplicate_keeps_original_path_folder_and_review_edits(batch):
 
 @pytest.mark.parametrize("failure", [
     ConnectionError("offline"), TimeoutError("timeout"), ApiUnavailable("missing settings"),
-    *[ApiUnavailable(f"HTTP {status}", status_code=status) for status in [400, 401, 403, 404, 429, 500, 503]],
+    # HTTP statuses share the same batch recovery path after classification.
+    ApiUnavailable("HTTP 429", status_code=429),
 ])
 def test_api_failure_finishes_all_asr_then_retry_uses_latest_key(batch, monkeypatch, failure):
     root = folder(batch, count=3)
@@ -1918,10 +1919,13 @@ def test_legacy_completed_batch_exposes_failed_items_and_preserves_success(batch
 
 
 def test_api_failure_classification_is_structural():
-    rejected = RuntimeError("not classified by text")
-    rejected.status_code = 404
-    assert api_failure(rejected) is rejected
+    for status in (400, 401, 403, 404, 429, 500, 503):
+        rejected = RuntimeError("not classified by text")
+        rejected.status_code = status
+        assert api_failure(rejected) is rejected
+        typed = ApiUnavailable(f"HTTP {status}", status_code=status)
+        assert api_failure(typed) is typed
+        wrapped = RuntimeError("sanitized")
+        wrapped.__cause__ = rejected
+        assert api_failure(wrapped) is rejected
     assert api_failure(ValueError("API timeout 401")) is None
-    wrapped = RuntimeError("sanitized")
-    wrapped.__cause__ = rejected
-    assert api_failure(wrapped) is rejected
