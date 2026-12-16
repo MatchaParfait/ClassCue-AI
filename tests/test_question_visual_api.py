@@ -67,7 +67,10 @@ def test_manual_bind_unbind_and_validation_are_free(api):
 def test_busy_jobs_block_writes_and_interrupted_checks_can_retry(api):
     client, v, created = api
     release = threading.Event()
-    job = client.app.state.jobs.submit("synthetic", v.video, lambda *_: release.wait(5))
+    jobs = client.app.state.jobs
+    with jobs._lock:
+        job = jobs.submit("synthetic", v.video, lambda *_: release.wait(5))
+        worker = jobs._futures[job]
     url = f"/api/markers/{v.marker}/question/visual"
     try:
         assert client.post(url + "/verify").status_code == 409
@@ -75,7 +78,9 @@ def test_busy_jobs_block_writes_and_interrupted_checks_can_retry(api):
         assert client.get(url).status_code == 200
     finally:
         release.set()
-        wait(client, job)
+        # A terminal status is persisted before the worker releases its busy flag.
+        worker.result(timeout=10)
+        assert wait(client, job)["status"] == "completed"
     marker = question_marker(v.store, v.marker)
     v.repo.save(marker, {"question_id": "stable", "status": "checking", "binding": None,
                          "input_hash": "old", "attempts": [], "reason": ""})

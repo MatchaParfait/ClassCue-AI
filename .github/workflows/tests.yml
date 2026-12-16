@@ -19,8 +19,13 @@ concurrency:
 jobs:
   # 任务一：Python 业务、API、存储以及部分 Windows 进程与桌面宿主测试。
   # 每个任务使用独立 runner，其他任务安装的依赖不会共享到这里。
-  test:
+  python:
+    name: Python (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # 同一任务内按顺序执行；某一步失败后，后续普通步骤默认不执行。
     steps:
       # 1. 检出本次运行对应的源码，供后续脚本和测试读取。
@@ -62,13 +67,41 @@ jobs:
       # 部分测试有依赖或显式启用条件，条件未满足会跳过；通过不代表这些测试已执行。
       # .cjs 浏览器脚本不会被 pytest 自动收集，只有显式接入的调用才会随测试执行。
       - name: Run tests
-        run: uv run --locked --group dev --extra desktop python -m pytest tests -q
+        run: >-
+          uv run --locked --group dev --extra desktop python -m pytest tests -q
+          -p tests.ci_shards --ci-shards ${{ strategy.job-total }} --ci-shard ${{ matrix.shard }}
+          --ci-shard-report "$env:RUNNER_TEMP/shard-report.json"
       # 8. 编译检查应用、API 和脚本的 Python 语法；不执行应用，也不检查业务行为或类型。
       - name: Check syntax
         shell: pwsh
         run: |
           python -m compileall -q classcue api scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-report.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # 保留分支保护所需的 test 检查，任何分组失败都无法通过。
+  test:
+    needs: python
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all Python jobs to pass
+        env:
+          PYTHON_RESULT: ${{ needs.python.result }}
+        run: test "$PYTHON_RESULT" = success
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-shard-*
+          path: shard-reports
+      - name: Verify complete test coverage
+        run: python3 -m tests.ci_shards shard-reports 4
 
   # 独立 Agent MCP：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
   agent-mcp:
