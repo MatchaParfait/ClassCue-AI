@@ -12,6 +12,7 @@ import { hasActivePreparation, preparationSummary } from "./ModelPreparationProg
 import { TaskDetails } from "./TaskDetails";
 import { WorkbenchPanel } from "./WorkbenchPanel";
 import "./TaskCenter.css";
+import "./TaskCenter.cream.css";
 
 export function useRecentTasks(active = true, poll = true) {
   return useQuery({
@@ -42,6 +43,7 @@ export function TaskIndicator({ job, error, expanded, onClick }: {
       ? cleanupSummary(job) : job && hasActivePreparation(job) ? preparationSummary(job)
         : job ? `${taskLabel(job.status)}${running ? ` · ${Math.round(job.progress ?? 0)}%` : ""}` : "暂无任务";
   return <button type="button" className={`task-indicator ${job ? `task-${job.status}` : ""}`} onClick={onClick}
+    data-read-error={error || undefined} data-stage={job?.stage}
     title="查看任务详情" aria-label="查看任务详情" aria-haspopup="dialog" aria-expanded={expanded}>
     <Icon className={running && !error ? "spin" : undefined} size={20} aria-hidden="true" />
     <span className="task-indicator-label">任务</span>
@@ -69,7 +71,7 @@ export function TaskHistory({ jobs, current, loading, error, onRetryLoad, onOpen
         const date = timestamp ? new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : `${timestamp}Z`) : null;
         const running = !isTaskTerminal(job);
         return <li key={String(job.id)}><button type="button"
-          className={`task-history-row task-${job.status}`} aria-pressed={String(visibleJob?.id) === String(job.id)}
+          className={`task-history-row task-${job.status}`} data-stage={job.stage} aria-pressed={String(visibleJob?.id) === String(job.id)}
           onClick={() => setSelectedId(job.id)}>
           <span className="task-history-icon">{running ? <LoaderCircle className="spin" size={16} />
             : job.status === "completed" ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}</span>

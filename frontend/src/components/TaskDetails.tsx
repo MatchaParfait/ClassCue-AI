@@ -54,7 +54,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
     job.batch_phase === "slides" ? "第二轮 · PPT 提取" : "";
   const pendingPpt: [string, number][] = summary?.pending_ppt === undefined ? [] : [["待提取 PPT", summary.pending_ppt]];
   const commandIcon = command.isPending ? <LoaderCircle className="spin" size={16} /> : <RotateCcw size={16} />;
-  return <div className={`task-details task-${job.status}`}>
+  return <div className={`task-details task-${job.status}`} data-stage={job.stage}>
     <div className="task-details-title">{running ? <LoaderCircle className="spin" size={22} /> : waiting || downloadPaused ? <PauseCircle size={22} />
       : job.status === "completed" ? <CheckCircle2 size={22} /> : <AlertCircle size={22} />}
       <div><h3>{job.stage === "download_paused" ? "下载已暂停" : job.stage === "pausing" ? "正在暂停下载" : taskLabel(job.status)}</h3><span>{taskTypeLabel(job)}{batchPhase ? ` · ${batchPhase}` : ""}{job.video_name ? ` · ${job.video_name}` : ""}</span></div>
@@ -91,7 +91,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       {command.isPending || job.stage === "stopping" ? "正在请求停止…" : "停止任务"}</button>
     </div>}
     {job.batch_entries && <ul className="task-entry-list">{job.batch_entries.map((entry, index) =>
-      <li key={`${entry.video_id}:${index}`}><div><strong>{entry.label || `视频 ${entry.video_id ?? index + 1}`}</strong>
+      <li key={`${entry.video_id}:${index}`} data-status={entry.status}><div><strong>{entry.label || `视频 ${entry.video_id ?? index + 1}`}</strong>
         <span>{job.job_type === "course_sequence" && ["pending", "running"].includes(entry.status)
           ? entry.status === "pending" ? "待处理" : "处理中"
           : ({ completed: "已完成", skipped: "已复用", failed: "失败", pending: "尚未转写", running: "转写中", pending_ai: "待 AI", awaiting_api: "待 AI", pending_asr: "尚未转写", pending_ppt: "待提取 PPT", pending_import: "待导入" } as Record<string, string>)[entry.status] ?? entry.status}</span></div>
