@@ -2,7 +2,8 @@
    Keep it clear of the top bar and separate from actions that launch a job. */
 .recall-selection-feedback {
   position: fixed;
-  z-index: 39;
+  /* The folder window opens in its own layer at 21; its controls take priority. */
+  z-index: 19;
   inset-inline-end: max(16px, env(safe-area-inset-right));
   inset-block-start: 80px;
   inline-size: max-content;
