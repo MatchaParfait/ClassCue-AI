@@ -37,6 +37,9 @@ PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整�
 
 - `main` 是默认开发分支，功能和常规修复的 PR 都提交到 `main`。
 - `product` 是稳定发行分支。计划发行时通过合并提交把 `main` 合入 `product`，保留两条分支的共同历史。稳定版紧急修复从 `product` 开分支，合入后把修复同步回 `main`。
+- 面向 `main` 的 PR 如果只改动根目录的 `README.md`、`CONTRIBUTING.md`
+  或 `docs/engineering/` 下的普通 Markdown 文件，CI 会执行仓库卫生检查，
+  并跳过常规测试和构建。混合改动、推送检查和面向 `product` 的 PR 仍执行全量检查。
 - 保持改动聚焦，并为变更后的持久化逻辑或处理流水线补充测试。
 - 功能、公共入口或模块边界变化时，更新对应 README 的现行说明。
   参数以工具定义为准，改动历史查 Git。
