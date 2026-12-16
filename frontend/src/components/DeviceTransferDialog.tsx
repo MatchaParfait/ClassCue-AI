@@ -164,7 +164,9 @@ export default function DeviceTransferDialog({ libraryId, selection, returnFocus
                 : `${bytes(task.transferred_bytes)} / ${bytes(task.total_bytes)}`}</p>
               {!terminal && <progress max={100} value={progress} aria-label={`${task.title}传输进度`} />}
               {task.error && <p className="device-note">{task.error}</p>}
-              {!!task.results.length && <details className="device-results"><summary>{task.results.length} 项结果{failedCount ? ` · ${failedCount} 项失败` : ""}</summary>
+              {!!task.results.length && <details className="device-results">
+                {/* Register the native disclosure with useModalFocus, including when it is the last control. */}
+                <summary tabIndex={0}>{task.results.length} 项结果{failedCount ? ` · ${failedCount} 项失败` : ""}</summary>
                 {task.results.map(result => <p key={result.id} className={result.state === "failed" ? "field-error" : ""}>
                   {result.state === "failed" ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}{result.name}：{result.message}
                 </p>)}</details>}
