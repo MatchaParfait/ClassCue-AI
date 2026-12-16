@@ -117,6 +117,11 @@
     }
     .task-message { margin: 0; font-size: 14px; color: #343e2f; line-height: 1.65; }
     .model-preparation, .model-download-controls { margin: 0; border-radius: 16px; background: #fff9; }
+    .model-download-controls {
+      min-width: 0; grid-template-columns: minmax(0, 1fr);
+      overflow-wrap: anywhere;
+    }
+    .model-preparation-heading, .model-preparation-metrics { flex-wrap: wrap; overflow-wrap: anywhere; }
     .job-progress, .model-preparation-track {
       height: 11px; background: #584a1912; border: 0;
       > span {
@@ -173,6 +178,16 @@
       }
     }
 
+    @media (forced-colors: active) {
+      .workbench-panel { background: Canvas; backdrop-filter: none; }
+      .workbench-panel-heading h2::after { display: none; }
+      .task-history-row[aria-pressed="true"] { border-color: Highlight; }
+      .job-progress, .model-preparation-track {
+        outline: 1px solid CanvasText;
+        > span { forced-color-adjust: none; background: Highlight; }
+      }
+    }
+
     @media (max-width: 640px) {
       .workbench-panel-heading { padding: 10px 16px; }
       .workbench-panel-content { padding: 14px 10px; scrollbar-gutter: auto; }
@@ -193,7 +208,7 @@
 }
 
 /* Only the decorative layer moves. Never animate the task row or the focus target. */
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   :root[data-ui-theme="character"][data-trial="cream"] {
     .task-indicator > svg:last-child { transition: translate 180ms var(--ui-ease); }
     .task-indicator:hover > svg:last-child { translate: 2px 0; }
@@ -218,7 +233,7 @@
       .task-details.task-running:not([data-stage="stopping"], [data-stage="pausing"]) {
         :is(.job-progress, .model-preparation-track:not(.indeterminate)) > span::after {
           content: ""; position: absolute; inset: 0; pointer-events: none;
-          background: linear-gradient(105deg, transparent 25%, #fffe, transparent 75%);
+          background: linear-gradient(105deg, transparent 25%, #fff9, transparent 75%);
           animation: task-flow 2.6s ease-in-out infinite;
         }
       }
