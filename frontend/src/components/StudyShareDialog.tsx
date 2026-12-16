@@ -98,6 +98,11 @@ export function StudyShareDialog({ libraryId, returnFocus, onClose }: {
           <FileInput size={21} aria-hidden="true" /><h2 id="study-share-title">导入分享包</h2>
           <button className="icon-button" title="关闭" aria-label="关闭分享包" disabled={phase === "import"} onClick={close}><X size={18} /></button>
         </div>
+        <p className="study-share-purpose">先匹配本地视频，再确认导入字幕和考点。分享包不包含原视频。</p>
+        <ol className="study-share-stages" aria-label="分享包导入步骤">
+          <li aria-current={!plan?.can_import ? "step" : undefined}><span aria-hidden="true">1</span>选择并校验</li>
+          <li aria-current={plan?.can_import ? "step" : undefined}><span aria-hidden="true">2</span>{plan?.already_imported ? "打开复习" : "确认导入"}</li>
+        </ol>
         <div className="study-share-file">
           <span title={file?.name}>{file?.name ?? "尚未选择分享包"}</span>
           <button className="secondary-button compact" type="button" disabled={busy} onClick={() => picker.current?.click()}>

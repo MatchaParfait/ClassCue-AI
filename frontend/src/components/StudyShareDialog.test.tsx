@@ -51,6 +51,20 @@ async function select(file = new File(["fixture"], "课程.studyshare")) {
   return file;
 }
 
+it("marks the current step without showing confirmation for a blocked preview", async () => {
+  vi.mocked(api.previewStudyShare).mockResolvedValueOnce({ ...plan, can_import: false, block_reason: "已有字幕" });
+  await mount();
+  const stage = () => document.querySelector(".study-share-stages [aria-current=step]")?.textContent;
+  expect(stage()).toContain("选择并校验");
+  await select();
+  expect(stage()).toContain("选择并校验");
+  expect(button("导入并复习").disabled).toBe(true);
+  await click("重新校验");
+  expect(stage()).toContain("确认导入");
+  expect(button("导入并复习").disabled).toBe(false);
+  expect(api.importStudyShare).not.toHaveBeenCalled();
+});
+
 it("previews without importing, then commits the same file and refreshes all relevant caches", async () => {
   const invalidations = vi.spyOn(query, "invalidateQueries");
   await mount();
