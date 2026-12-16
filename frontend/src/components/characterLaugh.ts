@@ -10,17 +10,17 @@ const poses = [
   [ 365,   -7,    1,  21,    .65,     .06,   .92,    .75 ],
   [ 500,    5,   14,  10,    .78,     .15,   1,      .99 ],
   [ 630,   12,   25,   0,    .95,     .42,   1,      1   ],
-  [ 750,   17,   31,  -3,    1,      1.04,   1,      1   ],
+  [ 750,   24,   31,  -3,    1,      1.09,   1,      1   ],
   [ 860,    7,   15,   8,    1,       .55,   1,      1   ],
-  [ 980,   15,   26,   0,    1,       .97,   1,      1   ],
+  [ 980,   21,   27,  -1,    1,      1.00,   1,      1   ],
   [1060,   12,   22,   3,    1,       .86,   1,      1   ],
   [1180,    1,    7,  15,    .99,     .39,   1,      1   ],
   [1290,   12,   22,   3,    .98,     .84,   1,      1   ],
   [1415,    6,   13,  10,    .98,     .50,   1,      1   ],
-  [1535,   15,   26,  -1,    1,       .91,   1,      1   ],
+  [1535,   23,   28,  -2,    1,      1.04,   1,      1   ],
   [1655,    7,   15,   6,    .96,     .57,   1,      1   ],
   [1785,    3,    8,  11,    .88,     .38,   1,      1   ],
-  [1900,    8,   15,   6,    .90,     .63,   1,      1   ],
+  [1900,   12,   15,   6,    .90,     .68,   1,      1   ],
   [2040,    3,    8,   8,    .83,     .25,   1,      1   ],
   [2145,    0,    3,   6,    .70,     .04,   .91,    1   ],
   [2250,    0,    1,   2,    .30,     0,     .45,    1   ],
@@ -86,6 +86,33 @@ function edgeAtY(curves: Cubic[], y: number, near: boolean) {
   return edge;
 }
 
+const mixPoint = (a: Point, b: Point, t: number): Point =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+function tangentControls(incoming: Cubic, outgoing: Cubic, strength: number): [Point, Point] {
+  const [x,y] = outgoing[0], prev = incoming[2], next = outgoing[1];
+  const ax = x - prev[0], ay = y - prev[1], bx = next[0] - x, by = next[1] - y;
+  const a = Math.hypot(ax, ay), b = Math.hypot(bx, by);
+  if (a < 1e-5 || b < 1e-5) return [prev, next];
+  const tx = ax/a + bx/b, ty = ay/a + by/b, len = Math.hypot(tx,ty);
+  if (len < 1e-5) return [prev,next];
+  return [
+    mixPoint(prev, [x - a * tx/len, y - a * ty/len], strength),
+    mixPoint(next, [x + b * tx/len, y + b * ty/len], strength),
+  ];
+}
+
+// Join the same landmarks with one tangent on either side of each knot.
+// Blend back to the original controls before handing off to the idle SVG.
+function rounded(curves: Cubic[], strength: number): Cubic[] {
+  const atJoin = curves.map((curve,i) => tangentControls(curves[(i+curves.length-1)%curves.length],curve,strength));
+  return curves.map(([begin,,,end],i) => [begin,atJoin[i][1],atJoin[(i+1)%curves.length][0],end]);
+}
+
+function outline(curves: Cubic[]) {
+  return `M${curves[0][0]} ${curves.map(([,a,b,c])=>`C${a} ${b} ${c}`).join(" ")}Z`;
+}
+
 let clipId = 0;
 
 // Gaze continues on the original, occluded circles during the laugh.
@@ -124,7 +151,7 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
   const puppet = document.createElementNS(ns, "g");
   puppet.setAttribute("data-laugh-puppet", "");
   layer.append(puppet);
-  puppet.append(farEye);
+
   const legs = [false, true].map(near => {
     const thigh = path(near ? "#efad30" : "#e3a02a", 0, puppet);
     const toes = document.createElementNS(ns, "g");
@@ -135,12 +162,16 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     path("none", 1.9, toes, "#a0712c").setAttribute("d", "M-33 11 q4 -5 10 -5 M-21 13 q3 -4 9 -5");
     return {near,thigh,toes};
   });
-  const body = path("var(--character-profile-fill)",0,puppet);
+  const torso = document.createElementNS(ns, "g");
+  torso.setAttribute("data-laugh-torso", "");
+  puppet.append(torso);
+  torso.append(farEye);
+  const body = path("var(--character-profile-fill)",0,torso);
   body.setAttribute("data-laugh-body", "");
-  const belly = path("var(--character-belly, #f6e8c5)", 0, puppet);
+  const belly = path("var(--character-belly, #f6e8c5)", 0, torso);
   belly.setAttribute("clip-path", `url(#${bellyMask.id})`);
   const clutch = document.createElementNS(ns, "g");
-  puppet.append(clutch);
+  torso.append(clutch);
   const hands = [-1, 1].map(dir => {
     const arm = path("var(--character-profile-fill)", 3, clutch, "#ce8a19");
     const palm = document.createElementNS(ns, "g");
@@ -151,15 +182,15 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     path("none",10,palm,paw).setAttribute("d","M-4 -8 Q-18 -15 -18 -23 M-5 -5 Q-21 -3 -29 -12 M-3 4 Q-20 7 -32 -1 M-5 12 Q-19 16 -27 9");
     return {dir,arm,palm};
   });
-  const mouth = path(ink, 2.8, puppet);
+  const mouth = path(ink, 2.8, torso);
   const mouthPaint = document.createElementNS(ns,"g");
   mouthPaint.setAttribute("clip-path", `url(#${lipMask.id})`);
-  puppet.append(mouthPaint);
+  torso.append(mouthPaint);
   const teeth = path("var(--ui-surface)",0,mouthPaint);
   const tongue = path("#ee7e39",0,mouthPaint);
   const eye = document.createElementNS(ns, "g");
   eye.append(...Array.from(svg.querySelectorAll(".character-profile-eye, .character-profile-pupil"), p => p.cloneNode(true)));
-  puppet.append(eye);
+  torso.append(eye);
   const pupils = [".character-profile-pupil", ".character-profile-far-pupil"].map(selector =>
     [svg.querySelector<SVGElement>(selector)!, layer.querySelector<SVGElement>(selector)!] as const);
   for (const node of layer.querySelectorAll("[class]")) node.removeAttribute("class");
@@ -167,9 +198,9 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     copy.style.transform = getComputedStyle(pupil).transform;
     copy.style.transition = "transform 100ms ease-out";
   }
-  const lids = path("none", 6, puppet);
-  const breath = path("none", 3.6, puppet);
-  const flecks = path("var(--ui-surface)",0,puppet);
+  const lids = path("none", 6, torso);
+  const breath = path("none", 3.6, torso);
+  const flecks = path("var(--ui-surface)",0,torso);
   canvas.append(layer);
 
   function draw(ms: number) {
@@ -182,6 +213,9 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     const leap = headroom * plateau;
     const tuck = Math.sin(Math.PI * limit((ms - 290) / 355));
     puppet.setAttribute("transform", `translate(0 ${-leap})`);
+    // Rock the upper body over the planted feet. The rigid rotation carries
+    // the head, chest and both arms together, not just the neck.
+    torso.setAttribute("transform", `rotate(${angle * .43 * plateau} 190 365)`);
     for (const {near,thigh,toes} of legs) {
       const hip = near ? 242 : 132;
       const foot = hip + (near ? 12 : -8) * tuck;
@@ -221,20 +255,19 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     const rearLow = shape(pt(353, 267, .16), 350, 274);
     const rearHigh = round(369, 292, 353, 297);
     const rearFoot = round(380, 310, 343, 310);
-    const front: Cubic[] = [[foot,hipLow,hipHigh,hip], [hip,cheekLow,cheekHigh,chin]];
-    const back: Cubic[] = [[occiput,rearNeck,rearRib,backHip],[backHip,rearLow,rearHigh,rearFoot]];
-    // The widest part is below the hands. Round it into the legs
-    // instead of using the old banner edge as a triangular hem.
-    const silhouette = `M${foot} C${hipLow} ${hipHigh} ${hip}
-      C${cheekLow} ${cheekHigh} ${chin}
-      C${pt(38,125)} ${pt(35,104)} ${pt(45,76)}
-      C${pt(75,18)} ${pt(135,16)} ${pt(164,23)}
-      C${pt(219,27)} ${pt(249,66)} ${occiput}
-      C${rearNeck} ${rearRib} ${backHip}
-      C${rearLow} ${rearHigh} ${rearFoot}
-      C${round(393,332,337,345)} ${round(367,365,312,373)} ${round(331,379,280,387)}
-      C${round(284,398,231,409)} ${round(198,404,154,409)} ${round(143,392,107,385)}
-      C${round(87,384,69,367)} ${round(47,363,42,340)} ${foot}Z`;
+    const nose = pt(45,76), crown = pt(164,23);
+    const lowerBack = round(331,379,280,387), lowerFront = round(143,392,107,385);
+    const curves = rounded([
+      [foot,hipLow,hipHigh,hip], [hip,cheekLow,cheekHigh,chin],
+      [chin,pt(38,125),pt(35,104),nose], [nose,pt(75,18),pt(135,16),crown],
+      [crown,pt(219,27),pt(249,66),occiput],
+      [occiput,rearNeck,rearRib,backHip], [backHip,rearLow,rearHigh,rearFoot],
+      [rearFoot,round(393,332,337,345),round(367,365,312,373),lowerBack],
+      [lowerBack,round(284,398,231,409),round(198,404,154,409),lowerFront],
+      [lowerFront,round(87,384,69,367),round(47,363,42,340),foot],
+    ], Math.max(plateau,ease(smile)));
+    const front = curves.slice(0,2), back = curves.slice(5,7);
+    const silhouette = outline(curves);
     body.setAttribute("d",silhouette);
     bellySilhouette.setAttribute("d",silhouette);
     // The belly patch stays on the torso as the wrists lower on exit.
@@ -280,18 +313,31 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     lids.setAttribute("d",`M39 95 Q51 ${69-7*jaw} 67 89 M100 83 Q120 ${48-6*jaw} 153 78`);
     lids.setAttribute("opacity",String(eyelid));
     lids.setAttribute("transform",`${turn} translate(${13*smile} ${-3*jaw})`);
-    // A straight beak opens into a broad asymmetric crescent.
-    const left=31+20*smile, right=94+66*smile;
-    const top=143-24*smile-6*jaw;
-    const edge=`M${left} ${143-16*smile} C${51+26*smile} ${144-9*smile} ${73+52*smile} ${144-11*smile} ${right} ${top}`;
+    // Round the lip corners with small return arcs. The open shape closes
+    // back into the same single stroke when the jaw comes to rest.
+    const left = 31 + 17 * smile, right = 94 + 72 * smile;
+    const ly = 143 - 16 * smile, ry = 143 - 24 * smile - 6 * jaw;
+    const a: Point = [left + 4 * jaw,ly], b: Point = [right - 6 * jaw,ry];
+    const c: Point = [right - 2 * jaw,ry + 14 * jaw], d: Point = [left + 2 * jaw,ly + 16 * jaw];
+    const lip1: Point = [51 + 26 * smile,144 + (-9 * smile)];
+    const lip2: Point = [73 + 52 * smile,144 + (-11 * smile)];
+    const jawline = outline(rounded([
+      [a,lip1,lip2,b],
+      [b,[right+2*jaw,ry-.5*jaw],[right+3*jaw,ry+7*jaw],c],
+      [c,[lip2[0]+41*jaw,lip2[1]+110*jaw],[lip1[0]-5*jaw,lip1[1]+105*jaw],d],
+      [d,[left-2*jaw,ly+11*jaw],[left-3*jaw,ly+2*jaw],a],
+    ],ease(jaw/.64)));
     mouth.setAttribute("transform",turn);
     mouthPaint.setAttribute("transform",turn);
-    const jawline = edge+` C${73+52*smile+40*jaw} ${144-11*smile+104*jaw} ${51+26*smile-9*jaw} ${144-9*smile+103*jaw} ${left} ${143-16*smile}Z`;
     mouth.setAttribute("d",jawline);
     lipSilhouette.setAttribute("d",jawline);
-    teeth.setAttribute("d",`M58 130 Q105 142 153 ${122-6*jaw} L150 ${122+5*jaw} Q104 ${142+14*jaw} 63 ${130+9*jaw}Z`);
+    teeth.setAttribute("d",`M58 130 Q103 143 150 ${121-5*jaw}
+      Q157 ${117-3*jaw} 153 ${123+6*jaw} Q112 ${147+7*jaw} 66 ${138+8*jaw}
+      Q58 ${135+7*jaw} 58 130Z`);
     teeth.setAttribute("opacity",String(limit((jaw-.15)*5)));
-    tongue.setAttribute("d",`M85 ${134+52*jaw} Q109 ${134+18*jaw} 141 ${126+44*jaw} Q122 ${138+85*jaw} 85 ${134+52*jaw}Z`);
+    tongue.setAttribute("d",`M82 ${134+51*jaw} C86 ${130+19*jaw} 132 ${129+25*jaw} 143 ${126+51*jaw}
+      C146 ${136+69*jaw} 115 ${137+79*jaw} 95 ${134+62*jaw}
+      Q81 ${135+58*jaw} 82 ${134+51*jaw}Z`);
     tongue.setAttribute("opacity",String(limit((jaw-.34)*4)));
     // Two short ink bursts and a pair of flying tears, never a loop.
     const burst=limit((ms-(ms>1200?1430:630))/340), fade=Math.sin(burst*Math.PI);
@@ -393,16 +439,17 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
     && document.documentElement.dataset.mascot !== "still"
     && !svg.closest("[hidden], [inert]");
   let stage: ReturnType<typeof mountLaughStage>;
-  let frame = 0, nextTime = 0, timer = 0;
+  let frame = 0;
   let press: {id: number; x: number; y: number; moved: boolean} | undefined;
-  const syncButton = () => button.setAttribute("aria-disabled", String(!enabled() || performance.now() < nextTime));
+  const syncButton = () => button.setAttribute("aria-disabled", String(!enabled() || !!stage));
   const stop = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     stage?.remove();
     stage = undefined;
+    syncButton();
   };
-  const preferenceChanged = () => { stop(); syncButton(); };
+  const preferenceChanged = stop;
   const stopIfMoved = () => { if (stage?.moved()) stop(); };
   const beginsOffButton = (event: Event) => {
     if (!stage || !(event.target instanceof Element) || button.contains(event.target)) return;
@@ -428,14 +475,12 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
     const deliberate = event.detail === 0 || (press && !press.moved);
     cancel();
     const start = performance.now();
-    if (!deliberate || !enabled() || start < nextTime) return;
+    if (!deliberate || !enabled() || stage) return;
     const mounted = mountLaughStage(svg, hero);
     if (!mounted) return;
     stage = mounted;
     const draw = prepare(svg, mounted.canvas, mounted.lift);
-    nextTime = start + end + 8000;
     syncButton();
-    timer = window.setTimeout(syncButton, end + 8000);
     const step = (now: number) => {
       const elapsed = now - start;
       if (elapsed >= end || !enabled()) { stop(); return; }
@@ -447,7 +492,11 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
   };
 
   button.addEventListener("pointerdown", down, {passive: true});
+  const noKeyRepeat = (event: KeyboardEvent) => {
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+  };
   button.addEventListener("click", click);
+  button.addEventListener("keydown", noKeyRepeat);
   document.addEventListener("pointermove", move, {capture: true, passive: true});
   document.addEventListener("pointerup", move, {capture: true, passive: true});
   document.addEventListener("pointercancel", cancel, true);
@@ -470,9 +519,9 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
   return () => {
     stop();
     theme.disconnect();
-    if (timer) clearTimeout(timer);
     button.removeEventListener("pointerdown", down);
     button.removeEventListener("click", click);
+    button.removeEventListener("keydown", noKeyRepeat);
     document.removeEventListener("pointermove", move, true);
     document.removeEventListener("pointerup", move, true);
     document.removeEventListener("pointercancel", cancel, true);
