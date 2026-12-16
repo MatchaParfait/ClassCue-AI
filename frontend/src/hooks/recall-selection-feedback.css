@@ -1,0 +1,52 @@
+/* Sync feedback is a viewport notice, not a row above the workbench.
+   Keep it clear of the top bar and separate from actions that launch a job. */
+.recall-selection-feedback {
+  position: fixed;
+  z-index: 39;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  inset-block-start: 80px;
+  inline-size: max-content;
+  max-inline-size: min(28rem, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.recall-selection-feedback-status:not(:empty),
+.recall-selection-feedback-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 14px;
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-panel);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.recall-selection-feedback-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--ui-red);
+  overflow-wrap: anywhere;
+}
+
+.recall-selection-feedback-error span { min-inline-size: 0; }
+.recall-selection-feedback-error button {
+  pointer-events: auto;
+  margin: 0;
+  min-block-size: 32px;
+}
+
+/* Account for the additional row when the review tab rail is open. */
+:root:has(:is(.workbench:not([hidden]) .workbench-topbar, .app-shell .topbar) .review-tabs)
+.recall-selection-feedback {
+  inset-block-start: 125px;
+}
+
+@media (max-width: 640px) {
+  .recall-selection-feedback {
+    max-inline-size: min(17rem, calc(100vw - 32px));
+  }
+}

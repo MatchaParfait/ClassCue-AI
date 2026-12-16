@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RecallMode } from "../types";
+import "./recall-selection-feedback.css";
 import { getRecallSelection, saveRecallSelection, type RecallSelection } from "../api/client";
 
 export const RECALL_SELECTION_KEY = "classroom.recall-selection.v1";
@@ -102,10 +103,15 @@ export function RecallSelectionSync({ libraryId }: { libraryId: string }) {
     window.addEventListener("focus", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [key, libraryId]);
-  if (state.error) return <p className="field-error" role="alert">处理方案同步失败：{state.error}
-    <button type="button" className="text-button" onClick={() => void loadShared(key, libraryId)}>重新读取</button></p>;
-  if (state.loading || state.saving) return <p role="status">{state.loading ? "正在读取处理方案…" : "正在保存处理方案…"}</p>;
-  return null;
+  const message = state.error ? null
+    : state.loading ? "正在读取处理方案…" : state.saving ? "正在保存处理方案…" : null;
+  return <div className="recall-selection-feedback">
+    <div className="recall-selection-feedback-status" role="status" aria-atomic="true">{message}</div>
+    {state.error && <div className="recall-selection-feedback-error" role="alert">
+      <span>处理方案同步失败：{state.error}</span>
+      <button type="button" className="text-button" onClick={() => void loadShared(key, libraryId)}>重新读取</button>
+    </div>}
+  </div>;
 }
 
 function decodeSelection(raw: string | null): RecallMode[] {
