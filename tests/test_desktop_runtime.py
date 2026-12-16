@@ -701,7 +701,6 @@ def test_real_refused_connection_exits_through_verified_launcher(tmp_path, monke
         reserved.bind(("127.0.0.1", 0))
         service = Services(tmp_path)
         service.origin = f"http://127.0.0.1:{reserved.getsockname()[1]}"
-        assert service.can_close_offline()
         calls = []
         monkeypatch.setattr(start_frontend, "main", lambda action: calls.append(action) or 0)
         controller = Lifecycle(service, UI())

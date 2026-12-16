@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 import hashlib
 import re
-from threading import Event
+from threading import Event, local
 
 import httpx
 import pytest
@@ -72,7 +72,20 @@ def test_parallel_resume_orders_out_of_order_chunks_and_reports_on_caller_thread
 def test_parallel_invalid_ranges_never_modify_existing_prefix(tmp_path, monkeypatch, mode):
     content = b"x" * (16 * 1024 * 1024)
     partial = tmp_path / "model.part"
-    partial.write_bytes(b"prefix")
+    prefix = b"prefix"
+    partial.write_bytes(prefix)
+    worker = local()
+    first_range = []
+
+    class ImmediateRetryEvent(Event):
+        def wait(self, timeout=None):
+            if worker.start == len(prefix):
+                first_range.append(("wait", timeout))
+            return super().wait(0)
+
+    if mode == "short":
+        # Verify the requested backoff without sleeping in the synthetic transfer.
+        monkeypatch.setattr(embeddings, "Event", ImmediateRetryEvent)
 
     def respond(start, end, request):
         total = len(content) + (1 if mode == "wrong_total" else 0)
@@ -80,16 +93,22 @@ def test_parallel_invalid_ranges_never_modify_existing_prefix(tmp_path, monkeypa
         if mode == "oversized":
             payload += b"x"
         elif mode == "short":
+            worker.start = start
+            if start == len(prefix):
+                first_range.append(("request", start))
             payload = payload[:-1]
         return httpx.Response(200 if mode == "ignored" else 206, headers={
             "Content-Range": f"bytes {start}-{end}/{total}",
         }, content=payload, request=request)
 
     range_client(monkeypatch, respond)
-    with pytest.raises((ValueError, httpx.ReadError)):
+    with pytest.raises(httpx.ReadError if mode == "short" else ValueError):
         embeddings._parallel_weight("https://example.invalid/model", partial,
                                     len(content), lambda _: None, None)
-    assert partial.read_bytes() == b"prefix"
+    assert partial.read_bytes() == prefix
+    if mode == "short":
+        request = ("request", len(prefix))
+        assert first_range == [request, ("wait", 1), request, ("wait", 2), request]
 
 
 def test_parallel_cancellation_waits_for_workers_and_keeps_only_contiguous_prefix(tmp_path, monkeypatch):
