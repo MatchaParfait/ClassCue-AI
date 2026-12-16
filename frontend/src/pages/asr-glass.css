@@ -100,8 +100,21 @@
     background: linear-gradient(118deg, #fff5a883, #ffec7469); overflow-wrap: anywhere;
     font-size: 12px; font-variant-numeric: tabular-nums;
   }
-  .model-preparation:has(+ .model-download-controls) { border-radius: 15px 15px 0 0; padding-bottom: 5px; }
+  /* Leave room for the usual file, speed, ETA and two lines of help even
+     between phases. Longer names, errors and narrow layouts can still grow. */
+  .asr-model-option > .asr-model-actions { min-height: 49px; }
+  .model-preparation, .model-download-controls {
+    --asr-stage-space: 13.25em;
+    --asr-control-space: 5em;
+  }
+  .model-preparation:has(+ .model-download-controls) {
+    min-height: var(--asr-stage-space); border-radius: 15px 15px 0 0; padding-bottom: 5px;
+  }
+  .model-download-controls:has(.model-download-state) {
+    min-height: calc(var(--asr-stage-space) + var(--asr-control-space)); align-content: center;
+  }
   .model-preparation + .model-download-controls {
+    min-height: var(--asr-control-space);
     display: flex; align-items: center; flex-wrap: wrap; margin-top: 0; padding-top: 5px; border-radius: 0 0 15px 15px;
     .settings-hint { flex: 1 1 148px; }
     .field-error { flex-basis: 100%; }
