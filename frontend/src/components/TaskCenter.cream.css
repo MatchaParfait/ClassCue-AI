@@ -36,6 +36,21 @@
     }
   }
 
+  /* Leave room for Settings as progress labels grow between phone and desktop. */
+  @media (min-width: 521px) {
+    .workbench-topbar .task-indicator {
+      flex-shrink: 1;
+      min-width: 64px;
+      @media (max-width: 855px) {
+        max-width: 220px;
+        padding-inline: 6px;
+        gap: 5px;
+        > svg:last-child, &:is(.task-running, .task-queued) .task-indicator-label { display: none; }
+        &:is(.task-running, .task-queued) .task-indicator-status { padding-left: 0; border-left: 0; }
+      }
+    }
+  }
+
   .workbench-panel-backdrop:has(.task-history) {
     background: #24301d42;
     .workbench-panel {
