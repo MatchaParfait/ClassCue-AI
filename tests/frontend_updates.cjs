@@ -7,7 +7,8 @@ const assert = require("node:assert/strict");
 (async () => {
   const output = require("./artifacts.cjs").artifactDir("browser", "updates");
   fs.mkdirSync(output, { recursive: true });
-  const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
+  const browser = await chromium.launch({ executablePath: process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const page = await browser.newPage();
   const errors = [], calls = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -32,9 +33,10 @@ const assert = require("node:assert/strict");
       install_update: async () => { window.__installs++; throw new Error("模拟安装阻止：任务已开始，请稍后重试"); },
     } };
   });
-  await page.route("**/api/**", async route => {
+  await page.route("**/*", async route => {
     const request = route.request(), url = new URL(request.url()), pathname = url.pathname;
-    if (!pathname.startsWith("/api/")) return route.continue();
+    if (url.origin !== new URL(origin).origin) return route.abort();
+    if (!pathname.startsWith("/api/")) return request.method() === "GET" ? route.continue() : route.abort();
     calls.push(`${request.method()} ${pathname}`);
     let value = [];
     if (pathname.startsWith("/api/updates")) {
@@ -42,16 +44,18 @@ const assert = require("node:assert/strict");
       if (pathname.endsWith("/read")) for (const notice of status.announcements) if (request.postDataJSON().ids.includes(notice.id)) notice.read = true;
       if (pathname.endsWith("/pause")) status.downloading = false;
       value = status;
-    } else if (pathname === "/api/library/status") value = { library_id: "updates-qa", library_scope: "updates-qa", processing: false, active_job_id: null, data_root: "fixture" };
+    } else if (request.method() !== "GET") return route.abort();
+    else if (pathname === "/api/library/status") value = { library_id: "updates-qa", library_scope: "updates-qa", processing: false, active_job_id: null, data_root: "fixture", video_count: 1 };
+    else if (pathname === "/api/videos") value = [{ id: 1, filename: "synthetic.mp4", display_name: "模拟演示视频", status: "uploaded" }];
+    else if (pathname === "/api/settings/recall-selection") value = { library_id: "updates-qa", analysis_modes: ["medium_recall"], initialized: true, revision: 1 };
     else if (pathname === "/api/library") value = { items: [], breadcrumbs: [], folder: null };
     else if (pathname.includes("/batch") || pathname.endsWith("/latest")) value = null;
     else if (pathname === "/api/health") value = { status: "ok", version: "0.2.0" };
-    else return route.continue();
     await route.fulfill({ json: value });
   });
   try {
-    const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
-    for (const width of [856, 1316, 1540, 1920]) {
+    const widths = [320, 520, 856, 1316, 1540, 1920];
+    for (const width of widths) {
       reset();
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(`${origin}/settings?section=updates`);
@@ -74,6 +78,10 @@ const assert = require("node:assert/strict");
       await page.getByRole("button", { name: "安装并重启", exact: true }).click();
       assert.equal(await page.evaluate(() => document.activeElement.textContent), "取消");
       await page.screenshot({ path: `${output}/confirm-${width}.png` });
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => window.__installs), 0, "cancelled confirmation must not invoke the desktop bridge");
+      await page.getByRole("button", { name: "安装并重启", exact: true }).click();
       await page.getByRole("dialog").getByRole("button", { name: "安装并重启", exact: true }).click();
       await page.getByRole("alert").filter({ hasText: "模拟安装阻止" }).waitFor();
       await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
@@ -92,7 +100,7 @@ const assert = require("node:assert/strict");
     assert.equal(await page.getByRole("button", { name: "安装并重启", exact: true }).count(), 0);
     await page.screenshot({ path: `${output}/source-offline.png`, fullPage: true });
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, widths: [856, 1316, 1540, 1920], output, pageErrors: errors }, null, 2));
+    console.log(JSON.stringify({ passed: true, widths, output, pageErrors: errors }, null, 2));
   } catch (error) {
     await page.screenshot({ path: `${output}/failure.png`, fullPage: true });
     console.error(JSON.stringify({ output, errors, text: (await page.locator("body").innerText()).slice(0, 5000) }));
