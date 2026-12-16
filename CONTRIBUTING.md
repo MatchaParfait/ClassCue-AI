@@ -25,8 +25,11 @@ Pop-Location
 后端修改用 `python -m pytest` 指定相关测试，前端修改用 `npm --prefix frontend test -- <测试文件>`
 运行相关用例。涉及构建配置、共享依赖或跨模块行为时，按影响扩大验证范围。
 
-PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整套后端测试、
-前端测试和生产构建时，可运行 `node tests/run_validation.cjs --full`。
+PR 合并前须通过 GitHub Actions 的必需检查。开发分支在新建或更新 PR 时
+触发 `Tests` 检查。推送到 `main` 和 `product` 也会触发 `Tests`。
+
+需要在本机重现整套后端测试、前端测试和生产构建时，可运行
+`node tests/run_validation.cjs --full`。
 如果使用独立测试环境，先将 `CLASSROOM_TEST_PYTHON` 设为该环境的解释器。
 
 运行时依赖在 `pyproject.toml` 中声明。依赖发生变化时，请运行 `uv lock` 并提交

@@ -1,10 +1,10 @@
 # 日常集成检查：运行源码测试与前端构建；正式版本打包由 release.yml 负责。
 name: Tests
 
-# 分支推送和 PR 都会触发；这里没有配置标签推送。
+# 开发分支通过 PR 触发，避免一次推送启动两套检查。
 on:
   push:
-    branches: ["**"]
+    branches: [main, product]
   pull_request:
 
 # 日常检查只需要读取仓库内容。
