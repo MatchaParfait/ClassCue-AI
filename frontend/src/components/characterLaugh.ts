@@ -3,31 +3,31 @@
  * the head, chest and elbows follow separate arcs.
  */
 const poses = [
-  // ms   tilt    x     y     smile    jaw   squint  arms
-  [   0,    0,    0,    0,    0,       0,     0,      0 ],
-  [ 105,    3,    7,   -5,    .06,     0,    -.18,    0 ],
-  [ 200,   -4,   -3,   11,    .63,     0,     .48,    .1 ],
-  [ 305,  -12,   -7,   38,    .95,     .12,   1,     .73 ],
-  [ 455,   31,   71,    0,   1,        1,     1,     1 ],
-  [ 540,   33,   77,    1,   1,        .98,   1,     1 ],
-  [ 667,    8,   34,   28,   1,        .55,   1,     1 ],
-  [ 772,   25,   65,   -1,   1,        .96,   1,     1 ],
-  [ 852,   22,   58,    4,   1,        .88,   1,     1 ],
-  [1025,  -22,   -7,   78,   1,        .43,   1,     1 ],
-  [1120,   -9,    6,   49,   1,        .83,   1,     1 ],
-  [1235,  -21,   -7,   75,   1,        .40,   1,     1 ],
-  [1345,  -10,    2,   55,   1,        .69,   1,     1 ],
-  [1440,  -14,   -2,   63,    .93,     .15,   1,     1 ],
-  [1640,   34,   79,    2,   1,       1.06,   1,     1 ],
-  [1740,   32,   73,    1,   1,        .98,   1,     1 ],
-  [1850,   13,   37,   20,   1,        .63,   1,     1 ],
-  [1965,   24,   64,    0,   1,        .90,   1,     1 ],
-  [2070,    6,   23,   23,    .98,     .54,   1,     1 ],
-  [2170,   12,   30,    8,    .95,     .66,   1,     .97 ],
-  [2335,   -7,   -3,   28,    .94,     .07,   1,     .72 ],
-  [2430,   -2,   -1,    9,    .77,     0,     .58,   .2 ],
-  [2520,    1,    1,   -2,    .12,     0,    -.02,    0 ],
-  [2650,    0,    0,    0,    0,       0,     0,     0 ],
+  // ms    tilt   x   y    smile    jaw    squint  arms
+  [   0,    0,    0,   0,    0,       0,     0,      0   ],
+  [ 110,    2,    4,  -3,    .07,     0,    -.14,    0   ],
+  [ 240,   -4,    0,  12,    .38,     0,     .28,    .22 ],
+  [ 365,   -7,    1,  21,    .65,     .06,   .92,    .75 ],
+  [ 500,    5,   14,  10,    .78,     .15,   1,      .99 ],
+  [ 630,   12,   25,   0,    .95,     .42,   1,      1   ],
+  [ 750,   17,   31,  -3,    1,      1.04,   1,      1   ],
+  [ 860,    7,   15,   8,    1,       .55,   1,      1   ],
+  [ 980,   15,   26,   0,    1,       .97,   1,      1   ],
+  [1060,   12,   22,   3,    1,       .86,   1,      1   ],
+  [1180,    1,    7,  15,    .99,     .39,   1,      1   ],
+  [1290,   12,   22,   3,    .98,     .84,   1,      1   ],
+  [1415,    6,   13,  10,    .98,     .50,   1,      1   ],
+  [1535,   15,   26,  -1,    1,       .91,   1,      1   ],
+  [1655,    7,   15,   6,    .96,     .57,   1,      1   ],
+  [1785,    3,    8,  11,    .88,     .38,   1,      1   ],
+  [1900,    8,   15,   6,    .90,     .63,   1,      1   ],
+  [2040,    3,    8,   8,    .83,     .25,   1,      1   ],
+  [2145,    0,    3,   6,    .70,     .04,   .91,    1   ],
+  [2250,    0,    1,   2,    .30,     0,     .45,    1   ],
+  [2350,    0,    0,   0,    0,       0,     0,      1   ],
+  [2515,    0,    0,   0,    0,       0,     0,      .58 ],
+  [2720,    0,    0,   0,    0,       0,     0,      0   ],
+  [2860,    0,    0,   0,    0,       0,     0,      0   ],
 ];
 const limit = (n: number) => Math.max(0, Math.min(1, n));
 const ease = (n: number) => {
@@ -115,6 +115,11 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
   const lipSilhouette = document.createElementNS(ns, "path");
   lipMask.append(lipSilhouette);
   defs.append(lipMask);
+  const bellyMask = document.createElementNS(ns, "clipPath");
+  bellyMask.id = `classcue-laugh-belly-${clipId}`;
+  const bellySilhouette = document.createElementNS(ns, "path");
+  bellyMask.append(bellySilhouette);
+  defs.append(bellyMask);
   const farEye = svg.querySelector<SVGGElement>(".character-profile-far-eye")!.cloneNode(true) as SVGGElement;
   const puppet = document.createElementNS(ns, "g");
   puppet.setAttribute("data-laugh-puppet", "");
@@ -132,9 +137,10 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
   });
   const body = path("var(--character-profile-fill)",0,puppet);
   body.setAttribute("data-laugh-body", "");
-  const clutch = document.createElementNS(ns,"g");
+  const belly = path("var(--character-belly, #f6e8c5)", 0, puppet);
+  belly.setAttribute("clip-path", `url(#${bellyMask.id})`);
+  const clutch = document.createElementNS(ns, "g");
   puppet.append(clutch);
-  const belly = path("var(--character-belly, #f6e8c5)",0,clutch);
   const hands = [-1, 1].map(dir => {
     const arm = path("var(--character-profile-fill)", 3, clutch, "#ce8a19");
     const palm = document.createElementNS(ns, "g");
@@ -169,23 +175,22 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
   function draw(ms: number) {
     const [, angle, dx, dip, smile, jaw, shut, arms] = poseAt(ms);
     const dy = dip;
-    const phase = limit((ms - 430) / 788);
-    // One lift-off and landing. Scale is applied to the whole character.
-    const flight = Math.sin(Math.PI * phase) ** 1.37;
-    const leap = headroom * flight;
-    const squat = Math.sin(Math.PI * limit((ms - 245) / 185)) ** 2
-      + .88 * Math.sin(Math.PI * limit((ms - 1218) / 208)) ** 2;
-    const sx = 1 + .034 * squat - .044 * flight, sy = 1 - .048 * squat - .044 * flight;
-    puppet.setAttribute("transform", `translate(200 ${310 - leap}) scale(${sx} ${sy}) translate(-200 -310)`);
+    // One climb, a planted laugh, then a separate exit. Only translation:
+    // do not squeeze the pear or stretch the neck to clear the edge.
+    const rise = ease((ms - 290) / 355), driftHome = ease((ms - 2345) / 450);
+    const plateau = rise * (1 - driftHome);
+    const leap = headroom * plateau;
+    const tuck = Math.sin(Math.PI * limit((ms - 290) / 355));
+    puppet.setAttribute("transform", `translate(0 ${-leap})`);
     for (const {near,thigh,toes} of legs) {
-      const hip = near ? 252 : 131;
-      const foot = hip + (near ? 15 : -12) * flight;
-      const low = (near ? 444 : 432) - (near ? 11 : 12) * flight;
-      thigh.setAttribute("d", `M${hip - 47} 355
-        C${hip - 45} 385 ${foot - 27} ${low - 16} ${foot - 16} ${low - 4}
+      const hip = near ? 242 : 132;
+      const foot = hip + (near ? 12 : -8) * tuck;
+      const low = (near ? 434 : 424) - (near ? 13 : 14) * tuck;
+      thigh.setAttribute("d", `M${hip - 38} 351
+        C${hip - 36} 379 ${foot - 28} ${low - 18} ${foot - 16} ${low - 4}
         Q${foot + 5} ${low + 12} ${foot + 16} ${low - 8}
-        C${foot + 29} ${low - 34} ${hip + 43} 379 ${hip + 36} 353Z`);
-      toes.setAttribute("transform", `translate(${foot} ${low}) rotate(${(near ? 13 : -14) * flight})`);
+        C${foot + 28} ${low - 34} ${hip + 35} 376 ${hip + 32} 349Z`);
+      toes.setAttribute("transform", `translate(${foot} ${low}) rotate(${(near ? 13 : -14) * tuck})`);
     }
     const r = angle * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
     const turn = `translate(${dx} ${dy}) rotate(${angle} 150 120)`;
@@ -201,41 +206,50 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     const fold = limit((dip-10)/64), lean = limit(angle/33);
     const midX = 65.5 - 27*arms + 7*lean, midY = 223 - 26*arms + 53*fold;
     const chin = pt(27, 139), occiput = pt(271, 122), shoulder = pt(327, 228, .37);
-    const foot: Point = [20 - 14 * arms, 310], hip: Point = [midX, midY];
-    const hipLow: Point = [47.5 - 36 * arms, 279 - 5 * arms], hipHigh: Point = [63.5 - 44 * arms, 250.75 + 28 * fold];
-    const cheekLow: Point = [67.5 - 19 * arms + 15 * lean, 195.25 - 34 * arms + 64 * fold];
-    const cheekHigh = pt(55.5 - 22 * arms, 168, .83);
-    const rearNeck = pt(291, 173, .71), rearRib = pt(303 + 18 * fold, 193, .57);
-    const rearLow = pt(353, 267, .16), rearHigh: Point = [369,292], rearFoot: Point = [380,310];
+    const round = (x: number, y: number, pearX: number, pearY: number): Point =>
+      [x + (pearX - x) * plateau, y + (pearY - y) * plateau];
+    const shape = ([x,y]: Point, pearX: number, pearY: number): Point => round(x,y,pearX,pearY);
+    const foot = round(20 - 14 * arms, 310, 35, 310);
+    const hip = round(midX, midY, 60, 225);
+    const hipLow = round(47.5 - 36 * arms, 279 - 5 * arms, 25, 280);
+    const hipHigh = round(63.5 - 44 * arms, 250.75 + 28 * fold, 42, 253);
+    const cheekLow = round(67.5 - 19 * arms + 15 * lean, 195.25 - 34 * arms + 64 * fold, 78, 196);
+    const cheekHigh = shape(pt(55.5 - 22 * arms, 168, .83), 79, 167);
+    const rearNeck = shape(pt(291, 173, .71), 280, 160);
+    const rearRib = shape(pt(303 + 18 * fold, 193, .57), 318, 204);
+    const backHip = shape(shoulder, 336, 247);
+    const rearLow = shape(pt(353, 267, .16), 350, 274);
+    const rearHigh = round(369, 292, 353, 297);
+    const rearFoot = round(380, 310, 343, 310);
     const front: Cubic[] = [[foot,hipLow,hipHigh,hip], [hip,cheekLow,cheekHigh,chin]];
-    const back: Cubic[] = [[occiput,rearNeck,rearRib,shoulder],[shoulder,rearLow,rearHigh,rearFoot]];
-    // The original drawing ended at y=310; the same upper silhouette now
-    // continues into a pear-shaped lower belly behind the two tucked legs.
-    body.setAttribute("d",`M${foot} C${hipLow} ${hipHigh} ${hip}
+    const back: Cubic[] = [[occiput,rearNeck,rearRib,backHip],[backHip,rearLow,rearHigh,rearFoot]];
+    // The widest part is below the hands. Round it into the legs
+    // instead of using the old banner edge as a triangular hem.
+    const silhouette = `M${foot} C${hipLow} ${hipHigh} ${hip}
       C${cheekLow} ${cheekHigh} ${chin}
       C${pt(38,125)} ${pt(35,104)} ${pt(45,76)}
       C${pt(75,18)} ${pt(135,16)} ${pt(164,23)}
       C${pt(219,27)} ${pt(249,66)} ${occiput}
-      C${rearNeck} ${rearRib} ${shoulder}
+      C${rearNeck} ${rearRib} ${backHip}
       C${rearLow} ${rearHigh} ${rearFoot}
-      C393 332 367 365 331 379
-      C284 398 198 404 143 392
-      C87 384 47 363 27 346
-      Q${foot[0] - 8} 328 ${foot}Z`);
-    // Hands rise from below the frame as the belly rounds out.
-    const bellyRise = (1-arms)*190 + fold*38;
+      C${round(393,332,337,345)} ${round(367,365,312,373)} ${round(331,379,280,387)}
+      C${round(284,398,231,409)} ${round(198,404,154,409)} ${round(143,392,107,385)}
+      C${round(87,384,69,367)} ${round(47,363,42,340)} ${foot}Z`;
+    body.setAttribute("d",silhouette);
+    bellySilhouette.setAttribute("d",silhouette);
+    // The belly patch stays on the torso as the wrists lower on exit.
+    const bellyRise = (1-arms)*125 + fold*12;
     clutch.setAttribute("transform",`translate(0 ${bellyRise})`);
-    clutch.setAttribute("opacity",String(limit(arms*3)));
-    belly.setAttribute("d",`M34 279 C34 215 73 ${177-11*jaw} ${138+12*lean} ${175-11*jaw}
-      C210 ${167-12*jaw} 274 214 282 276
-      C285 324 252 361 164 361 C102 359 38 329 34 279Z`);
-    belly.setAttribute("opacity",".73");
-    belly.setAttribute("transform",`translate(0 ${31-14*fold})`);
+    clutch.setAttribute("opacity",String(ease(arms*2.2)));
+    belly.setAttribute("d",`M64 294 C58 238 91 ${193-5*jaw} 152 ${190-5*jaw}
+      C222 ${181-4*jaw} 277 235 280 288
+      C286 343 249 371 178 371 C119 371 71 347 64 294Z`);
+    belly.setAttribute("opacity",String(.74 * ease(arms*1.64)));
     for(const {dir,arm,palm} of hands) {
       const near=dir===1;
       const x=near?172-12*jaw+7*lean:85+6*jaw+3*lean;
       const y=near?272-21*jaw+5*fold:265-14*jaw+9*fold;
-      const shoulder = 219 - 32 * jaw + 6 * Math.sin(ms / 36) * arms;
+      const shoulder = 219 - 32 * jaw + (1 + 2 * jaw) * Math.sin(ms / 39) * arms;
       const elbow = 267 - 21 * jaw;
       const anchored = (preferred: number, y: number) => {
         const torsoY = y + bellyRise;
@@ -280,7 +294,7 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     tongue.setAttribute("d",`M85 ${134+52*jaw} Q109 ${134+18*jaw} 141 ${126+44*jaw} Q122 ${138+85*jaw} 85 ${134+52*jaw}Z`);
     tongue.setAttribute("opacity",String(limit((jaw-.34)*4)));
     // Two short ink bursts and a pair of flying tears, never a loop.
-    const burst=limit((ms-(ms>1200?1500:342))/340), fade=Math.sin(burst*Math.PI);
+    const burst=limit((ms-(ms>1200?1430:630))/340), fade=Math.sin(burst*Math.PI);
     breath.setAttribute("d","M22 37 l22 17 M12 78 l25 1 M28 116 l20 -12");
     breath.setAttribute("transform",`translate(${31*(1-burst)} ${-8*burst})`);
     breath.setAttribute("opacity",String(fade*.93));
@@ -302,7 +316,7 @@ function mountLaughStage(source: SVGSVGElement, hero: HTMLElement) {
   if (!art || !original.width || !original.height) return;
   const scale = original.width / 400;
   const viewportTop = window.visualViewport?.offsetTop ?? 0;
-  const lift = Math.min(148, Math.max(0, (original.top - viewportTop) / scale + 5));
+  const lift = Math.min(146, Math.max(0, (original.top - viewportTop) / scale + 8));
   const top = Math.max(viewportTop, original.top - (lift + 42) * scale);
   if (original.bottom <= top) return;
 
