@@ -87,6 +87,14 @@
     }
   }
 
+  @media (521px <= width <= 880px) {
+    /* Keep the accessible name; the bell and unread count still show. */
+    .workbench-topbar:has(.update-available) .announcement-button > span:not(.announcement-count) {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip-path: inset(50%); white-space: nowrap;
+    }
+  }
+
   .modal-backdrop:has(> :is(.announcements-dialog, .update-confirm)) {
     /* Keep the page's z-70 notifications behind this explicit modal. */
     z-index: 71;
@@ -204,7 +212,7 @@
     .update-version-mark { width: 46px; height: 46px; }
     .settings-hint { color: var(--update-muted); overflow-wrap: anywhere; }
     .update-last-check { margin: 8px 2px 0; font-variant-numeric: tabular-nums; }
-    .update-version-row button { inline-size: min(100%, 9.7em); white-space: nowrap; }
+    .update-version-row button { flex: none; inline-size: 9.7em; white-space: nowrap; }
     .update-actions { column-gap: 8px; row-gap: 6px; }
     .update-actions > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   }
