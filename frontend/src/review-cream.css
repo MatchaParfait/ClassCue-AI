@@ -49,6 +49,8 @@
         background: var(--ui-surface-raised);
         border-color: var(--ui-border-strong);
       }
+      /* Preserve both the title and the close target when the tab rail is narrower than one tab. */
+      .review-tab { max-width: 100%; }
       .review-tab.is-active {
         border-color: #e7c7388c;
         background: var(--review-honey);
