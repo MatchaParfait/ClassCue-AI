@@ -1,4 +1,5 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { installCharacterLaugh } from "./characterLaugh";
 import { usePointerGaze } from "./usePointerGaze";
 
 /** Decorative, code-native motifs. Hidden in the preserved square theme. */
@@ -16,6 +17,10 @@ export function CharacterEye({ heading = false }: { heading?: boolean }) {
 }
 
 export function CharacterAccent() {
+  const profileRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (profileRef.current) return installCharacterLaugh(profileRef.current);
+  }, []);
   const eyeRef = useRef<SVGCircleElement>(null);
   const pupilRef = useRef<SVGCircleElement>(null);
   const farPupilRef = useRef<SVGEllipseElement>(null);
@@ -33,7 +38,7 @@ export function CharacterAccent() {
 
   return <div className="character-art" aria-hidden="true">
     <div className="character-art-fallback">
-      <svg className="character-profile" viewBox="0 0 400 310" fill="none" focusable="false" aria-hidden="true">
+      <svg ref={profileRef} className="character-profile" viewBox="0 0 400 310" fill="none" focusable="false" aria-hidden="true">
         {/* The smaller, far eye sits behind the face and shares the near gaze. */}
         <g className="character-profile-far-eye" transform="rotate(15 39 95)">
           <ellipse cx="39" cy="95" rx="9" ry="15" fill="var(--character-profile-iris)" />
