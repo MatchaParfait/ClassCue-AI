@@ -1,0 +1,35 @@
+/* V5 / Honey glass: only the thumbnail selection chip gets this finish.
+   Keep one translucent surface and the native checkbox, with no inner frame. */
+:root[data-ui-theme="character"][data-trial="cream"]:not([data-rhythm="off"]):not([data-finish="pearl"]):not([data-round="off"]):not([data-video-glass="off"]) .library-page {
+  @media (forced-colors:none) {
+    /* Keep the same finish when a legacy state or hover selector also matches. */
+    .library-card.video-card :is(.library-video-select,.library-video-select:has(input:enabled:not(:checked)):hover) {
+      --cc-honey-chip-sheen:linear-gradient(140deg,#fffff6ae 0%,#fff8cf39 28%,#fffef009 52%,#fff4ab46 100%);
+      --cc-honey-chip-tint:linear-gradient(114deg,color-mix(in srgb,var(--ui-primary) 55%,transparent),#ffe36e73);
+      --cc-honey-chip-rim:#fff0a2cc;
+      border-radius:9px;
+      background:var(--cc-honey-chip-sheen),var(--cc-honey-chip-tint);
+      border:1px solid var(--cc-honey-chip-rim);
+      box-shadow:none;
+      -webkit-backdrop-filter:blur(6px) saturate(1.09);
+      backdrop-filter:blur(6px) saturate(1.09);
+    }
+    .library-card.video-card .library-video-select:has(input:is(:checked,:indeterminate)) {
+      --cc-honey-chip-tint:linear-gradient(112deg,#fff3b3bb,#fde464ac 84%,#ffed8cbe);
+      --cc-honey-chip-rim:#fff4baf2;
+    }
+    .library-card.video-card .library-video-select input[type="checkbox"] {border-radius:7px}
+    .library-card.video-card .library-video-select input[type="checkbox"]::before {content:none}
+    .library-card.video-card .library-video-select:has(input:is(:checked,:indeterminate))::before {border-radius:9px;border-color:#ffe88bc7}
+    @media (hover:hover) and (pointer:fine) {
+      .library-card.video-card .library-video-select:has(input:enabled):hover {
+        --cc-honey-chip-sheen:linear-gradient(140deg,#fffff2ce 0%,#fff7bb6b 28%,#fffef021 52%,#fff4ab72 100%);
+        --cc-honey-chip-rim:#fff4bdff;
+      }
+    }
+    .library-card.video-card .library-video-select:has(input:enabled):active {
+      --cc-honey-chip-sheen:linear-gradient(140deg,#fff8cb93 0%,#fff7bb2e 45%,#fde44c3d 100%);
+    }
+  }
+}
+
