@@ -88,6 +88,8 @@
   }
 
   .modal-backdrop:has(> :is(.announcements-dialog, .update-confirm)) {
+    /* Keep the page's z-70 notifications behind this explicit modal. */
+    z-index: 71;
     padding: 12px;
     background: #242c2059;
     backdrop-filter: blur(3px);
