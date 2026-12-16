@@ -130,7 +130,7 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
           onSelect(allSelected ? [] : candidates.map(video => video.id));
           onSelectFolders(allSelected ? [] : folderCandidates.map(folder => folder.id));
         }} /><span>全选</span></label>
-      <span className="library-selection-count" role="status">已选 {count} 个视频</span>
+      <span className="library-selection-count" role="status">已选 <span className="cc-quantity" key={count}>{count}</span> 个视频</span>
       {count > 0 && <button className="icon-button" type="button" title="清空选择" aria-label="清空选择" disabled={pending}
         onClick={() => { mutation.reset(); onSelect([]); onSelectFolders([]); onExpand(false); }}><X size={15} /></button>}
       <button className="secondary-button compact library-selection-process" type="button" disabled={count === 0 || disabled}
@@ -140,7 +140,7 @@ export function LibraryProcessing({ videos, folders, selectedIds, selectedFolder
     </div>
     {active && count > 0 && dockHost && createPortal(
       <div className="library-selection-dock" role="region" aria-label="已选视频操作" aria-busy={pending}>
-        <strong className="library-selection-dock-count">已选 <span>{count}</span> 个视频</strong>
+        <strong className="library-selection-dock-count">已选 <span key={count}>{count}</span> 个视频</strong>
         <button className="text-button" type="button" disabled={pending} onClick={() => {
           mutation.reset(); onSelect([]); onSelectFolders([]); onExpand(false);
           selectAll.current?.focus({ preventScroll: true });
