@@ -1,6 +1,6 @@
 /**
  * Silent, one-shot belly laugh. The body stays pinned to the banner;
- * the head, chest and elbows follow separate arcs. No clicks or timers.
+ * the head, chest and elbows follow separate arcs.
  */
 const poses = [
   // ms   tilt    x     y     smile    jaw   squint  arms  rise
@@ -25,11 +25,15 @@ const poses = [
   [2070,    6,   23,   23,    .98,     .54,   1,     1,  0.2 ],
   [2170,   12,   30,    8,    .95,     .66,   1,     .97, 0.36 ],
   [2335,   -7,   -3,   28,    .94,     .07,   1,     .72,    0 ],
-  [2430,   -2,   -1,    9,    .77,     0,     .99,   .2,    0 ],
-  [2520,    1,    1,   -2,    .12,     0,    -.1,    0,    0 ],
+  [2430,   -2,   -1,    9,    .77,     0,     .58,   .2,    0 ],
+  [2520,    1,    1,   -2,    .12,     0,    -.02,    0,    0 ],
   [2650,    0,    0,    0,    0,       0,     0,     0,    0 ],
 ];
 const limit = (n: number) => Math.max(0, Math.min(1, n));
+const ease = (n: number) => {
+  const t = limit(n);
+  return t * t * (3 - 2 * t);
+};
 const end = poses[poses.length - 1][0];
 
 type Point = readonly [number, number];
@@ -44,14 +48,56 @@ function neckControls(start: Point, a: Point, b: Point, end: Point, target: Poin
   return [pa, p2, between(p2, p4, .5), p4, be].map((point, index) => between(point, target[index], amount));
 }
 
+// Shape-preserving tangents. Unlike easing each segment separately, this
+// carries speed through intermediate keys without overshooting a pose.
+const tangents = poses.map((pose, index) => pose.map((value, axis) => {
+  const before = poses[index - 1], after = poses[index + 1];
+  if (!axis || !before || !after) return 0;
+  const left = pose[0] - before[0], right = after[0] - pose[0];
+  const a = (value - before[axis]) / left, b = (after[axis] - value) / right;
+  if (a * b <= 0) return 0;
+  const w1 = 2 * right + left, w2 = right + 2 * left;
+  return (w1 + w2) / (w1 / a + w2 / b);
+}));
+
 function poseAt(ms: number) {
+  if (ms <= 0) return poses[0];
+  if (ms >= end) return poses[poses.length - 1];
   const next = poses.findIndex(pose => pose[0] >= ms);
-  if (next <= 0) return poses[0];
   const a = poses[next - 1], b = poses[next];
-  const t = (ms - a[0]) / (b[0] - a[0]);
-  const ease = t * t * (3 - 2 * t);
-  return a.map((v, i) => v + (b[i] - v) * ease);
+  const span = b[0] - a[0], t = (ms - a[0]) / span;
+  const t2 = t * t, t3 = t2 * t, h = 3 * t2 - 2 * t3;
+  return a.map((v, i) => v * (1 - h) + b[i] * h
+    + span * ((t3 - 2 * t2 + t) * tangents[next - 1][i] + (t3 - t2) * tangents[next][i]));
 }
+
+type Cubic = readonly [Point, Point, Point, Point];
+function at(curve: Cubic, axis: 0 | 1, t: number) {
+  const u = 1 - t;
+  return u ** 3 * curve[0][axis] + 3 * u * u * t * curve[1][axis]
+    + 3 * u * t * t * curve[2][axis] + t ** 3 * curve[3][axis];
+}
+
+// The shoulder seams attach to the moving outline, not screen coordinates.
+// All torso spans that can contain a shoulder are monotone in their height.
+function edgeAtY(curves: Cubic[], y: number, near: boolean) {
+  let edge: number | undefined;
+  for (const curve of curves) {
+    const a = curve[0][1], b = curve[3][1];
+    if (y < Math.min(a, b) || y > Math.max(a, b)) continue;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if ((at(curve, 1, mid) < y) === (b > a)) lo = mid;
+      else hi = mid;
+    }
+    const x = at(curve, 0, (lo + hi) / 2);
+    edge = edge === undefined ? x : (near ? Math.max(edge, x) : Math.min(edge, x));
+  }
+  return edge;
+}
+
+let clipId = 0;
 
 // Gaze continues on the original, occluded circles during the laugh.
 // Draw directly on a temporary SVG layer, never on a global timeline.
@@ -73,6 +119,13 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     return p;
   };
   const ink = "var(--character-ink)";
+  const defs = document.createElementNS(ns, "defs");
+  layer.append(defs);
+  const lipMask = document.createElementNS(ns,"clipPath");
+  lipMask.id = `classcue-laugh-lip-${++clipId}`;
+  const lipSilhouette = document.createElementNS(ns, "path");
+  lipMask.append(lipSilhouette);
+  defs.append(lipMask);
   const farEye = svg.querySelector<SVGGElement>(".character-profile-far-eye")!.cloneNode(true) as SVGGElement;
   layer.append(farEye);
   const body = path("var(--character-profile-fill)");
@@ -90,14 +143,21 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     return {dir,arm,palm};
   });
   const mouth = path(ink, 2.8);
-  const teeth = path("var(--ui-surface)");
-  const tongue = path("#ee7e39");
+  const mouthPaint = document.createElementNS(ns,"g");
+  mouthPaint.setAttribute("clip-path", `url(#${lipMask.id})`);
+  layer.append(mouthPaint);
+  const teeth = path("var(--ui-surface)",0,mouthPaint);
+  const tongue = path("#ee7e39",0,mouthPaint);
   const eye = document.createElementNS(ns, "g");
   eye.append(...Array.from(svg.querySelectorAll(".character-profile-eye, .character-profile-pupil"), p => p.cloneNode(true)));
   layer.append(eye);
   const pupils = [".character-profile-pupil", ".character-profile-far-pupil"].map(selector =>
     [svg.querySelector<SVGElement>(selector)!, layer.querySelector<SVGElement>(selector)!] as const);
   for (const node of layer.querySelectorAll("[class]")) node.removeAttribute("class");
+  for (const [pupil, copy] of pupils) {
+    copy.style.transform = getComputedStyle(pupil).transform;
+    copy.style.transition = "transform 100ms ease-out";
+  }
   const lids = path("none", 6);
   const breath = path("none", 3.6);
   const flecks = path("var(--ui-surface)");
@@ -107,23 +167,23 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     const [, angle, dx, dip, smile, jaw, shut, arms, rise] = poseAt(ms);
     const jump = headroom * rise;
     const dy = dip - jump;
-    const r = angle * Math.PI / 180;
+    const r = angle * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
     const turn = `translate(${dx} ${dy}) rotate(${angle} 150 120)`;
     // Follow the head exactly near the face, but pin the base of the body.
     const pt = (x: number, y: number, w = 1): Point => {
       const u = x - 150, v = y - 120;
-      return [x + w * (dx + u * (Math.cos(r) - 1) - v * Math.sin(r)),
-              y + w * (dy + u * Math.sin(r) + v * (Math.cos(r) - 1))];
+      return [x + w * (dx + u * (cs - 1) - v * sn),
+              y + w * (dy + u * sn + v * (cs - 1))];
     };
-    if (shut < 1) {
-      for (const [pupil, copy] of pupils) copy.style.transform = getComputedStyle(pupil).transform;
+    if (ms > 0 && shut < .96) {
+      for (const [pupil, copy] of pupils) copy.style.transform = pupil.style.transform;
     }
     const fold = limit((dip-10)/64), lean = limit(angle/33);
     const midX = 65.5 - 27*arms + 7*lean, midY = 223 - 26*arms + 53*fold;
     const chin = pt(27, 139), occiput = pt(271, 122), shoulder = pt(327, 228, .37);
     // Both sides pinch on the way up: the cheek rolls into the throat,
     // and the nape widens into the shoulder. No separate seam or tube.
-    const pinch = limit((rise - .10) / .75) * limit(jump / 52);
+    const pinch = ease((rise - .10) / .75) * ease(jump / 52);
     const throat: Point = [chin[0] + 32 + 10 * lean, Math.min(midY - 29, Math.max(77, chin[1] + 144))];
     const nape: Point = [Math.max(throat[0] + 115, occiput[0] - 74),
       Math.min(shoulder[1] - 27, Math.max(throat[1] + 16, occiput[1] + 33))];
@@ -138,13 +198,18 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
         [occiput[0] - 5, occiput[1] + 28], [nape[0], nape[1] - 22], nape,
         [nape[0], nape[1] + 31], [shoulder[0] + 3, shoulder[1] - 33],
       ], pinch);
-    body.setAttribute("d",`M${20-14*arms} 310 C${47.5-36*arms} ${279-5*arms} ${63.5-44*arms} ${250.75+28*fold} ${midX} ${midY}
+    const foot: Point = [20 - 14 * arms, 310], hip: Point = [midX, midY];
+    const hipLow: Point = [47.5 - 36 * arms, 279 - 5 * arms], hipHigh: Point = [63.5 - 44 * arms, 250.75 + 28 * fold];
+    const rearLow = pt(353, 267, .16), rearHigh: Point = [369,292], rearFoot: Point = [380,310];
+    const front: Cubic[] = [[foot,hipLow,hipHigh,hip], [hip,f1,f2,f3], [f3,f4,f5,chin]];
+    const back: Cubic[] = [[occiput,b1,b2,b3],[b3,b4,b5,shoulder],[shoulder,rearLow,rearHigh,rearFoot]];
+    body.setAttribute("d",`M${foot} C${hipLow} ${hipHigh} ${hip}
       C${f1} ${f2} ${f3} C${f4} ${f5} ${chin}
       C${pt(38,125)} ${pt(35,104)} ${pt(45,76)}
       C${pt(75,18)} ${pt(135,16)} ${pt(164,23)}
       C${pt(219,27)} ${pt(249,66)} ${occiput}
       C${b1} ${b2} ${b3} C${b4} ${b5} ${shoulder}
-      C${pt(353,267,.16)} 369 292 380 310Z`);
+      C${rearLow} ${rearHigh} ${rearFoot}Z`);
     // Hands rise from below the frame as the belly rounds out.
     const bellyRise = (1-arms)*190 + fold*38 - jump*.055;
     clutch.setAttribute("transform",`translate(0 ${bellyRise})`);
@@ -157,30 +222,46 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
       const near=dir===1;
       const x=near?172-12*jaw+7*lean:85+6*jaw+3*lean;
       const y=near?272-21*jaw+5*fold:265-14*jaw+9*fold;
-      const shoulder=219-32*jaw+6*Math.sin(ms/36)*arms;
-      const elbow=267-21*jaw;
+      const shoulder = 219 - 32 * jaw + 6 * Math.sin(ms / 36) * arms;
+      const elbow = 267 - 21 * jaw;
+      const anchored = (preferred: number, y: number) => {
+        const torsoY = y + bellyRise;
+        const left = edgeAtY(front, torsoY, false);
+        const right = edgeAtY(back, torsoY, true);
+        return Math.min(right === undefined ? Infinity : right - 7,
+          Math.max(left === undefined ? -Infinity : left + 7, preferred));
+      };
+      const outerY = shoulder - (near ? 38 : 7), innerY = shoulder + (near ? -10 : 14);
+      const outerX = anchored(near ? 252 + 11 * lean : 52 + 4 * lean + 13 * pinch, outerY);
+      const innerX = anchored(near ? 242 : 57 + 12 * pinch, innerY);
       const d=near?
-        `M${252+11*lean} ${shoulder-38} C308 ${shoulder-44} 340 ${elbow-42} 291 ${elbow}
-         Q255 ${elbow+25} ${x+3} ${y+16} L${x+6} ${y-21} Q249 ${elbow-27} 242 ${shoulder-10}`:
-        `M${52+4*lean+13*pinch} ${shoulder-7} C-5 ${shoulder+14} -1 ${elbow+20} ${x-5} ${y+14}
-         L${x-3} ${y-17} Q35 ${elbow-14} ${57+12*pinch} ${shoulder+14}`;
+        `M${outerX} ${outerY} C308 ${shoulder-44} 340 ${elbow-42} 291 ${elbow}
+         Q255 ${elbow+25} ${x+3} ${y+16} L${x+6} ${y-21} Q249 ${elbow-27} ${innerX} ${innerY}`:
+        `M${outerX} ${outerY} C-5 ${shoulder+14} -1 ${elbow+20} ${x-5} ${y+14}
+         L${x-3} ${y-17} Q35 ${elbow-14} ${innerX} ${innerY}`;
       arm.setAttribute("d",d);
       palm.setAttribute("transform",`translate(${x} ${y}) scale(${dir} 1) rotate(${near?-6-9*jaw:6-10*jaw})`);
     }
-    const squash = Math.max(.01, 1 - shut), blink = shut < .77 ? 1 : 0;
-    eye.setAttribute("transform",`${turn} translate(117 82) scale(1 ${squash}) translate(-117 -82)`);
-    eye.setAttribute("opacity",String(blink));
-    farEye.setAttribute("transform",`${turn} translate(39 95) scale(1 ${squash}) rotate(15) translate(-39 -95)`);
-    farEye.setAttribute("opacity",String(blink));
+    const squash = Math.max(.025, Math.max(0, 1 - shut) ** 1.22), close = ease((shut - .45) / .50);
+    const iris = 1 - ease((shut - .31) / .61), eyelid = ease((shut - .59) / .38);
+    // The round eye compresses and fades into the arc without a visible
+    // second pupil. The same envelope runs in reverse on reopening.
+    eye.setAttribute("transform",`${turn} translate(${117+22*smile*close} ${82-7*close}) scale(1 ${squash}) translate(-117 -82)`);
+    eye.setAttribute("opacity",String(iris));
+    farEye.setAttribute("transform",`${turn} translate(${39+26*smile*close} ${95-12*close}) scale(1 ${squash}) rotate(15) translate(-39 -95)`);
+    farEye.setAttribute("opacity",String(iris));
     lids.setAttribute("d",`M39 95 Q51 ${69-7*jaw} 67 89 M100 83 Q120 ${48-6*jaw} 153 78`);
-    lids.setAttribute("opacity",String(1-blink));
+    lids.setAttribute("opacity",String(eyelid));
     lids.setAttribute("transform",`${turn} translate(${13*smile} ${-3*jaw})`);
     // A straight beak opens into a broad asymmetric crescent.
     const left=31+20*smile, right=94+66*smile;
     const top=143-24*smile-6*jaw;
     const edge=`M${left} ${143-16*smile} C${51+26*smile} ${144-9*smile} ${73+52*smile} ${144-11*smile} ${right} ${top}`;
-    for (const p of [mouth,teeth,tongue]) p.setAttribute("transform",turn);
-    mouth.setAttribute("d",edge+` C${73+52*smile+40*jaw} ${144-11*smile+104*jaw} ${51+26*smile-9*jaw} ${144-9*smile+103*jaw} ${left} ${143-16*smile}Z`);
+    mouth.setAttribute("transform",turn);
+    mouthPaint.setAttribute("transform",turn);
+    const jawline = edge+` C${73+52*smile+40*jaw} ${144-11*smile+104*jaw} ${51+26*smile-9*jaw} ${144-9*smile+103*jaw} ${left} ${143-16*smile}Z`;
+    mouth.setAttribute("d",jawline);
+    lipSilhouette.setAttribute("d",jawline);
     teeth.setAttribute("d",`M58 130 Q105 142 153 ${122-6*jaw} L150 ${122+5*jaw} Q104 ${142+14*jaw} 63 ${130+9*jaw}Z`);
     teeth.setAttribute("opacity",String(limit((jaw-.15)*5)));
     tongue.setAttribute("d",`M85 ${134+52*jaw} Q109 ${134+18*jaw} 141 ${126+44*jaw} Q122 ${138+85*jaw} 85 ${134+52*jaw}Z`);
@@ -257,10 +338,16 @@ function mountLaughStage(source: SVGSVGElement, hero: HTMLElement) {
   }
   parent.append(canvas);
   document.body.append(overlay);
-  source.setAttribute("data-laugh-source", "");
   return {
     canvas,
     lift,
+    ready() { source.setAttribute("data-laugh-source", ""); },
+    moved() {
+      const rect = source.getBoundingClientRect();
+      return [rect.x - original.x, rect.y - original.y, rect.width - original.width,
+        rect.height - original.height, (window.visualViewport?.offsetTop ?? 0) - viewportTop]
+        .some(delta => Math.abs(delta) > .5);
+    },
     remove() {
       source.removeAttribute("data-laugh-source");
       overlay.remove();
@@ -289,8 +376,14 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
     stage = undefined;
   };
   const preferenceChanged = () => { stop(); syncButton(); };
+  const stopIfMoved = () => { if (stage?.moved()) stop(); };
   const beginsOffButton = (event: Event) => {
-    if (!(event.target instanceof Node) || !button.contains(event.target)) stop();
+    if (!stage || !(event.target instanceof Element) || button.contains(event.target)) return;
+    // Clicking the animated drawing above its original hit area otherwise
+    // fell through as an empty-background click and cut the laugh in half.
+    if (event.type === "focusin" || event.target.closest(
+      "button, a, input, select, textarea, summary, [role='button'], [role='menuitem'], [role='dialog']"
+    )) stop();
   };
   const move = (event: PointerEvent) => {
     if (press?.id === event.pointerId && ((event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 64)) {
@@ -323,6 +416,7 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
       frame = requestAnimationFrame(step);
     };
     step(start);
+    mounted.ready();
   };
 
   button.addEventListener("pointerdown", down, {passive: true});
@@ -333,11 +427,11 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
   document.addEventListener("pointerdown", beginsOffButton, {capture: true, passive: true});
   document.addEventListener("focusin", beginsOffButton, true);
   document.addEventListener("visibilitychange", preferenceChanged);
-  window.addEventListener("scroll", stop, {capture: true, passive: true});
-  window.addEventListener("resize", stop);
+  window.addEventListener("scroll", stopIfMoved, {capture: true, passive: true});
+  window.addEventListener("resize", stopIfMoved);
   window.addEventListener("blur", stop);
-  viewport?.addEventListener("scroll", stop, {passive: true});
-  viewport?.addEventListener("resize", stop);
+  viewport?.addEventListener("scroll", stopIfMoved, {passive: true});
+  viewport?.addEventListener("resize", stopIfMoved);
   motion.addEventListener?.("change", preferenceChanged);
   const theme = new MutationObserver(preferenceChanged);
   theme.observe(document.documentElement, {
@@ -358,11 +452,11 @@ export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElem
     document.removeEventListener("pointerdown", beginsOffButton, true);
     document.removeEventListener("focusin", beginsOffButton, true);
     document.removeEventListener("visibilitychange", preferenceChanged);
-    window.removeEventListener("scroll", stop, true);
-    window.removeEventListener("resize", stop);
+    window.removeEventListener("scroll", stopIfMoved, true);
+    window.removeEventListener("resize", stopIfMoved);
     window.removeEventListener("blur", stop);
-    viewport?.removeEventListener("scroll", stop);
-    viewport?.removeEventListener("resize", stop);
+    viewport?.removeEventListener("scroll", stopIfMoved);
+    viewport?.removeEventListener("resize", stopIfMoved);
     motion.removeEventListener?.("change", preferenceChanged);
   };
 }
