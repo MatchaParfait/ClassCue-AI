@@ -4,7 +4,7 @@ name: Tests
 # 分支推送和 PR 都会触发；这里没有配置标签推送。
 on:
   push:
-    branches: ["**", "!codex/ci-python-shards"]
+    branches: ["**"]
   pull_request:
 
 # 日常检查只需要读取仓库内容。
@@ -20,19 +20,12 @@ jobs:
   # 任务一：Python 业务、API、存储以及部分 Windows 进程与桌面宿主测试。
   # 每个任务使用独立 runner，其他任务安装的依赖不会共享到这里。
   python:
-    name: Python (${{ matrix.count }} groups, ${{ matrix.shard }}/${{ matrix.count }})
+    name: Python (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { count: 1, shard: 1 }
-          - { count: 2, shard: 1 }
-          - { count: 2, shard: 2 }
-          - { count: 4, shard: 1 }
-          - { count: 4, shard: 2 }
-          - { count: 4, shard: 3 }
-          - { count: 4, shard: 4 }
+        shard: [1, 2, 3, 4]
     # 同一任务内按顺序执行；某一步失败后，后续普通步骤默认不执行。
     steps:
       # 1. 检出本次运行对应的源码，供后续脚本和测试读取。
@@ -76,7 +69,7 @@ jobs:
       - name: Run tests
         run: >-
           uv run --locked --group dev --extra desktop python -m pytest tests -q
-          -p tests.ci_shards --ci-shards ${{ matrix.count }} --ci-shard ${{ matrix.shard }}
+          -p tests.ci_shards --ci-shards ${{ strategy.job-total }} --ci-shard ${{ matrix.shard }}
           --ci-shard-report "$env:RUNNER_TEMP/shard-report.json"
       # 8. 编译检查应用、API 和脚本的 Python 语法；不执行应用，也不检查业务行为或类型。
       - name: Check syntax
@@ -86,10 +79,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: python-shard-${{ matrix.count }}-${{ matrix.shard }}
+          name: python-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard-report.json
           if-no-files-found: error
-          retention-days: 3
+          overwrite: true
+          retention-days: 30
 
   # 保留分支保护所需的 test 检查，任何分组失败都无法通过。
   test:
@@ -107,7 +101,7 @@ jobs:
           pattern: python-shard-*
           path: shard-reports
       - name: Verify complete test coverage
-        run: python3 -m tests.ci_shards shard-reports 1 2 4
+        run: python3 -m tests.ci_shards shard-reports 4
 
   # 独立 Agent MCP：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
   agent-mcp:
