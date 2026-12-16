@@ -110,6 +110,8 @@
         appearance: none; display: grid; place-items: center;
         border: 1px solid #929b7e; border-radius: 50%; background: #fff9;
       }
+      /* The entire option already shows the keyboard focus ring. */
+      input:focus-visible { outline: none; }
       input:checked { background: var(--character-ink); border-color: transparent; }
       input:checked::before {
         content: ""; width: 10px; height: 10px; background: var(--ui-primary);
@@ -187,6 +189,8 @@
   .shortcut-row { padding-block: 12px; border-color: var(--sg-line); }
   .shortcut-recorder {
     background: #ffffffa8; border-radius: 14px; padding: 3px 5px;
+    /* Shift+Tab must reveal the target below both sticky bars. */
+    :is(input, button) { scroll-margin-block: calc(var(--app-header-height, 64px) + 128px) 16px; }
     input { padding: 8px; font-weight: 660; }
     input:placeholder-shown { font-weight: 420; }
     .icon-button { border-color: transparent; background: transparent; }
@@ -199,6 +203,7 @@
     .settings-layout { gap: 16px; }
     .settings-navigation { padding: 7px; }
     .settings-navigation button { padding-inline: 8px; gap: 7px; }
+    .settings-navigation .settings-onboarding-trigger { padding-inline: 6px; gap: 6px; font-size: 13px; }
     .settings-navigation .selection-indicator::after { display: none; }
     .settings-section { border-radius: 20px; padding: 17px; }
   }
@@ -211,6 +216,12 @@
     .shortcut-save-actions button { padding-inline: 10px; }
   }
 
+  @media (forced-colors: active) {
+    /* Never rely on a gradient or a shadow to show the state of a switch. */
+    :is(.experiment-switch, .settings-switch) input { appearance: auto; }
+    :is(.experiment-switch, .settings-switch) input::before { content: none; }
+    .settings-navigation button[aria-current] { border-color: Highlight; }
+  }
   @media (prefers-reduced-motion: no-preference) {
     .settings-navigation button[aria-current] > svg, .analysis-quality-option input:checked::before {
       animation: sg-tick .38s var(--sg-ease);
