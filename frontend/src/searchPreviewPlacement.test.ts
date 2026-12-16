@@ -20,3 +20,19 @@ it.each([1099, 1024, 390])("fits a preview at width %i without covering the sele
 it("avoids showing a preview when there is too little height around the row", () => {
   expect(placeSearchPreview({ left: 16, right: 700, top: 130, bottom: 180 }, { left: 10, right: 710, top: 10, bottom: 300 }, { width: 720, height: 300 })).toBeNull();
 });
+
+it("fits a compact preview beside the results only when the theme opts in", () => {
+  const centered = { left: 360, right: 1080, top: 72, bottom: 852 };
+  const viewport = { width: 1440, height: 960 };
+  expect(placeSearchPreview(row, centered, viewport)?.side).toBe("below");
+  expect(placeSearchPreview(row, centered, viewport, 240)).toMatchObject({ side: "right", left: 1092, width: 332 });
+  expect(placeSearchPreview(row, { ...centered, left: 290, right: 1176 }, viewport, 240))
+    .toMatchObject({ side: "left", left: 16, width: 262 });
+});
+
+it("falls back above or below the active row instead of making an unreadable thumbnail", () => {
+  const viewport = { width: 1024, height: 720 };
+  const placement = placeSearchPreview(row, { left: 152, right: 872, top: 60, bottom: 660 }, viewport, 240)!;
+  expect(placement.side).toBe("above");
+  expect(placement.top + placement.width * 9 / 16 + 92).toBeLessThan(row.top);
+});
