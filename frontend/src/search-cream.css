@@ -179,6 +179,7 @@
       padding-block: 2px; line-height: 18px; border-radius: 8px;
       background: var(--cue-lemon); color: #223c25; font-weight: 680;
     }
+    .global-search-preview-caption { background: var(--ui-surface); }
     .global-search-preview-caption strong { padding-right: 76px; color: #265930; font-weight: 660; }
   }
   @media (min-width: 540px) {

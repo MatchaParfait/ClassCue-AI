@@ -25,14 +25,40 @@ it("fits a compact preview beside the results only when the theme opts in", () =
   const centered = { left: 360, right: 1080, top: 72, bottom: 852 };
   const viewport = { width: 1440, height: 960 };
   expect(placeSearchPreview(row, centered, viewport)?.side).toBe("below");
-  expect(placeSearchPreview(row, centered, viewport, 240)).toMatchObject({ side: "right", left: 1092, width: 332 });
-  expect(placeSearchPreview(row, { ...centered, left: 290, right: 1176 }, viewport, 240))
+  expect(placeSearchPreview(row, centered, viewport, { minSideWidth: 240 })).toMatchObject({ side: "right", left: 1092, width: 332 });
+  expect(placeSearchPreview(row, { ...centered, left: 290, right: 1176 }, viewport, { minSideWidth: 240 }))
     .toMatchObject({ side: "left", left: 16, width: 262 });
 });
 
 it("falls back above or below the active row instead of making an unreadable thumbnail", () => {
   const viewport = { width: 1024, height: 720 };
-  const placement = placeSearchPreview(row, { left: 152, right: 872, top: 60, bottom: 660 }, viewport, 240)!;
+  const placement = placeSearchPreview(row, { left: 152, right: 872, top: 60, bottom: 660 }, viewport, { minSideWidth: 240 })!;
   expect(placement.side).toBe("above");
   expect(placement.top + placement.width * 9 / 16 + 92).toBeLessThan(row.top);
+});
+
+it("places the preview below a hit when above would cover search controls", () => {
+  const hit = { left: 15, right: 525, top: 360, bottom: 407 };
+  const viewport = { width: 540, height: 690 };
+  const dialog = { left: 10, right: 530, top: 16, bottom: 674 };
+  const placement = placeSearchPreview(hit, dialog, viewport, { minSideWidth: 240, controlsBottom: 277 });
+  expect(placement).toMatchObject({ side: "below", top: 419 });
+  expect(placement!.top + placement!.width * 9 / 16 + 92).toBeLessThanOrEqual(674);
+});
+
+it("omits a preview if neither side fits without hiding the search controls", () => {
+  const hit = { left: 16, right: 744, top: 354, bottom: 399 };
+  const viewport = { width: 760, height: 510 };
+  const dialog = { left: 10, right: 750, top: 16, bottom: 494 };
+  expect(placeSearchPreview(hit, dialog, viewport, { minSideWidth: 240, controlsBottom: 261 })).toBeNull();
+});
+
+it("places a compact preview above a later hit below the search controls", () => {
+  const hit = { left: 16, right: 373, top: 675, bottom: 721 };
+  const viewport = { width: 390, height: 844 };
+  const dialog = { left: 10, right: 380, top: 16, bottom: 828 };
+  const placement = placeSearchPreview(hit, dialog, viewport, { minSideWidth: 240, controlsBottom: 400 });
+  expect(placement).toMatchObject({ side: "above" });
+  expect(placement!.top).toBeGreaterThanOrEqual(404);
+  expect(placement!.top + placement!.width * 9 / 16 + 92).toBeLessThan(hit.top);
 });
