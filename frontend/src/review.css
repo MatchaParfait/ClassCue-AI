@@ -1,3 +1,5 @@
+@import "./review-cream.css";
+
 .app-shell { min-height: 100vh; background: var(--ui-surface); }
 .topbar {
   position: sticky; top: 0; z-index: 10;
