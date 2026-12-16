@@ -3,31 +3,31 @@
  * the head, chest and elbows follow separate arcs. No clicks or timers.
  */
 const poses = [
-  // ms   tilt    x     y     smile    jaw   squint  arms
-  [   0,    0,    0,    0,    0,       0,     0,      0 ],
-  [ 105,    3,    7,   -5,    .06,     0,    -.18,    0 ],
-  [ 200,   -4,   -3,   11,    .63,     0,     .48,    .1],
-  [ 305,  -12,   -7,   38,    .95,     .12,   1,     .73],
-  [ 455,   31,   71,    0,   1,        1,     1,     1  ],
-  [ 540,   33,   77,    1,   1,        .98,   1,     1  ],
-  [ 667,    8,   34,   28,   1,        .55,   1,     1  ],
-  [ 772,   25,   65,   -1,   1,        .96,   1,     1  ],
-  [ 852,   22,   58,    4,   1,        .88,   1,     1  ],
-  [1025,  -22,   -7,   78,   1,        .43,   1,     1  ],
-  [1120,   -9,    6,   49,   1,        .83,   1,     1  ],
-  [1235,  -21,   -7,   75,   1,        .40,   1,     1  ],
-  [1345,  -10,    2,   55,   1,        .69,   1,     1  ],
-  [1440,  -14,   -2,   63,    .93,     .15,   1,     1  ],
-  [1640,   34,   79,    2,   1,       1.06,   1,     1  ],
-  [1740,   32,   73,    1,   1,        .98,   1,     1  ],
-  [1850,   13,   37,   20,   1,        .63,   1,     1  ],
-  [1965,   24,   64,    0,   1,        .90,   1,     1  ],
-  [2070,    6,   23,   23,    .98,     .54,   1,     1  ],
-  [2170,   12,   30,    8,    .95,     .66,   1,     .97],
-  [2335,   -7,   -3,   28,    .94,     .07,   1,     .72],
-  [2430,   -2,   -1,    9,    .77,     0,     .99,   .2 ],
-  [2520,    1,    1,   -2,    .12,     0,    -.1,    0  ],
-  [2650,    0,    0,    0,    0,       0,     0,     0  ],
+  // ms   tilt    x     y     smile    jaw   squint  arms  rise
+  [   0,    0,    0,    0,    0,       0,     0,      0,    0 ],
+  [ 105,    3,    7,   -5,    .06,     0,    -.18,    0,    0 ],
+  [ 200,   -4,   -3,   11,    .63,     0,     .48,    .1,    0 ],
+  [ 305,  -12,   -7,   38,    .95,     .12,   1,     .73,    0 ],
+  [ 455,   31,   71,    0,   1,        1,     1,     1, 0.96 ],
+  [ 540,   33,   77,    1,   1,        .98,   1,     1, 0.98 ],
+  [ 667,    8,   34,   28,   1,        .55,   1,     1, 0.28 ],
+  [ 772,   25,   65,   -1,   1,        .96,   1,     1,  0.6 ],
+  [ 852,   22,   58,    4,   1,        .88,   1,     1, 0.43 ],
+  [1025,  -22,   -7,   78,   1,        .43,   1,     1,    0 ],
+  [1120,   -9,    6,   49,   1,        .83,   1,     1,    0 ],
+  [1235,  -21,   -7,   75,   1,        .40,   1,     1,    0 ],
+  [1345,  -10,    2,   55,   1,        .69,   1,     1,    0 ],
+  [1440,  -14,   -2,   63,    .93,     .15,   1,     1,    0 ],
+  [1640,   34,   79,    2,   1,       1.06,   1,     1,    1 ],
+  [1740,   32,   73,    1,   1,        .98,   1,     1, 0.92 ],
+  [1850,   13,   37,   20,   1,        .63,   1,     1,  0.4 ],
+  [1965,   24,   64,    0,   1,        .90,   1,     1, 0.69 ],
+  [2070,    6,   23,   23,    .98,     .54,   1,     1,  0.2 ],
+  [2170,   12,   30,    8,    .95,     .66,   1,     .97, 0.36 ],
+  [2335,   -7,   -3,   28,    .94,     .07,   1,     .72,    0 ],
+  [2430,   -2,   -1,    9,    .77,     0,     .99,   .2,    0 ],
+  [2520,    1,    1,   -2,    .12,     0,    -.1,    0,    0 ],
+  [2650,    0,    0,    0,    0,       0,     0,     0,    0 ],
 ];
 const limit = (n: number) => Math.max(0, Math.min(1, n));
 const end = poses[poses.length - 1][0];
@@ -43,7 +43,7 @@ function poseAt(ms: number) {
 
 // Gaze continues on the original, occluded circles during the laugh.
 // Draw directly on a temporary SVG layer, never on a global timeline.
-function prepare(svg: SVGSVGElement) {
+function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
   const ns = "http://www.w3.org/2000/svg";
   const layer = document.createElementNS(ns, "g");
   layer.setAttribute("data-giggle", "");
@@ -89,12 +89,12 @@ function prepare(svg: SVGSVGElement) {
   const lids = path("none", 6);
   const breath = path("none", 3.6);
   const flecks = path("var(--ui-surface)");
-  const original = Array.from(svg.children, e => [e, e.getAttribute("visibility")] as const);
-  for (const [e] of original) e.setAttribute("visibility", "hidden");
-  svg.append(layer);
+  canvas.append(layer);
 
   function draw(ms: number) {
-    const [, angle, dx, dy, smile, jaw, shut, arms] = poseAt(ms);
+    const [, angle, dx, dip, smile, jaw, shut, arms, rise] = poseAt(ms);
+    const jump = headroom * rise;
+    const dy = dip - jump;
     const r = angle * Math.PI / 180;
     const turn = `translate(${dx} ${dy}) rotate(${angle} 150 120)`;
     // Follow the head exactly near the face, but pin the base of the body.
@@ -106,7 +106,7 @@ function prepare(svg: SVGSVGElement) {
     if (shut < 1) {
       for (const [pupil, copy] of pupils) copy.style.transform = getComputedStyle(pupil).transform;
     }
-    const fold = limit((dy-10)/64), lean = limit(angle/33);
+    const fold = limit((dip-10)/64), lean = limit(angle/33);
     const midX = 65.5 - 27*arms + 7*lean, midY = 223 - 26*arms + 53*fold;
     body.setAttribute("d",`M${20-14*arms} 310 C${47.5-36*arms} ${279-5*arms} ${63.5-44*arms} ${250.75+28*fold} ${midX} ${midY}
       C${67.5-19*arms+15*lean} ${195.25-34*arms+64*fold} ${pt(55.5-22*arms,168,.83)} ${pt(27,139)}
@@ -116,8 +116,8 @@ function prepare(svg: SVGSVGElement) {
       C${pt(291,173,.71)} ${pt(303+18*fold,193,.57)} ${pt(327,228,.37)}
       C${pt(353,267,.16)} 369 292 380 310Z`);
     // Hands rise from below the frame as the belly rounds out.
-    const rise=(1-arms)*190+fold*38;
-    clutch.setAttribute("transform",`translate(0 ${rise})`);
+    const bellyRise = (1-arms)*190 + fold*38 - jump*.055;
+    clutch.setAttribute("transform",`translate(0 ${bellyRise})`);
     clutch.setAttribute("opacity",String(limit(arms*3)));
     belly.setAttribute("d",`M34 320 C28 228 66 ${176-11*jaw} ${136+12*lean} ${174-11*jaw}
       C231 ${168-12*jaw} 274 246 268 320Z`);
@@ -158,78 +158,181 @@ function prepare(svg: SVGSVGElement) {
     // Two short ink bursts and a pair of flying tears, never a loop.
     const burst=limit((ms-(ms>1200?1500:342))/340), fade=Math.sin(burst*Math.PI);
     breath.setAttribute("d","M22 37 l22 17 M12 78 l25 1 M28 116 l20 -12");
-    breath.setAttribute("transform",`translate(${31*(1-burst)} ${-8*burst})`);
+    breath.setAttribute("transform",`translate(${31*(1-burst)} ${-8*burst - jump*.83})`);
     breath.setAttribute("opacity",String(fade*.93));
     flecks.setAttribute("d","M-4 0 Q-21 -18 -10 -20 Q-3 -24 -4 0 M10 -8 Q10 -31 19 -27 Q27 -22 10 -8");
-    flecks.setAttribute("transform",`translate(${226+50*burst} ${89-64*burst+13*burst*burst}) rotate(${30+40*burst})`);
+    flecks.setAttribute("transform",`translate(${226+50*burst} ${89-64*burst+13*burst*burst-jump}) rotate(${30+40*burst})`);
     flecks.setAttribute("opacity",String(fade));
   }
+  return draw;
+}
+
+/**
+ * Give only the animated drawing a temporary, viewport-bounded canvas. The
+ * hero and its overflow rules are unchanged. The two lower masks preserve
+ * the banner/mascot crop; there is intentionally no mask at the hero's top.
+ */
+function mountLaughStage(source: SVGSVGElement, hero: HTMLElement) {
+  const art = source.closest<HTMLElement>(".character-art");
+  const original = source.getBoundingClientRect();
+  if (!art || !original.width || !original.height) return;
+  const scale = original.width / 400;
+  const viewportTop = window.visualViewport?.offsetTop ?? 0;
+  const lift = Math.min(118, Math.max(0, (original.top - viewportTop) / scale - 22));
+  const top = Math.max(viewportTop, original.top - (lift + 42) * scale);
+  if (original.bottom <= top) return;
+
+  const overlay = document.createElement("div");
+  overlay.className = "character-laugh-overlay";
+  overlay.setAttribute("aria-hidden", "true");
+  let parent = overlay;
+  let left = 0;
+  let offsetTop = 0;
+  for (const element of [hero, art]) {
+    const style = getComputedStyle(element);
+    if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+    const rect = element.getBoundingClientRect();
+    const mask = document.createElement("div");
+    mask.className = "character-laugh-mask";
+    Object.assign(mask.style, {
+      left: `${rect.left - left}px`,
+      top: `${top - offsetTop}px`,
+      width: `${rect.width}px`,
+      height: `${Math.max(0, rect.bottom - top)}px`,
+      borderBottomLeftRadius: style.borderBottomLeftRadius,
+      borderBottomRightRadius: style.borderBottomRightRadius,
+    });
+    parent.append(mask);
+    parent = mask;
+    left = rect.left;
+    offsetTop = top;
+  }
+
+  const canvas = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const height = original.bottom - top;
+  canvas.classList.add("character-laugh-canvas");
+  canvas.setAttribute("viewBox", `0 ${(top - original.top) / scale} 400 ${height / scale}`);
+  canvas.setAttribute("preserveAspectRatio", "none");
+  canvas.setAttribute("focusable", "false");
+  Object.assign(canvas.style, {
+    left: `${original.left - left}px`,
+    top: `${top - offsetTop}px`,
+    width: `${original.width}px`,
+    height: `${height}px`,
+  });
+  const palette = getComputedStyle(source);
+  for (const property of ["--character-ink", "--character-profile-fill", "--character-profile-iris",
+    "--character-profile-eye-rim", "--character-belly", "--ui-surface"]) {
+    canvas.style.setProperty(property, palette.getPropertyValue(property));
+  }
+  parent.append(canvas);
+  document.body.append(overlay);
+  source.setAttribute("data-laugh-source", "");
   return {
-    draw,
+    canvas,
+    lift,
     remove() {
-      layer.remove();
-      for (const [e, value] of original) {
-        if (value === null) e.removeAttribute("visibility");
-        else e.setAttribute("visibility", value);
-      }
+      source.removeAttribute("data-laugh-source");
+      overlay.remove();
     },
   };
 }
 
-export function installCharacterLaugh(svg: SVGSVGElement) {
+export function installCharacterLaugh(svg: SVGSVGElement, button: HTMLButtonElement) {
   const hero = svg.closest<HTMLElement>(".library-heading");
   if (!hero || !window.matchMedia) return;
-  const media = window.matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
-  const enabled = () => media.matches && !document.hidden && document.documentElement.dataset.uiTheme === "character"
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const viewport = window.visualViewport;
+  const enabled = () => !motion.matches && !document.hidden
+    && document.documentElement.dataset.uiTheme === "character"
+    && document.documentElement.dataset.profile !== "sculpted"
+    && document.documentElement.dataset.mascot !== "still"
     && !svg.closest("[hidden], [inert]");
-  let animation: ReturnType<typeof prepare> | undefined;
-  let frame = 0, nextTime = 0;
-  let stroke: { start: number; peak: number; at: number } | undefined;
-  const reset = () => { stroke = undefined; };
+  let stage: ReturnType<typeof mountLaughStage>;
+  let frame = 0, nextTime = 0, timer = 0;
+  let press: {id: number; x: number; y: number; moved: boolean} | undefined;
+  const syncButton = () => button.setAttribute("aria-disabled", String(!enabled() || performance.now() < nextTime));
   const stop = () => {
-    reset();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    animation?.remove();
-    animation = undefined;
+    stage?.remove();
+    stage = undefined;
   };
-  const play = (start: number) => {
-    reset();
+  const preferenceChanged = () => { stop(); syncButton(); };
+  const beginsOffButton = (event: Event) => {
+    if (!(event.target instanceof Node) || !button.contains(event.target)) stop();
+  };
+  const move = (event: PointerEvent) => {
+    if (press?.id === event.pointerId && ((event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 64)) {
+      press.moved = true;
+    }
+  };
+  const cancel = () => { press = undefined; };
+  const down = (event: PointerEvent) => {
+    press = event.isPrimary && event.button === 0
+      ? {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false}
+      : undefined;
+  };
+  const click = (event: MouseEvent) => {
+    // Native button activation by keyboard or assistive tech has no pointer detail.
+    const deliberate = event.detail === 0 || (press && !press.moved);
+    cancel();
+    const start = performance.now();
+    if (!deliberate || !enabled() || start < nextTime) return;
+    const mounted = mountLaughStage(svg, hero);
+    if (!mounted) return;
+    stage = mounted;
+    const draw = prepare(svg, mounted.canvas, mounted.lift);
     nextTime = start + end + 8000;
-    animation = prepare(svg);
+    syncButton();
+    timer = window.setTimeout(syncButton, end + 8000);
     const step = (now: number) => {
-      if (now - start >= end || !enabled()) { stop(); return; }
-      animation?.draw(now - start);
+      const elapsed = now - start;
+      if (elapsed >= end || !enabled()) { stop(); return; }
+      draw(elapsed);
       frame = requestAnimationFrame(step);
     };
     step(start);
   };
-  const pet = (e: PointerEvent) => {
-    const now = performance.now();
-    if (e.pointerType !== "mouse" || e.buttons || now < nextTime || !enabled()) return reset();
-    const box = svg.getBoundingClientRect();
-    if (!box.width || !box.height) return reset();
-    const x = (e.clientX - box.left) * 400 / box.width;
-    const y = (e.clientY - box.top) * 310 / box.height;
-    if (x < 110 || x > 252 || y < 38 || y > 145) return reset();
-    if (!stroke || now - stroke.at > 1150) { stroke = { start:x, peak:x, at:now }; return; }
-    const dir = Math.sign(stroke.peak - stroke.start);
-    if (Math.abs(stroke.peak - stroke.start) < 38 || dir * (x - stroke.peak) > 0) stroke.peak = x;
-    else if (dir * (stroke.peak - x) > 33 && now - stroke.at >= 145) play(now);
-  };
-  hero.addEventListener("pointermove", pet, { passive: true });
-  hero.addEventListener("pointerdown", reset, { passive: true });
-  hero.addEventListener("pointerleave", reset);
-  media.addEventListener?.("change", stop);
+
+  button.addEventListener("pointerdown", down, {passive: true});
+  button.addEventListener("click", click);
+  document.addEventListener("pointermove", move, {capture: true, passive: true});
+  document.addEventListener("pointerup", move, {capture: true, passive: true});
+  document.addEventListener("pointercancel", cancel, true);
+  document.addEventListener("pointerdown", beginsOffButton, {capture: true, passive: true});
+  document.addEventListener("focusin", beginsOffButton, true);
+  document.addEventListener("visibilitychange", preferenceChanged);
+  window.addEventListener("scroll", stop, {capture: true, passive: true});
+  window.addEventListener("resize", stop);
   window.addEventListener("blur", stop);
-  document.addEventListener("visibilitychange", stop);
+  viewport?.addEventListener("scroll", stop, {passive: true});
+  viewport?.addEventListener("resize", stop);
+  motion.addEventListener?.("change", preferenceChanged);
+  const theme = new MutationObserver(preferenceChanged);
+  theme.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-ui-theme", "data-profile", "data-mascot"],
+  });
+  syncButton();
+
   return () => {
     stop();
-    hero.removeEventListener("pointermove", pet);
-    hero.removeEventListener("pointerdown", reset);
-    hero.removeEventListener("pointerleave", reset);
-    media.removeEventListener?.("change", stop);
+    theme.disconnect();
+    if (timer) clearTimeout(timer);
+    button.removeEventListener("pointerdown", down);
+    button.removeEventListener("click", click);
+    document.removeEventListener("pointermove", move, true);
+    document.removeEventListener("pointerup", move, true);
+    document.removeEventListener("pointercancel", cancel, true);
+    document.removeEventListener("pointerdown", beginsOffButton, true);
+    document.removeEventListener("focusin", beginsOffButton, true);
+    document.removeEventListener("visibilitychange", preferenceChanged);
+    window.removeEventListener("scroll", stop, true);
+    window.removeEventListener("resize", stop);
     window.removeEventListener("blur", stop);
-    document.removeEventListener("visibilitychange", stop);
+    viewport?.removeEventListener("scroll", stop);
+    viewport?.removeEventListener("resize", stop);
+    motion.removeEventListener?.("change", preferenceChanged);
   };
 }

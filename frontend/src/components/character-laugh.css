@@ -1,0 +1,46 @@
+/* The click hit area is the drawing, not the whole hero or its background. */
+.character-laugh-trigger {
+  position: absolute;
+  inset: 0;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+  pointer-events: none;
+}
+.character-laugh-target { pointer-events: none; }
+.character-laugh-target path {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: fill;
+  cursor: pointer;
+}
+.character-laugh-trigger[aria-disabled="true"] path { cursor: default; }
+.character-laugh-trigger:focus-visible path { stroke: var(--ui-accent-strong, #285c35); }
+:root:is([data-profile="sculpted"], [data-mascot="still"]) .character-laugh-trigger { display: none; }
+
+.character-profile[data-laugh-source] { visibility: hidden; }
+
+/* 21 sits above the sticky workbench bar (20), under dialogs (30+).
+   The overlay never participates in layout or in pointer/focus routing. */
+.character-laugh-overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 21;
+  contain: strict;
+}
+.character-laugh-overlay, .character-laugh-overlay * { pointer-events: none !important; }
+.character-laugh-mask, .character-laugh-canvas { position: absolute; overflow: hidden; }
+
+@media (forced-colors: active) {
+  .character-laugh-trigger:focus-visible path { stroke: Highlight; }
+}
+

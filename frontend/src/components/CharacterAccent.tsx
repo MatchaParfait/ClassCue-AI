@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { installCharacterLaugh } from "./characterLaugh";
 import { usePointerGaze } from "./usePointerGaze";
+import "./character-laugh.css";
 
 /** Decorative, code-native motifs. Hidden in the preserved square theme. */
 export function CharacterEye({ heading = false }: { heading?: boolean }) {
@@ -18,8 +19,9 @@ export function CharacterEye({ heading = false }: { heading?: boolean }) {
 
 export function CharacterAccent() {
   const profileRef = useRef<SVGSVGElement>(null);
+  const laughRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (profileRef.current) return installCharacterLaugh(profileRef.current);
+    if (profileRef.current && laughRef.current) return installCharacterLaugh(profileRef.current, laughRef.current);
   }, []);
   const eyeRef = useRef<SVGCircleElement>(null);
   const pupilRef = useRef<SVGCircleElement>(null);
@@ -36,8 +38,8 @@ export function CharacterAccent() {
     farPupil.style.transform = `translate(${(x * Math.cos(angle) + y * Math.sin(angle)) * .15}px, ${(-x * Math.sin(angle) + y * Math.cos(angle)) * .15}px)`;
   });
 
-  return <div className="character-art" aria-hidden="true">
-    <div className="character-art-fallback">
+  return <div className="character-art">
+    <div className="character-art-fallback" aria-hidden="true">
       <svg ref={profileRef} className="character-profile" viewBox="0 0 400 310" fill="none" focusable="false" aria-hidden="true">
         {/* The smaller, far eye sits behind the face and shares the near gaze. */}
         <g className="character-profile-far-eye" transform="rotate(15 39 95)">
@@ -50,5 +52,10 @@ export function CharacterAccent() {
         <circle className="character-profile-pupil" ref={pupilRef} cx="117" cy="82" r="14" fill="var(--character-ink)" />
       </svg>
     </div>
+    <button ref={laughRef} className="character-laugh-trigger" type="button" aria-label="让奶蛙笑一下">
+      <svg className="character-profile character-laugh-target" viewBox="0 0 400 310" focusable="false" aria-hidden="true">
+        <path d={silhouette} />
+      </svg>
+    </button>
   </div>;
 }
