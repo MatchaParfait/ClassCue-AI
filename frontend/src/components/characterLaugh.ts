@@ -32,6 +32,18 @@ const poses = [
 const limit = (n: number) => Math.max(0, Math.min(1, n));
 const end = poses[poses.length - 1][0];
 
+type Point = readonly [number, number];
+const between = (a: Point, b: Point, t: number): Point =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+// Split the old curve into two at its exact midpoint, then morph only its
+// controls. At rest/in the crouch this reconstructs the previous silhouette.
+function neckControls(start: Point, a: Point, b: Point, end: Point, target: Point[], amount: number) {
+  const pa = between(start, a, .5), ab = between(a, b, .5), be = between(b, end, .5);
+  const p2 = between(pa, ab, .5), p4 = between(ab, be, .5);
+  return [pa, p2, between(p2, p4, .5), p4, be].map((point, index) => between(point, target[index], amount));
+}
+
 function poseAt(ms: number) {
   const next = poses.findIndex(pose => pose[0] >= ms);
   if (next <= 0) return poses[0];
@@ -98,22 +110,40 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
     const r = angle * Math.PI / 180;
     const turn = `translate(${dx} ${dy}) rotate(${angle} 150 120)`;
     // Follow the head exactly near the face, but pin the base of the body.
-    const pt = (x: number, y: number, w = 1) => {
+    const pt = (x: number, y: number, w = 1): Point => {
       const u = x - 150, v = y - 120;
       return [x + w * (dx + u * (Math.cos(r) - 1) - v * Math.sin(r)),
-              y + w * (dy + u * Math.sin(r) + v * (Math.cos(r) - 1))].join(" ");
+              y + w * (dy + u * Math.sin(r) + v * (Math.cos(r) - 1))];
     };
     if (shut < 1) {
       for (const [pupil, copy] of pupils) copy.style.transform = getComputedStyle(pupil).transform;
     }
     const fold = limit((dip-10)/64), lean = limit(angle/33);
     const midX = 65.5 - 27*arms + 7*lean, midY = 223 - 26*arms + 53*fold;
+    const chin = pt(27, 139), occiput = pt(271, 122), shoulder = pt(327, 228, .37);
+    // Both sides pinch on the way up: the cheek rolls into the throat,
+    // and the nape widens into the shoulder. No separate seam or tube.
+    const pinch = limit((rise - .10) / .75) * limit(jump / 52);
+    const throat: Point = [chin[0] + 32 + 10 * lean, Math.min(midY - 29, Math.max(77, chin[1] + 144))];
+    const nape: Point = [Math.max(throat[0] + 115, occiput[0] - 74),
+      Math.min(shoulder[1] - 27, Math.max(throat[1] + 16, occiput[1] + 33))];
+    const [f1,f2,f3,f4,f5] = neckControls([midX, midY],
+      [67.5 - 19 * arms + 15 * lean, 195.25 - 34 * arms + 64 * fold],
+      pt(55.5 - 22 * arms, 168, .83), chin, [
+        [midX + 25, midY - 27], [throat[0], throat[1] + 37], throat,
+        [throat[0], throat[1] - 34], [chin[0] - 27, chin[1] + 64],
+      ], pinch);
+    const [b1,b2,b3,b4,b5] = neckControls(occiput, pt(291, 173, .71),
+      pt(303 + 18 * fold, 193, .57), shoulder, [
+        [occiput[0] - 5, occiput[1] + 28], [nape[0], nape[1] - 22], nape,
+        [nape[0], nape[1] + 31], [shoulder[0] + 3, shoulder[1] - 33],
+      ], pinch);
     body.setAttribute("d",`M${20-14*arms} 310 C${47.5-36*arms} ${279-5*arms} ${63.5-44*arms} ${250.75+28*fold} ${midX} ${midY}
-      C${67.5-19*arms+15*lean} ${195.25-34*arms+64*fold} ${pt(55.5-22*arms,168,.83)} ${pt(27,139)}
+      C${f1} ${f2} ${f3} C${f4} ${f5} ${chin}
       C${pt(38,125)} ${pt(35,104)} ${pt(45,76)}
       C${pt(75,18)} ${pt(135,16)} ${pt(164,23)}
-      C${pt(219,27)} ${pt(249,66)} ${pt(271,122)}
-      C${pt(291,173,.71)} ${pt(303+18*fold,193,.57)} ${pt(327,228,.37)}
+      C${pt(219,27)} ${pt(249,66)} ${occiput}
+      C${b1} ${b2} ${b3} C${b4} ${b5} ${shoulder}
       C${pt(353,267,.16)} 369 292 380 310Z`);
     // Hands rise from below the frame as the belly rounds out.
     const bellyRise = (1-arms)*190 + fold*38 - jump*.055;
@@ -132,8 +162,8 @@ function prepare(svg: SVGSVGElement, canvas: SVGSVGElement, headroom: number) {
       const d=near?
         `M${252+11*lean} ${shoulder-38} C308 ${shoulder-44} 340 ${elbow-42} 291 ${elbow}
          Q255 ${elbow+25} ${x+3} ${y+16} L${x+6} ${y-21} Q249 ${elbow-27} 242 ${shoulder-10}`:
-        `M${52+4*lean} ${shoulder-7} C-5 ${shoulder+14} -1 ${elbow+20} ${x-5} ${y+14}
-         L${x-3} ${y-17} Q35 ${elbow-14} 57 ${shoulder+14}`;
+        `M${52+4*lean+13*pinch} ${shoulder-7} C-5 ${shoulder+14} -1 ${elbow+20} ${x-5} ${y+14}
+         L${x-3} ${y-17} Q35 ${elbow-14} ${57+12*pinch} ${shoulder+14}`;
       arm.setAttribute("d",d);
       palm.setAttribute("transform",`translate(${x} ${y}) scale(${dir} 1) rotate(${near?-6-9*jaw:6-10*jaw})`);
     }
