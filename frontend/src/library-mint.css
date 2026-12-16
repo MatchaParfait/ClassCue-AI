@@ -42,7 +42,7 @@
   .library-card.folder-card.is-selected:not(.drop-folder,.drop-swap,.is-busy){
     background:linear-gradient(125deg,#fbfff3da,#daefcfb5),linear-gradient(20deg,#85cb7221,#b5e78a51);
   }
-  .library-inner>.library-processing>.library-selection-toolbar:has(input:is(:indeterminate,:checked)),.library-selection-dock {
+  :is(.library-inner,.folder-window-content)>.library-processing>.library-selection-toolbar:has(input:is(:indeterminate,:checked)),.library-selection-dock {
     -webkit-backdrop-filter:blur(19px) saturate(1.14);backdrop-filter:blur(19px) saturate(1.14);
     border:1px solid #ffffffe6;
     background:linear-gradient(116deg,#ffffffe0 0%,#fffdf49e 30%,#fffdf468 73%,#fffef9a8),linear-gradient(#fbfff158,#fefff454);

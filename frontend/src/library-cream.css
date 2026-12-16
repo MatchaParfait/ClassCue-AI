@@ -128,13 +128,13 @@
   .library-card.folder-card.is-selected,.library-card.video-card.is-selected {background:linear-gradient(135deg,#fffef9,var(--ui-accent-soft));border-color:var(--ui-accent);box-shadow:0 0 0 2px var(--ui-accent-strong),0 10px 20px #285c3517}
   .library-card:is(.video-card,.folder-card):is(.drop-folder,.drop-swap){border-color:var(--library-drop-border);box-shadow:var(--library-drop-ring)}
   .library-inner>.video-section-heading {margin-top:20px;min-height:42px}
-  .library-inner>.library-processing {margin-bottom:13px}
-  .library-inner>.library-processing>.library-selection-toolbar {
+  :is(.library-inner,.folder-window-content)>.library-processing {margin-bottom:13px}
+  :is(.library-inner,.folder-window-content)>.library-processing>.library-selection-toolbar {
     min-height:41px;padding:4px 7px 4px 7px;border:1px solid #fffef9;
     background:var(--cream-paper);border-radius:18px;box-shadow:var(--cream-floating);backdrop-filter:none;
   }
   .library-select-all {padding:5px 11px}
-  .library-inner>.library-processing>.library-selection-toolbar:has(input:indeterminate,input:checked){background:var(--ui-accent-soft);border-color:#bbcda8}
+  :is(.library-inner,.folder-window-content)>.library-processing>.library-selection-toolbar:has(input:indeterminate,input:checked){background:var(--ui-accent-soft);border-color:#bbcda8}
   .library-selection-toolbar .library-selection-process {padding-inline:13px;font-weight:600}
   .library-selection-toolbar .library-selection-process:enabled {background:var(--ui-accent-strong);border-color:var(--ui-accent-strong);color:var(--ui-surface)}
   .library-selection-dock {border-radius:26px;border-color:#fff;background:var(--ui-surface-raised);box-shadow:0 12px 40px #45391533,0 2px 4px #80661310}
@@ -157,6 +157,11 @@
   .library-card .video-watch-position {top:2.5px}
   .library-card :focus-visible {outline-color:var(--ui-accent-strong)}
   .folder-card-link:focus-visible::after {outline:2px solid var(--ui-accent-strong);outline-offset:3px;border-radius:14px}
+  /* Match the wide library card density without widening the modal or
+     overriding its narrower layouts. The modal still tops out at four. */
+  @media (min-width:1400px){
+    .folder-window-list.library-grid-list {grid-template-columns:repeat(4,minmax(0,1fr))}
+  }
   @media (min-width:880px){
     .library-inner>.video-section-heading {position:relative;z-index:2;width:max-content;pointer-events:none}
     .library-inner>.library-processing {margin-top:-53px}

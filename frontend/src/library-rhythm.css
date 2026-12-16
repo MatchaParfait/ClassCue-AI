@@ -123,7 +123,7 @@
   :is(.library-folder-select,.library-video-select,.library-select-all) input:is(:checked,:indeterminate)::after {opacity:1}
   .library-select-all input:indeterminate::after{clip-path:inset(41% 10% 40% round 3px)}
   .library-select-all {border-radius:13px;font-weight:630}
-  .library-inner>.library-processing>.library-selection-toolbar:has(input:is(:indeterminate,:checked)){
+  :is(.library-inner,.folder-window-content)>.library-processing>.library-selection-toolbar:has(input:is(:indeterminate,:checked)){
     background:linear-gradient(120deg,var(--ui-surface-raised),#e4f4db);border-color:#9ec48c;
     box-shadow:0 2px 3px #285c350f,inset 0 1px 0 #fff;
   }
@@ -244,10 +244,10 @@
       /* Stagger only the decorative traces of a bulk selection. */
       .library-card {--cc-origin:27px 26px;--cc-gap:0ms}
       .folder-card {--cc-origin:28px 50%}
-      .library-inner:has(>.library-processing .library-select-all input:checked) .library-card:nth-child(5n+2){--cc-gap:36ms}
-      .library-inner:has(>.library-processing .library-select-all input:checked) .library-card:nth-child(5n+3){--cc-gap:72ms}
-      .library-inner:has(>.library-processing .library-select-all input:checked) .library-card:nth-child(5n+4){--cc-gap:108ms}
-      .library-inner:has(>.library-processing .library-select-all input:checked) .library-card:nth-child(5n){--cc-gap:144ms}
+      :is(.library-inner,.folder-window-content):has(>.library-processing .library-select-all input:checked)>.library-list>.library-card:nth-child(5n+2){--cc-gap:36ms}
+      :is(.library-inner,.folder-window-content):has(>.library-processing .library-select-all input:checked)>.library-list>.library-card:nth-child(5n+3){--cc-gap:72ms}
+      :is(.library-inner,.folder-window-content):has(>.library-processing .library-select-all input:checked)>.library-list>.library-card:nth-child(5n+4){--cc-gap:108ms}
+      :is(.library-inner,.folder-window-content):has(>.library-processing .library-select-all input:checked)>.library-list>.library-card:nth-child(5n){--cc-gap:144ms}
       .library-card:is(.folder-card,.video-card).is-selected:not(.drop-before,.drop-after,.drop-swap,.drop-folder,.is-busy){
         animation:cc-rim .52s ease-out var(--cc-gap);
       }
