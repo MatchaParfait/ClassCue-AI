@@ -12,6 +12,7 @@ import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { AnimatePresence, AnimatedOverlay, AnimatedPopup, useIsPresent } from "./Motion";
 import { SearchFramePreview, type SearchPreviewTarget } from "./SearchFramePreview";
 import "../search.css";
+import "../search-cream.css";
 
 interface SearchFolder { id: number; name: string }
 const SearchContext = createContext<((folder?: SearchFolder) => void) | null>(null);
@@ -38,7 +39,7 @@ export function GlobalSearchButton() {
 export function FolderSubtitleSearchButton({ folderId, name }: { folderId: number; name: string }) {
   const open = useContext(SearchContext);
   if (!open) return null;
-  return <button type="button" className="secondary-button compact" aria-label="搜索文件夹字幕"
+  return <button type="button" className="secondary-button compact folder-subtitle-search" aria-label="搜索文件夹字幕"
     title={`搜索“${name}”及所有子文件夹的字幕`} onClick={() => open({ id: folderId, name })}>
     <Search size={16} aria-hidden="true" />搜索字幕
   </button>;
