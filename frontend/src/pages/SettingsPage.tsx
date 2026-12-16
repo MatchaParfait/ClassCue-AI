@@ -78,6 +78,7 @@ import { ApplicationDataSection } from "../components/ApplicationDataSection";
 import { CacheCleanupSection } from "../components/CacheCleanupSection";
 import { asrModelReadiness, asrStatusOptions } from "../hooks/useAsrStatus";
 import { useModalFocus } from "../hooks/useModalFocus";
+import "./asr-glass.css";
 
 const DEFAULT_AI: AiSettings = {
   provider: "deepseek",

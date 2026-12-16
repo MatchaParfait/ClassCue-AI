@@ -16,13 +16,13 @@ async function main() {
     ["whisper-large-v3", "Whisper large-v3", "whisper"],
   ].map(([id, name, engine]) => ({
     id, name, engine, downloaded: false, selected: false, cache_size_bytes: 120 * 1024 ** 2,
-    gpu_available: true, gpu_prepare_available: true, gpu_runtime_ready: true,
+    qwen_ready: true, cpu_runtime_ready: true, gpu_available: true, gpu_prepare_available: true, gpu_runtime_ready: true,
     inspection_status: "ready", active_job_id: null, active_job_kind: null,
     download_state: { status: "interrupted", retained_bytes: 120 * 1024 ** 2,
       completed_bytes: 100 * 1024 ** 2, partial_bytes: 20 * 1024 ** 2,
       temporary_files: 2, can_cleanup: true, current_file: "model.safetensors", device: "cpu" },
   }));
-  const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  const browser = await chromium.launch({ executablePath: process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const context = await browser.newContext({ viewport: { width: 1316, height: 949 } });
   const page = await context.newPage();
   let job = null, current = null, counter = 0, failCleanup = false;
@@ -73,20 +73,25 @@ async function main() {
       }, 300);
       return json({ job_id: id }, 202);
     }
+    if (url.pathname === "/api/updates") return json({ version: "0.0.0",
+      preferences: { auto_check: false, auto_download: false, show_announcements: false }, announcements: [] });
+    if (url.pathname === "/api/settings/recall-selection") return json({ library_id: "download-controls",
+      analysis_modes: ["medium_recall"], initialized: true, revision: 1 });
+    if (url.pathname === "/api/jobs/recent") return json(job ? [job] : []);
     if (url.pathname === "/api/jobs/paused") return json([]);
     if (url.pathname.startsWith("/api/jobs/")) return json(job);
-    if (url.pathname === "/api/settings/workspace" || url.pathname === "/api/settings/library") return json({
-      path: "E:/isolated/download-controls", library_id: "download-controls", workspace_id: "download-controls",
+    if (url.pathname === "/api/library/status") return json({
+      data_root: "E:/isolated/download-controls", library_id: "download-controls", workspace_id: "download-controls",
       database_path: "E:/isolated/download-controls/videos.db", processing: job?.status === "running",
-      active_job_id: job?.status === "running" ? job.id : null, video_count: 0,
+      active_job_id: job?.status === "running" ? job.id : null, video_count: 1,
     });
     if (req.method() !== "GET") throw new Error(`Unexpected write ${req.method()} ${url.pathname}`);
-    if (url.pathname === "/api/videos") return json([]);
+    if (url.pathname === "/api/videos") return json([{ id: 1, display_name: "合成验收视频", status: "uploaded" }]);
     if (url.pathname === "/api/batch/latest") return json(null);
     return json({});
   });
   try {
-    await page.goto("http://127.0.0.1:5175/settings?section=asr");
+    await page.goto(`${process.env.FRONTEND_URL || "http://127.0.0.1:5175"}/settings?section=asr`);
     await page.locator(".asr-model-option").first().waitFor();
     assert.equal(writes.length, 0, "initial recovery must not auto-resume");
     for (const model of models) {
@@ -135,7 +140,9 @@ async function main() {
       await card.getByRole("button", { name: "暂停下载", exact: true }).waitFor();
       model.download_state = null; model.downloaded = true;
       finish("completed", "completed");
-      await card.getByRole("button", { name: "准备模型", exact: true }).waitFor({ state: "visible" });
+      const ready = card.getByRole("button", { name: "模型已准备", exact: true });
+      await ready.waitFor();
+      assert.equal(await ready.isDisabled(), true, "ready models must not start duplicate downloads");
       await card.getByRole("button", { name: "继续下载", exact: true }).waitFor({ state: "detached" });
     }
     assert.deepEqual(errors, []);

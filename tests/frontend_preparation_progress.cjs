@@ -15,9 +15,9 @@ async function main() {
     ["whisper-turbo", "Whisper turbo", "whisper"],
     ["whisper-large-v3", "Whisper large-v3", "whisper"],
   ].map(([id, name, engine]) => ({ id, name, engine, selected: false, device: "cpu",
-    downloaded: false, cache_size_bytes: 0, gpu_available: true, gpu_runtime_ready: true,
+    downloaded: false, cache_size_bytes: 0, qwen_ready: true, cpu_runtime_ready: true, gpu_available: true, gpu_runtime_ready: true,
     gpu_prepare_available: true, inspection_status: "ready", active_job_id: null, active_job_kind: null }));
-  const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  const browser = await chromium.launch({ executablePath: process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const context = await browser.newContext({ viewport: { width: 1316, height: 949 } });
   const page = await context.newPage();
   const errors = [], writes = [];
@@ -39,7 +39,7 @@ async function main() {
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const json = (value, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
     if (url.pathname === "/api/library/status") return json({ data_root: "E:/isolated/model-progress", library_id: "model-progress",
-      database_path: "E:/isolated/model-progress/project.db", video_count: 0, processing: Boolean(job && job.status === "running"),
+      database_path: "E:/isolated/model-progress/project.db", video_count: 1, processing: Boolean(job && job.status === "running"),
       active_job_id: job?.status === "running" ? job.id : null });
     if (url.pathname === "/api/asr/models") return json(models);
     if (/\/api\/asr\/models\/[^/]+\/status$/.test(url.pathname)) return json(models.find((model) => model.id === url.pathname.split("/")[4]));
@@ -53,20 +53,26 @@ async function main() {
       current.active_job_id = job.id; current.active_job_kind = "preparing";
       return json({ job_id: job.id }, 202);
     }
+    if (url.pathname === "/api/updates") return json({ version: "0.0.0",
+      preferences: { auto_check: false, auto_download: false, show_announcements: false }, announcements: [] });
+    if (url.pathname === "/api/settings/recall-selection") return json({ library_id: "model-progress",
+      analysis_modes: ["medium_recall"], initialized: true, revision: 1 });
+    if (url.pathname === "/api/jobs/recent") return json(job ? [job] : []);
     if (url.pathname === "/api/jobs/paused") return json([]);
     if (url.pathname.startsWith("/api/jobs/")) return json(pollingFailure ? { detail: "temporary connection failure" } : job, pollingFailure ? 503 : 200);
     if (req.method() !== "GET") throw new Error(`Unexpected write ${req.method()} ${url.pathname}`);
-    if (url.pathname === "/api/videos") return json([]);
+    if (url.pathname === "/api/videos") return json([{ id: 1, display_name: "合成验收视频", status: "uploaded" }]);
     if (url.pathname === "/api/batch/latest") return json(null);
     return json({});
   });
   try {
-    await page.goto("http://127.0.0.1:5175/settings?section=asr");
+    await page.goto(`${process.env.FRONTEND_URL || "http://127.0.0.1:5175"}/settings?section=asr`);
     await page.locator(".asr-model-option").first().waitFor();
     for (const model of models) {
       const card = page.locator(`[data-model-id="${model.id}"]`);
       if (model.engine === "whisper") await page.locator(".asr-more-models").evaluate((node) => { node.open = true; });
-      await card.getByRole("button", { name: "准备模型", exact: true }).click();
+      const prepareLabel = ["dolphin", "paraformer"].includes(model.engine) ? "准备模型（CPU）" : "准备模型";
+      await card.getByRole("button", { name: prepareLabel, exact: true }).click();
       await card.getByText("安装运行环境 · 步骤 2/4").waitFor();
       assert.ok((await card.innerText()).includes("当前依赖：torch"));
       job.preparation = telemetry("metadata");
@@ -118,7 +124,9 @@ async function main() {
       current.downloaded = true; current.cache_size_bytes = 1000;
       current.active_job_id = null; current.active_job_kind = null;
       await card.getByRole("progressbar").waitFor({ state: "detached" });
-      assert.equal(await card.getByRole("button", { name: "准备模型", exact: true }).isEnabled(), true);
+      const ready = card.getByRole("button", { name: "模型已准备", exact: true });
+      await ready.waitFor();
+      assert.equal(await ready.isDisabled(), true, "ready models must not start duplicate downloads");
     }
     assert.equal(writes.length, 6);
     assert.deepEqual(errors, []);

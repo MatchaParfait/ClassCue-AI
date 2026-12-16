@@ -1,0 +1,200 @@
+/* Both first-run and ordinary ASR settings use this section. Do not restyle
+   the same progress components in task details, PPT, or cache settings. */
+:root[data-ui-theme="character"][data-trial="cream"] .settings-page .settings-section[data-onboarding="asr"] {
+  --asr-line: #706a3f2c;
+  --asr-yellow: linear-gradient(122deg, #fff065ae, #fde44ce8 76%, #fff37cbd);
+  --asr-green: linear-gradient(128deg, #b9ed9ea1, #85cb72bc);
+  --asr-ease: cubic-bezier(.2,.8,.27,1);
+
+  /* Live progress should not drag the neighbouring card's controls down. */
+  .asr-model-option:nth-child(odd):has(+ .asr-model-option :is(.model-preparation, .model-download-controls)),
+  .asr-model-option:nth-child(odd):has(.model-preparation, .model-download-controls) + .asr-model-option {
+    align-self: start;
+  }
+  .asr-model-option {
+    container: asr-card / inline-size;
+    padding: 16px 18px; border-radius: 21px; border-color: var(--asr-line);
+    background: linear-gradient(134deg, #ffffffcf, #fffdf491);
+    box-shadow: 0 6px 16px -10px #71541926;
+    &:not([data-selection-disabled]):hover { border-color: #6ba963; }
+    &.selected {
+      background: radial-gradient(ellipse at 95% 0, #a8e68269, transparent 53%),
+        linear-gradient(136deg, #f1ffebc7, #ffffffa1 68%, #e5fad2a6);
+      border-color: #4b9850; box-shadow: 0 9px 22px -13px #31763c5c;
+    }
+    &:not([data-selection-disabled]):active { box-shadow: 0 3px 8px #52884d14; }
+  }
+  .asr-model-main { min-height: 32px; gap: 10px; padding-right: 32px; position: relative; }
+  .asr-model-main strong { color: var(--character-ink); font-size: 17px; font-weight: 750; }
+  .asr-model-main input { width: 18px; height: 18px; }
+  .asr-selected-icon { position: absolute; right: 0; width: 22px; height: 22px; color: var(--ui-accent-strong); }
+  .asr-model-meta {
+    display: flex; flex-wrap: wrap; gap: 5px 20px; margin: 6px 0 0; padding: 0; border: 0;
+    font-variant-numeric: tabular-nums;
+    div { min-width: 0; justify-content: flex-start; }
+    dt { flex: none; }
+    dd { color: var(--ui-text); text-align: left; }
+    dd[role="status"] { color: var(--ui-accent-strong); }
+  }
+  .asr-model-option[data-selection-disabled] dd[role="status"] { color: var(--ui-muted); }
+  .asr-model-option:has(.model-preparation, .model-download-state) dd[role="status"] { color: #805306; }
+  .asr-model-option:has(.asr-check-error) dd[role="status"] { color: var(--ui-red); }
+  @container asr-card (width < 365px) {
+    .asr-model-option > .asr-model-actions:has(> .secondary-button + .secondary-button) .secondary-button { flex-basis: 46%; }
+  }
+  @container asr-card (width < 280px) {
+    .asr-model-option > .asr-model-actions:has(> .secondary-button + .secondary-button) .secondary-button { flex-basis: 100%; }
+  }
+  .asr-model-features { border-top: 1px solid var(--asr-line); margin-top: 12px; padding-top: 12px; }
+  .asr-model-traits { justify-content: space-between; }
+  .asr-feature-flag { border-radius: 10px; padding: 4px 9px; }
+  .asr-feature-flag.accuracy { background: var(--asr-green); }
+  .asr-feature-flag.speed { background: var(--asr-yellow); }
+  .asr-model-description { margin: 8px 0; line-height: 1.65; color: #454f40; }
+  .asr-model-comparison {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0;
+    > span { align-self: center; font-size: 12px; }
+    strong { font-size: 15px; font-weight: 680; text-wrap: balance; }
+  }
+  .qwen-hardware-warning, .firered-cpu-notice {
+    margin: 8px 0 0; padding: 9px 11px; border-radius: 13px; border: 0;
+    color: var(--ui-red); background: #fff0e5bf;
+  }
+  .firered-cpu-notice { color: #704805; background: #ffec875c; }
+  .asr-error, .field-error { overflow-wrap: anywhere; font-size: 12px; }
+
+  /* Keep the native radios and their shared keyboard focus group. */
+  .firered-device-controls { margin-top: 12px; }
+  .firered-device-selector legend { padding: 0; font-weight: 550; }
+  .firered-device-modes {
+    .asr-fixed-device, label {
+      min-height: 35px; border-radius: 12px; padding: 6px 12px;
+      border-color: var(--asr-line); color: #414e3c; background: #ffffff96;
+    }
+    .asr-fixed-device, .selected {
+      background: var(--asr-green); border-color: #67ae5661; color: var(--character-ink);
+    }
+    label:has(:disabled) { cursor: not-allowed; opacity: .64; }
+    label:has(:enabled):hover { border-color: #66a060; }
+    label:has(:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
+  }
+  .gpu-device-status { margin-top: 6px; }
+  .asr-model-actions {
+    padding-top: 14px; justify-content: flex-end;
+    .secondary-button { flex: 1 1 auto; min-height: 35px; gap: 6px; }
+    .secondary-button:enabled {
+      background: var(--asr-yellow); border-color: #e9c2185e; color: var(--character-ink); font-weight: 650;
+      &:hover { border-color: #ba991b; box-shadow: 0 4px 12px -6px #ce930e6b; }
+    }
+    .secondary-button:disabled { opacity: .66; color: #48523f; }
+    .danger-icon { background: #ffffff73; border-color: var(--asr-line); }
+    .danger-icon:enabled:hover { color: var(--ui-red); border-color: #bd656448; background: var(--ui-danger-soft); }
+  }
+  button:active:enabled { transform: none; }
+  :is(input, button, summary) { scroll-margin-top: calc(var(--app-header-height, 64px) + 24px); }
+
+  /* One surface for the live transfer and its controls, not a second card
+     inside the first. Width, text and accessible values stay job-driven. */
+  .model-preparation, .model-download-controls {
+    margin: 12px 0 0; padding: 12px 13px; min-width: 0; border: 0; border-radius: 15px;
+    background: linear-gradient(118deg, #fff5a883, #ffec7469); overflow-wrap: anywhere;
+    font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  /* Leave room for the usual file, speed, ETA and two lines of help even
+     between phases. Longer names, errors and narrow layouts can still grow. */
+  .asr-model-option > .asr-model-actions { min-height: 49px; }
+  .model-preparation, .model-download-controls {
+    --asr-stage-space: 13.25em;
+    --asr-control-space: 5em;
+  }
+  .model-preparation:has(+ .model-download-controls) {
+    min-height: var(--asr-stage-space); border-radius: 15px 15px 0 0; padding-bottom: 5px;
+  }
+  .model-download-controls:has(.model-download-state) {
+    min-height: calc(var(--asr-stage-space) + var(--asr-control-space)); align-content: center;
+  }
+  .model-preparation + .model-download-controls {
+    min-height: var(--asr-control-space);
+    display: flex; align-items: center; flex-wrap: wrap; margin-top: 0; padding-top: 5px; border-radius: 0 0 15px 15px;
+    .settings-hint { flex: 1 1 148px; }
+    .field-error { flex-basis: 100%; }
+  }
+  .model-preparation-heading { align-items: center; gap: 8px; }
+  .model-preparation-heading span { flex: none; color: var(--ui-accent-strong); font-size: 16px; font-weight: 800; }
+  .model-preparation-track {
+    height: 9px; margin-top: 7px; background: #5d63211a;
+    > span { background: linear-gradient(90deg, #a7de6b, var(--ui-accent) 55%, #459044); }
+  }
+  .model-preparation p, .model-preparation-metrics { margin-top: 5px; }
+  .model-preparation-metrics { flex-wrap: wrap; gap: 2px 6px; font-weight: 650; }
+  .model-download-controls {
+    grid-template-columns: minmax(0, 1fr); row-gap: 7px;
+    .asr-model-actions { padding-top: 2px; }
+    .secondary-button:enabled { background: #fffef6cc; border-color: var(--asr-line); }
+    .secondary-button:enabled:hover { background: #fff; border-color: #81734478; }
+    .secondary-button:has(.lucide-play):enabled {
+      background: var(--asr-green); border-color: #65a34f75;
+      &:hover { border-color: var(--ui-accent-strong); }
+    }
+    .secondary-button:has(.lucide-trash-2):enabled:hover { color: var(--ui-red); border-color: #af33416b; }
+  }
+  .model-download-controls .asr-model-actions .secondary-button { flex-basis: max-content; white-space: normal; }
+  .asr-more-models {
+    border-color: var(--asr-line); margin-top: 16px;
+    summary { padding-inline: 8px; font-size: 14px; }
+    summary small { font-size: 12px; font-weight: 550; }
+  }
+  .asr-selection-actions {
+    margin-top: 15px; padding: 10px; border: 1px solid var(--asr-line); border-radius: 18px;
+    &[data-sticky] {
+      background: #fffdf4ed; backdrop-filter: blur(12px);
+      box-shadow: 0 -6px 22px #77572412;
+    }
+  }
+  @media (max-width: 520px) {
+    .asr-model-option { padding: 12px; }
+    .asr-model-main strong { font-size: 15px; }
+    .asr-model-actions .secondary-button { padding-inline: 7px; }
+    .firered-device-modes label { padding-inline: 8px; gap: 4px; }
+    .asr-selection-actions { padding: 8px; gap: 5px; }
+    .asr-current-choice { text-align: center; flex-basis: 100%; }
+    .asr-more-models summary { padding-inline: 0; gap: 6px; }
+  }
+  @container asr-card (width < 225px) {
+    .firered-device-modes label { padding-inline: 6px; gap: 3px; }
+  }
+  @media (forced-colors: none) {
+    /* A one-shot voiceprint on the selected card. It never moves the input. */
+    .asr-model-option.selected .asr-model-traits::after {
+      content: ""; pointer-events: none; width: 51px; height: 24px;
+      background: linear-gradient(94deg, #60b462, var(--ui-accent) 50%, var(--ui-primary));
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 51 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-width='4' d='M3 11v2M10.5 7v10M18 2v20M25.5 9v6M33 5v14M40.5 8v8M48 11v2'/%3E%3C/svg%3E") center/contain no-repeat;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .asr-selected-icon, .firered-device-modes .selected > svg { animation: asr-choose .33s var(--asr-ease); }
+    .asr-model-option.selected .asr-model-traits::after { animation: asr-pulse .52s var(--asr-ease); }
+    .model-preparation, .model-download-state { animation: asr-reveal .24s var(--asr-ease); }
+    .firered-device-modes label { transition: border-color .16s, color .16s; }
+  }
+  @media (forced-colors: active) {
+    .asr-model-option.selected, .firered-device-modes .selected { border-color: Highlight; }
+    .firered-device-modes label:has(:disabled), .asr-model-actions .secondary-button:disabled { opacity: 1; color: GrayText; }
+    .model-preparation-track {
+      outline: 1px solid CanvasText;
+      > span { forced-color-adjust: none; background: Highlight; }
+    }
+  }
+}
+@keyframes asr-choose {
+  from { transform: scale(.76) rotate(-14deg); }
+  60% { transform: scale(1.12) rotate(4deg); }
+}
+@keyframes asr-pulse {
+  from { transform: scaleY(.28); }
+  38% { transform: scaleY(1.1); }
+  68% { transform: scaleY(.72); }
+}
+@keyframes asr-reveal {
+  from { opacity: .45; }
+}
