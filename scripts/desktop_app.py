@@ -434,7 +434,9 @@ def main(action="activate"):
             except Exception:
                 logger.exception("Tray unavailable; hiding the window is disabled")
             desktop_settings = preferences(PROJECT)
-            if not desktop_settings.get("shortcuts_installed") or desktop_settings.get("shortcut_app_name") != APP_NAME:
+            if (not desktop_settings.get("shortcuts_installed")
+                    or desktop_settings.get("shortcut_app_name") != APP_NAME
+                    or desktop_settings.get("shortcut_launcher") != "exe"):
                 try:
                     install_shortcuts(PROJECT)
                 except Exception:

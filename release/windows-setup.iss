@@ -32,11 +32,11 @@ Name: "chinesesimplified"; MessagesFile: "{#Messages}"
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{userdesktop}\ClassCue-AI"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\scripts\desktop_launcher.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
-Name: "{userprograms}\ClassCue-AI\ClassCue-AI"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\scripts\desktop_launcher.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
+Name: "{userdesktop}\ClassCue-AI"; Filename: "{app}\ClassCue-AI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
+Name: "{userprograms}\ClassCue-AI\ClassCue-AI"; Filename: "{app}\ClassCue-AI.exe"; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
 
 [Run]
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\scripts\desktop_launcher.vbs"""; WorkingDir: "{app}"; Description: "立即启动 ClassCue-AI"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ClassCue-AI.exe"; WorkingDir: "{app}"; Description: "立即启动 ClassCue-AI"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var

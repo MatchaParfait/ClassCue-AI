@@ -13,6 +13,7 @@ frontend/dist/
 !.env.sample
 !.env.template
 /data/
+/ClassCue-AI.exe
 projects/
 models/
 *.pyc

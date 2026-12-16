@@ -116,7 +116,7 @@ MCP 让 Agent 调用检索工具。配套的 Skill 告诉 Agent 怎样核对课�
 可以手动安装，也可以把「第一次使用」里的指令发给能操作本机的 Agent。
 
 1. 在 [最新版本](https://github.com/MatchaParfait/ClassCue-AI/releases/latest) 中下载 `ClassCue-AI-版本-Windows-x64-Setup.exe`。
-2. 运行安装器，选择一个空目录。安装器会创建桌面和开始菜单快捷方式。
+2. 运行安装器，选择一个空目录。安装器会创建桌面和开始菜单快捷方式。对快捷方式使用 Windows 的「打开文件所在的位置」可进入安装目录。
 3. 从安装完成页或快捷方式启动，等待首次准备完成。
 
 也可以下载 `ClassroomVideoStudy-版本-windows-x64.zip` 便携包，完整解压到独立目录，再双击 `启动课堂重点复习.cmd`。

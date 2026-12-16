@@ -15,7 +15,8 @@ if ($Hotkey -and $Hotkey -notmatch '^CTRL\+(ALT|SHIFT)\+[A-Z0-9]$') {
     throw "Unsupported keyboard shortcut."
 }
 $Shell = New-Object -ComObject WScript.Shell
-$Target = Join-Path $env:WINDIR "System32\wscript.exe"
+$Target = Join-Path $ProjectRoot "ClassCue-AI.exe"
+$LegacyTarget = Join-Path $env:WINDIR "System32\wscript.exe"
 $Programs = $Shell.SpecialFolders.Item("Programs")
 $Desktop = $Shell.SpecialFolders.Item("Desktop")
 $Menu = Join-Path $Programs $AppName
@@ -24,7 +25,8 @@ $Destinations = @(
     (Join-Path $Menu "$AppName.lnk")
 )
 function Test-OwnedShortcut($Shortcut) {
-    return $Shortcut.TargetPath -eq $Target -and $Shortcut.Arguments -eq "`"$Script`""
+    return ($Shortcut.TargetPath -eq $Target -and -not $Shortcut.Arguments) -or
+        ($Shortcut.TargetPath -eq $LegacyTarget -and $Shortcut.Arguments -eq "`"$Script`"")
 }
 foreach ($Destination in $Destinations) {
     if ((Test-Path -LiteralPath $Destination) -and
@@ -32,11 +34,12 @@ foreach ($Destination in $Destinations) {
         throw "An unrelated shortcut already uses this name."
     }
 }
+& (Join-Path $PSScriptRoot "prepare_desktop_entry.ps1") -ProjectRoot $ProjectRoot
 New-Item -ItemType Directory -Force -Path $Menu | Out-Null
 foreach ($Destination in $Destinations) {
     $Shortcut = $Shell.CreateShortcut($Destination)
     $Shortcut.TargetPath = $Target
-    $Shortcut.Arguments = "`"$Script`""
+    $Shortcut.Arguments = ""
     $Shortcut.WorkingDirectory = $ProjectRoot
     $Shortcut.IconLocation = "$Icon,0"
     $Shortcut.Description = $AppName

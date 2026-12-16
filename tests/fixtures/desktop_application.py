@@ -36,6 +36,7 @@ def main():
         )
     assert "SpecialFolders" not in shortcut_script
     (project / "scripts" / "install_desktop_shortcuts.ps1").write_text(shortcut_script, encoding="utf-8-sig")
+    shutil.copy2(ROOT / "scripts" / "prepare_desktop_entry.ps1", project / "scripts" / "prepare_desktop_entry.ps1")
     shutil.copy2(ROOT / "scripts" / "desktop_launcher.vbs", project / "scripts" / "desktop_launcher.vbs")
     subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",

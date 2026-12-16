@@ -34,6 +34,13 @@ def build_setup(root: Path, package: Path, compiler: Path, messages: Path, outpu
         payload = staging / "payload"
         with ZipFile(package) as archive:
             archive.extractall(payload)
+        # The ZIP keeps its existing update paths. Setup bundles the entry point
+        # so its shortcuts work before the first launch prepares the runtime.
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(payload / "scripts/prepare_desktop_entry.ps1"), "-ProjectRoot", str(payload)],
+            check=True,
+        )
         script = staging / "windows-setup.iss"
         script.write_text((root / "release/windows-setup.iss").read_text(encoding="utf-8"), encoding="utf-8-sig")
         subprocess.run(

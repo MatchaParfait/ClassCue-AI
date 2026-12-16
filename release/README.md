@@ -1,6 +1,6 @@
 # 发行与公告
 
-[发行工作流](../.github/workflows/release.yml)负责构建、签名和发布 Windows 安装包。[发行清单](../release_manifest.toml)列出包内源码和资源，前端由工作流构建后加入。
+[发行工作流](../.github/workflows/release.yml)负责构建、签名和发布 Windows 安装包。[发行清单](../release_manifest.toml)列出包内源码和资源，前端由工作流构建后加入。安装器从已校验的 ZIP 提取源码，并生成安装目录下供快捷方式使用的 `ClassCue-AI.exe`。便携版在创建快捷方式时生成同一个入口。
 
 ## 发布稳定版
 
