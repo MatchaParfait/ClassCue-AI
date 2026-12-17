@@ -45,8 +45,20 @@ module.exports = async ({ page, origin, output, requests, base }) => {
   await input().focus();
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "搜索文件夹范围");
+  // The browser has two mode buttons between Close and the folder prefix;
+  // the desktop bridge intentionally exposes only literal search.
+  const modeButtons = await page.locator(".global-search-mode button").allTextContents();
+  assert.deepEqual(modeButtons, await page.evaluate(() => Boolean(window.pywebview?.api)) ? [] : ["原文", "语义"]);
+  for (const label of [...modeButtons].reverse()) {
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), label);
+  }
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "关闭全局搜索");
+  for (const label of modeButtons) {
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), label);
+  }
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   assert.equal(await input().evaluate((node) => document.activeElement === node), true);

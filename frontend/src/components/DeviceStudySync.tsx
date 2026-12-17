@@ -27,7 +27,7 @@ export function DeviceStudySyncTask({ task, busy, execute }: {
 }) {
   const [choices, setChoices] = useState<Record<string, string>>({});
   const conflicts = task.preview?.conflicts ?? [];
-  return <article className="device-task">
+  return <article className="device-task" data-transfer-state={task.state}>
     <div className="device-task-heading"><strong>{task.name}</strong><span>{states[task.state] ?? task.state}</span></div>
     <p className="device-task-meta">{task.peer_name}{task.preview?.bootstrap ? " · 首次关联" : ""}</p>
     {task.error && <p className="device-note field-error" role="alert">{task.error}</p>}

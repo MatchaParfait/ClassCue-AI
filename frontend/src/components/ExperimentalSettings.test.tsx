@@ -22,6 +22,9 @@ function mount() {
 it("defaults off with full effects and persists enablement across remounts", () => {
   let view = mount();
   expect(view.host.textContent).toContain("默认关闭。");
+  expect(view.host.querySelector('[role="switch"]')?.getAttribute("aria-label")).toBe("启用字幕空间");
+  expect(view.host.textContent).toContain("语音转写（ASR）与考点分析（LLM）共用这个主题");
+  expect(view.host.textContent).not.toMatch(/实验|beta/i);
   expect(view.host.textContent).not.toContain("显示偏好保存在此浏览器");
   expect(view.host.textContent).not.toContain("不影响后台处理、字幕及考点数据");
   expect((view.host.querySelector('[role="switch"]') as HTMLInputElement).checked).toBe(false);

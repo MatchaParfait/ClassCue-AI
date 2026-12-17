@@ -1,0 +1,55 @@
+/* V4: only two details, no markup or event changes. Disabled independently. */
+:root[data-ui-theme="character"][data-trial="cream"]:not([data-rhythm="off"]):not([data-finish="pearl"]):not([data-round="off"]) {
+  .workbench:not([hidden]) .workbench-topbar:has(+ div:not([hidden]) > .library-page) .workbench-brand {
+    position:relative;isolation:isolate;border-radius:999px;
+    -webkit-backdrop-filter:blur(12px) saturate(1.12);
+    backdrop-filter:blur(12px) saturate(1.12);
+    color:var(--character-ink);
+    background:
+      radial-gradient(ellipse 76% 110% at 15% -17%,#ffffffe0,transparent 78%),
+      linear-gradient(122deg,transparent 12%,#ffffff54 31%,#ffffff16 32%,#ffffff61 38%,transparent 39%),
+      linear-gradient(108deg,#fde44c7d,#ffed858c 47%,#fde44cb0);
+    box-shadow:0 0 0 1px #e8c5349c,inset 0 1px 0 #fffdf4,0 2px 7px #825b140e;
+  }
+  .workbench:not([hidden]) .workbench-topbar:has(+ div:not([hidden]) > .library-page) .workbench-brand:is(:hover,:focus-visible){
+    box-shadow:0 0 0 1px #dab524c9,inset 0 1px 0 #fff,0 4px 12px #956d151c;
+  }
+  .workbench:not([hidden]) .workbench-topbar:has(+ div:not([hidden]) > .library-page) .workbench-brand:active {
+    box-shadow:0 0 0 1px #d3b736b0,inset 0 1px 0 #ffffffcf;
+  }
+  @media (forced-colors:none) {
+    .library-page {
+      /* The label is the entire glass disc. The input paints only its mark. */
+      .library-card.video-card .library-video-select,
+      .library-card.video-card .library-video-select:has(input:is(:enabled,:disabled):is(:checked,:indeterminate)),
+      .library-card.video-card .library-video-select:hover:not(:has(input:disabled)){
+        border-radius:50%;border:1px solid #ffffffce;
+        background:linear-gradient(136deg,#ffffffba 2%,#fffcf23b 46%,#effbe658);
+        box-shadow:none;
+      }
+      .library-card.video-card .library-video-select:has(input:enabled:checked){
+        background:linear-gradient(140deg,#ffffffd1 0%,#ffffff12 35%,#fffdf422 76%,#fffef9a8),linear-gradient(110deg,#eaffddbc,#f4ffe7a2);
+        border-color:#ffffffec;
+      }
+      .library-card.video-card .library-video-select input[type=checkbox]::before{content:none!important}
+      .library-card.video-card .library-video-select input[type=checkbox]{border-radius:50%;background:transparent;box-shadow:none}
+      .library-card.video-card .library-video-select input[type=checkbox]:checked::after{width:18px;height:18px;background:var(--cc-glass-ink)}
+      :is(.library-folder-select,.library-select-all) input[type=checkbox],
+      .library-card.folder-card>.library-folder-select {border-radius:50%}
+      :is(.library-folder-select,.library-select-all) input[type=checkbox]::before,
+      :is(.library-folder-select,.library-select-all) input[type=checkbox]:is(:checked,:indeterminate)::before {
+        border-radius:50%!important;
+        border:1px solid #56794da3;box-shadow:none;
+        background:linear-gradient(145deg,#ffffffbd,#fffef946);
+      }
+      :is(.library-folder-select,.library-select-all) input[type=checkbox]:is(:checked,:indeterminate)::before {
+        background:linear-gradient(145deg,#ffffffd2,#dcf2c778);border-color:#4e844eae
+      }
+      :is(.library-folder-select,.library-select-all) input[type=checkbox]:is(:checked,:indeterminate)::after {width:14px;height:14px}
+      @media(hover:hover) and (pointer:fine) {
+        .library-card.video-card .library-video-select:has(input:enabled:not(:checked)):hover{background:linear-gradient(135deg,#ffffffce,#f8fff284)}
+      }
+    }
+  }
+}
+

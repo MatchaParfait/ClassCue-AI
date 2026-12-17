@@ -8,11 +8,14 @@ const assert = require("node:assert/strict");
   const output = require("./artifacts.cjs").artifactDir("browser", "character");
   fs.mkdirSync(output, { recursive: true });
   const origin = process.env.FRONTEND_URL || "http://127.0.0.1:5175";
-  const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE
+    || (process.platform === "win32" ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : undefined), headless: true });
   let context;
   try {
     context = await browser.newContext({ viewport: { width: 1338, height: 1038 }, recordVideo: { dir: output, size: { width: 1338, height: 1038 } } });
     const page = await context.newPage();
+    // Preserve coverage of the original SVG when rendered art is unavailable.
+    await page.route("**/art/naiwa/*-idle.png", route => route.abort());
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(origin);
@@ -150,6 +153,7 @@ const assert = require("node:assert/strict");
 
     const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const mobile = await touch.newPage();
+    await mobile.route("**/art/naiwa/*-idle.png", route => route.abort());
     await mobile.goto(origin);
     await mobile.locator(".character-profile-eye").waitFor();
     await mobile.mouse.move(20, 20);
@@ -166,7 +170,7 @@ const assert = require("node:assert/strict");
     await mobile.waitForTimeout(400);
     await mobile.screenshot({ path: `${output}/library-390.png`, fullPage: true });
     await touch.close();
-    const result = { passed: true, output, left, right, farLeft, farRight, smallEyeChecks, checks: ["brand and section eyes follow pointer", "far eye follows in sync with subtle travel", "near eye tracks mouse within iris", "ignores touch", "all pupils reset for reduced motion", "route changes", "square theme preserved", "offscreen stops", "touch layout"] };
+    const result = { passed: true, mode: "SVG fallback", output, left, right, farLeft, farRight, smallEyeChecks, checks: ["brand and section eyes follow pointer", "far eye follows in sync with subtle travel", "near eye tracks mouse within iris", "ignores touch", "all pupils reset for reduced motion", "route changes", "square theme preserved", "offscreen stops", "touch layout"] };
     fs.writeFileSync(`${output}/checks.json`, JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result, null, 2));
   } finally {

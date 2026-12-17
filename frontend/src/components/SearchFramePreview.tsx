@@ -33,7 +33,10 @@ export function SearchFramePreview({ target, dialog, onDismiss }: {
       const row = anchor.getBoundingClientRect();
       const scroll = anchor.closest(".global-search-scroll")?.getBoundingClientRect();
       if (scroll && (row.bottom <= scroll.top || row.top >= scroll.bottom)) { onDismiss(); return; }
-      setPlacement(placeSearchPreview(row, dialogNode.getBoundingClientRect(), { width: innerWidth, height: innerHeight }));
+      const minSideWidth = parseFloat(getComputedStyle(dialogNode).getPropertyValue("--search-preview-min-side")) || undefined;
+      setPlacement(placeSearchPreview(row, dialogNode.getBoundingClientRect(),
+        { width: innerWidth, height: innerHeight },
+        { minSideWidth, controlsBottom: minSideWidth ? scroll?.top : undefined }));
     };
     const onScroll = () => {
       if (target.source === "pointer") onDismiss();

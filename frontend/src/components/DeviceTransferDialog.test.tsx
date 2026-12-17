@@ -78,3 +78,26 @@ it("lets the dialog keyboard handler close on Escape", async () => {
   await act(async () => document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("keeps a partial failure distinct from a successful send", async () => {
+  const task = { ...fixture.tasks[0], state: "completed",
+    results: [{ id: "result", name: "Synthetic video", state: "failed", message: "Storage full" }] };
+  vi.mocked(transferStatus).mockResolvedValue({ ...fixture, tasks: [task] });
+  await mount();
+  expect(document.querySelector(".device-task")?.getAttribute("data-transfer-state")).toBe("partial");
+  expect(document.querySelector(".device-task-heading span")?.textContent).toBe("部分完成");
+  expect(document.querySelector("summary")?.textContent).toContain("1 项失败");
+  expect(button("重新发送失败项")).toBeDefined();
+});
+
+it("keeps the final result disclosure in the modal Tab cycle", async () => {
+  const task = { ...fixture.tasks[0], state: "completed",
+    results: [{ id: "result", name: "Synthetic video", state: "imported", message: "OK" }] };
+  vi.mocked(transferStatus).mockResolvedValue({ ...fixture, tasks: [task] });
+  await mount();
+  expect(button("重新发送失败项")).toBeUndefined();
+  const close = document.querySelector<HTMLButtonElement>('[aria-label="关闭设备连接"]')!;
+  close.focus();
+  close.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+  expect(document.activeElement).toBe(document.querySelector("summary"));
+});

@@ -1,0 +1,48 @@
+:root[data-ui-theme="character"] .character-art.home-mascot-slot { background-image: none; }
+:root[data-ui-theme="character"] .character-profile.home-mascot-guide {
+  aspect-ratio: 400 / 310; overflow: hidden; overflow: clip; filter: none;
+}
+.home-mascot-portrait { position: absolute; aspect-ratio: 480 / 576; }
+.home-mascot-portrait canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; user-select: none;
+}
+.home-mascot-portrait[data-visible="false"] canvas { visibility: hidden; }
+.home-mascot-gaze-anchor { position: absolute; width: 1px; height: 1px; pointer-events: none; }
+.home-mascot-trigger {
+  position: absolute; display: block; appearance: none; padding: 0; border: 0;
+  background: transparent; color: inherit; cursor: pointer;
+  pointer-events: auto; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.home-mascot-trigger[aria-disabled="true"] { cursor: default; }
+.home-mascot-focus {
+  display: none; position: absolute; border-radius: 36% 38% 24% 24%;
+  outline: 2px solid var(--ui-accent-strong); outline-offset: -3px; pointer-events: none;
+}
+.home-mascot-trigger:focus-visible + .home-mascot-focus { display: block; }
+.home-mascot-status {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none;
+}
+/* Keep both glass-tint layers visible, but avoid recompositing the entire
+   library behind every video frame. CSS resumes at the same phase on cleanup. */
+.library-page:has(.home-mascot-slot:is([data-playback="loading"], [data-playback="playing"])) > .warm-atmosphere > span {
+  animation-play-state: paused;
+}
+/* Local viewport mask: no global overflow changes and no invisible hit area over the header. */
+.home-mascot-overlay {
+  position: fixed; display: block; inset: 0; z-index: 24; pointer-events: none;
+  overflow: hidden; visibility: hidden; user-select: none;
+}
+.home-mascot-overlay[data-visible="true"] { visibility: visible; }
+.home-mascot-movie { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.home-mascot-movie > :is(img, video) {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; pointer-events: none;
+}
+.home-mascot-overlay:not([data-video="true"]) video,
+.home-mascot-overlay[data-video="true"] img { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .home-mascot-trigger, .home-mascot-overlay { display: none !important; }
+}
+@media (forced-colors: active) { .home-mascot-focus { outline-color: Highlight; } }

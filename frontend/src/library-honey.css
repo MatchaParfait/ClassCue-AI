@@ -1,0 +1,37 @@
+/* Bright yellow glass for thumbnail checkboxes only. A single translucent
+   surface follows the outline of the original switch without an inner rim. */
+:root[data-ui-theme="character"][data-trial="cream"]:not([data-rhythm="off"]):not([data-finish="pearl"]):not([data-round="off"]):not([data-video-glass="off"]) .library-page {
+  @media (forced-colors:none) {
+    /* Match the earlier hover styles' specificity without moving the target. */
+    .library-card.video-card :is(.library-video-select,.library-video-select:has(input:enabled:not(:checked)):hover) {
+      --cc-honey-chip-sheen:linear-gradient(140deg,#fffeb9c0 0%,#fff6a650 26%,#ffed5708 54%,#fff29f33 100%);
+      --cc-honey-chip-tint:linear-gradient(114deg,color-mix(in srgb,var(--ui-primary) 81%,transparent),#ffe33dbf);
+      --cc-honey-chip-rim:#fff3a5e6;
+      border-radius:9px;
+      background:var(--cc-honey-chip-sheen),var(--cc-honey-chip-tint);
+      border:1px solid var(--cc-honey-chip-rim);
+      box-shadow:none;
+      -webkit-backdrop-filter:blur(6px) brightness(1.16) saturate(1.1);
+      backdrop-filter:blur(6px) brightness(1.16) saturate(1.1);
+      &:has(input:is(:checked,:indeterminate)) {
+        --cc-honey-chip-tint:linear-gradient(112deg,#ffef92db,#ffe13bcf 84%,#ffe258d6);
+        --cc-honey-chip-rim:#fff5b9f2;
+        &::before {border-radius:9px;border-color:#ffe455d1}
+      }
+      @media (hover:hover) and (pointer:fine) {
+        &:has(input:enabled):hover {
+          --cc-honey-chip-sheen:linear-gradient(140deg,#fffec6d0 0%,#fff5a66b 28%,#ffe35212 52%,#fff39f59 100%);
+          --cc-honey-chip-rim:#fff6bdef;
+        }
+      }
+      &:has(input:enabled):active {
+        --cc-honey-chip-sheen:linear-gradient(140deg,#fff5a48c 0%,#fff39829 45%,#fde44c3d 100%);
+      }
+    }
+    .library-card.video-card .library-video-select input[type="checkbox"] {
+      border-radius:7px;
+      &::before {content:none}
+    }
+  }
+}
+

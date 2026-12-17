@@ -1,3 +1,4 @@
+import './asr-presentation.css';
 import { SubtitleScene } from './scenes/scene.js';
 import { Timeline, mapMarkers, smooth, TIMES, WALL_TIME } from './scenes/core.js';
 import { TaskAurora } from './aurora.js';
@@ -15,7 +16,7 @@ const stationary = new Set(['waiting', 'paused', 'failed', 'stopped']);
 export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onReady, onEvidence, analysisQuality = 'low', analysisVariant = 'gravity', analysisPlaybackRate = 1 }) {
   let disposed = false, loading = false, frame = 0, last = 0, ready = false;
   let requested = null, loadedText = null, loadedMarkers = null, mappings = [];
-  let reduced = false, focus = null, lastDraw = 0, slow = 0;
+  let reduced = false, focus = null, slow = 0;
   let lastEvidence = '';
   const timeline = new Timeline();
   const highlights = new CharacterHighlights({ wave: analysisQuality === 'high' });
@@ -68,16 +69,12 @@ export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onR
   function tick(now) {
     frame = 0;
     if (disposed || document.hidden || !ready) return;
-    const interval = 1000 / (gravityEnabled && ['analyzing', 'completed'].includes(requested.phase) ? 60 : 30);
-    // Preserve the fractional frame remainder. Resetting the budget to each
-    // actual draw quantized a 30 Hz target to irregular 33/50 ms on 60 Hz screens.
-    if (lastDraw && (animate() || journeyAnimating() || scene.live?.pending || view.pending)
-      && now - lastDraw < interval - .75) { invalidate(); return; }
+    // Draw at the display's cadence whenever the scene is active. Budget visual
+    // detail below instead of discarding callbacks, including in the light mode.
     const elapsed = last ? Math.max(0, (now - last) / 1000) : 0;
     const dt = Math.min(elapsed, .1);
     const motionDt = dt * (['analyzing', 'completed'].includes(requested.phase) ? playbackRate : 1);
     last = now;
-    lastDraw = lastDraw ? Math.min(now, lastDraw + Math.max(1, Math.floor((now - lastDraw + .75) / interval)) * interval) : now;
     try {
       if (animate()) timeline.advance(motionDt, []);
       if (entrance && !requested.paused) entranceElapsed = Math.min(1.05, entranceElapsed + elapsed);
@@ -104,8 +101,9 @@ export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onR
       scene.asrPresence = 1 - preparing;
       if (preparing > 0) scene.entranceScale = 1;
       aurora.update(timeline.ambientTime, scene.camera.aspect, reduced,
-        smooth((timeline.time - TIMES.build) / TIMES.morph), scene.degraded, analysisQuality === 'high' && !scene.particleFailure);
+        smooth((timeline.time - TIMES.build) / TIMES.morph), scene.degraded, analysisQuality === 'high' && !scene.particleFailure, scene.asrPresence);
       stage?.update(timeline.ambientTime, { active: asrActive, reduced,
+        subtitles: loadedText, flowClock: timeline.flowTime, degraded: scene.degraded,
         records: scene.records, positionOf: record => scene.positionOf(record), presence: 1 - preparing });
       scene.render(scene.live || loadedText?.length ? timeline.time : Math.min(timeline.time, TIMES.space), hits, reduced,
         requested.phase === 'completed' ? Math.max(WALL_TIME, highlights.endAt) : Infinity,
@@ -211,7 +209,7 @@ export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onR
     }
   }
   function visibility() {
-    cancelAnimationFrame(frame); frame = 0; last = lastDraw = 0;
+    cancelAnimationFrame(frame); frame = 0; last = 0;
     if (document.hidden) { view.suspend(); scene.particlePointer = null; handoff.finish(); }
     if (!document.hidden) invalidate();
   }
@@ -234,7 +232,7 @@ export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onR
       stage?.enqueue(incoming);
       handoff.observe(snapshot, presentedPhase, () => scene.captureFrame?.() ?? false);
       if (!requested || requested.phase !== snapshot.phase || requested.paused !== snapshot.paused || reduced !== snapshot.reduced) {
-        last = lastDraw = 0;
+        last = 0;
       }
       requested = snapshot; reduced = snapshot.reduced;
       view.setReduced(reduced);

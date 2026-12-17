@@ -1,0 +1,311 @@
+/* The dialog is portalled to body. Keep the trial inside that portal, not the library. */
+:root[data-ui-theme="character"][data-trial="cream"] .device-transfer-backdrop {
+  --device-lip: inset 0 1px 1px #fffD, 0 2px 6px #5e4c120d;
+  --device-line: #88732d30;
+  --device-glass: linear-gradient(145deg, #fff9, #fff3 53%), #fffef76e;
+  --device-honey: linear-gradient(150deg, #fff7 2%, transparent 52%), #fde44cde;
+  --device-mint: linear-gradient(150deg, #fff7, transparent 58%), #85cb725e;
+  --device-gutter: clamp(14px, calc(50dvh - 408px), 28dvh);
+  /* Anchor the header: showing a pairing code or receiving a result should not recenter the dialog. */
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  padding: var(--device-gutter) 16px 12px;
+  background: #1522154d;
+  backdrop-filter: blur(5px);
+
+  .device-transfer-dialog {
+    width: min(790px, 100%);
+    max-height: min(920px, calc(100dvh - var(--device-gutter) - 12px));
+    min-width: 0;
+    border-radius: 28px;
+    border-color: #fffffff0;
+    background:
+      radial-gradient(ellipse 64% 340px at 96% -4%, #fde44cd9, transparent 77%),
+      radial-gradient(ellipse 56% 320px at 0 100%, #85cb7252, transparent 74%),
+      linear-gradient(145deg, #fff8cbba, #fffdf4be 48%, #fff4ada3),
+      #fffdf4dc;
+    box-shadow: inset 0 1px 1px #fff, 0 26px 84px #1c240f42, 0 4px 16px #37361418;
+  }
+  .device-transfer-heading {
+    position: relative;
+    flex: none;
+    gap: 14px;
+    padding: 19px 24px 17px;
+    border: 0;
+  }
+  .device-transfer-heading > svg {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    padding: 11px;
+    border-radius: 16px;
+    background: var(--device-honey);
+    color: var(--character-ink);
+    box-shadow: var(--device-lip);
+  }
+  .device-transfer-heading h2 { color: var(--character-ink); font-size: 22px; font-weight: 780; }
+  .device-transfer-heading p { margin-top: 1px; font-size: 13px; }
+  .device-transfer-content {
+    min-height: 0;
+    padding: 1px 18px 18px;
+    scroll-padding-block: 12px;
+  }
+  .device-transfer-content > section {
+    padding: 13px 18px;
+    border: 1px solid #fffC;
+    border-radius: 20px;
+    background: var(--device-glass);
+    box-shadow: var(--device-lip);
+  }
+  .device-transfer-content > section + section { margin-top: 10px; }
+  .device-section-title { gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .device-section-title > svg { color: var(--ui-accent-strong); }
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 720;
+    color: var(--character-ink);
+  }
+  h3::before {
+    content: "";
+    width: 9px;
+    height: 9px;
+    margin-left: 3px;
+    border-radius: 50%;
+    background: var(--ui-accent-strong);
+    box-shadow: 0 0 0 3px #85cb7294;
+  }
+  .device-note { margin: 6px 0 0; }
+  .device-connection-row, .device-send-row, .device-pairing { gap: 10px; }
+  .device-send-row > .device-note { margin: 0 auto 0 0; }
+  .device-connection-row select, .device-send-row select {
+    min-height: 40px;
+    border: 1px solid #747e5d66;
+    border-radius: 13px;
+    background-color: #ffffffab;
+    font-size: 14px;
+    font-weight: 520;
+    text-overflow: ellipsis;
+  }
+  .device-paired, .device-task-heading > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: var(--device-mint);
+    color: var(--ui-accent-strong);
+    font-weight: 640;
+  }
+  .device-pairing {
+    margin-top: 10px;
+    padding: 11px 14px;
+    border-radius: 15px;
+    background: linear-gradient(112deg, #fde44c58, #fff5c7bd);
+    overflow-wrap: anywhere;
+  }
+  .device-pairing output {
+    font-size: 25px;
+    font-weight: 730;
+    line-height: 1.4;
+    letter-spacing: .14em;
+    color: var(--character-ink);
+  }
+  button {
+    min-height: 36px;
+    padding-inline: 12px;
+    font-weight: 580;
+    gap: 6px;
+    font-size: 13px;
+    transform: none;
+  }
+  button:disabled { opacity: .62; box-shadow: none; }
+  .text-button { color: var(--ui-accent-strong); }
+  .secondary-button, .icon-button, .primary-button {
+    min-height: 40px;
+    padding-inline: 16px;
+    background: var(--device-glass);
+    color: var(--character-ink);
+    box-shadow: var(--device-lip);
+    border-color: var(--device-line);
+  }
+  .icon-button { min-width: 40px; padding: 6px; }
+  .primary-button, .device-pairing .secondary-button {
+    font-weight: 700;
+    background: var(--device-honey);
+    border-color: #debb426e;
+  }
+  .primary-button:disabled, .device-pairing .secondary-button:disabled {
+    color: var(--ui-muted);
+    background: #eee9ce99;
+    border-color: var(--device-line);
+  }
+  :is(button, select, summary):focus-visible { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
+  .device-task {
+    padding: 11px 0 0;
+    margin-top: 12px;
+    border-top: 1px solid var(--device-line);
+  }
+  .device-tasks > .device-task:first-of-type { border: 0; padding: 0; }
+  .device-task-heading { align-items: center; }
+  .device-task-heading strong { font-weight: 670; }
+  .device-task-heading > span {
+    overflow-wrap: anywhere;
+    color: var(--ui-muted);
+    background: var(--ui-surface-soft);
+  }
+  [data-transfer-state="completed"] .device-task-heading > span,
+  [data-transfer-state="sending"] .device-task-heading > span {
+    color: var(--ui-accent-strong);
+    background: var(--device-mint);
+  }
+  [data-transfer-state="awaiting_confirmation"] .device-task-heading > span {
+    color: var(--character-ink);
+    background: var(--device-honey);
+  }
+  .device-task:is([data-transfer-state="partial"], [data-transfer-state="failed"], [data-transfer-state="rejected"]) .device-task-heading > span,
+  .device-note.field-error, .device-tasks .device-task > .device-note {
+    color: var(--ui-red);
+    background: var(--ui-danger-soft);
+  }
+  .device-note.field-error, .device-tasks .device-task > .device-note { padding: 7px 12px; border-radius: 12px; }
+  .device-task-meta { margin: 3px 0 0; }
+  .device-task progress { display: block; margin-top: 10px; height: 9px; border-radius: 999px; }
+  .device-task progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: linear-gradient(90deg, #85cb72, #65b660);
+  }
+  .device-task progress::-moz-progress-bar { background: var(--ui-accent); }
+  .device-task-actions { flex-wrap: wrap; gap: 6px; }
+  .device-results summary { padding-block: 6px; color: var(--ui-accent-strong); font-size: 13px; }
+  .device-results:has(.field-error) summary { color: var(--ui-red); }
+  .device-results p { margin-top: 6px; }
+  .device-sync-conflict { padding-block: 8px 0; border-color: var(--device-line); }
+  .device-sync-conflict legend { font-size: 14px; }
+  .device-sync-versions { gap: 10px; }
+  .device-sync-versions label {
+    padding: 12px 14px;
+    background: #fff9;
+    border-radius: 15px;
+    border: 1px solid #747e5d4d;
+    transition: border-color .16s, background-color .16s;
+    overflow-wrap: anywhere;
+  }
+  .device-sync-versions label > span { position: relative; color: var(--character-ink); font-weight: 680; }
+  .device-sync-versions input { width: 17px; height: 17px; flex: none; margin: 0; accent-color: var(--ui-accent-strong); }
+  .device-sync-versions label:has(:checked) { border-color: #9e801c; background-color: #fde44c63; }
+  .device-sync-versions label:has(:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
+  .device-sync-versions dl { font-size: 13px; margin: 8px 0 0; }
+  .device-sync-versions dl > div { display: grid; grid-template-columns: 4.25em minmax(0, 1fr); gap: 6px; margin-top: 4px; }
+  .device-sync-versions dd { margin: 0; }
+
+  @media (min-width: 701px) and (min-height: 550px) {
+    .device-transfer-heading::before {
+      content: "";
+      position: absolute;
+      width: 204px;
+      height: 62px;
+      right: 100px;
+      top: calc(50% - 31px);
+      background: url("./assets/device-link.svg") no-repeat center / contain;
+      pointer-events: none;
+    }
+    .device-transfer-heading > div { padding-right: 250px; }
+  }
+  @media (min-width: 760px) {
+    .device-connection, .device-send-section {
+      display: grid;
+      grid-template-columns: 180px minmax(0, 1fr);
+      align-items: center;
+      column-gap: 12px;
+    }
+    :is(.device-connection, .device-send-section) .device-section-title { margin-bottom: 0; }
+    .device-send-section .device-section-title > svg { margin-right: 14px; }
+    .device-connection > :is(.device-pairing, .device-note) { grid-column: 1 / -1; }
+  }
+  @media (hover: hover) {
+    .text-button:hover:not(:disabled), .secondary-button:hover:not(:disabled), .icon-button:hover:not(:disabled) {
+      background: var(--device-mint);
+      color: var(--character-ink);
+    }
+    .primary-button:hover:not(:disabled), .device-pairing .secondary-button:hover:not(:disabled) {
+      background-color: var(--ui-primary);
+      box-shadow: var(--device-lip), 0 4px 14px #e3bb173b;
+    }
+    select:not(:disabled):hover, .device-sync-versions label:not(:has(:disabled)):hover { border-color: var(--ui-accent-strong); }
+  }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .device-paired > svg { animation: device-mark .33s var(--ui-ease); }
+    .device-sync-versions label:has(:checked) > span::before {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      left: 0;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      border: 1px solid var(--ui-accent-strong);
+      animation: device-choice .32s var(--ui-ease) both;
+    }
+    .device-pairing output, .device-task-heading > span { animation: device-lit .32s var(--ui-ease); }
+    button > svg:not(.spin) { transition: scale var(--ui-fast) var(--ui-ease); }
+    button:active:not(:disabled) > svg:not(.spin) { scale: .82; }
+    @media (min-width: 701px) and (min-height: 550px) {
+      &:has(.device-paired) .device-transfer-heading::after {
+        content: "";
+        position: absolute;
+        right: 304px;
+        top: calc(50% - 31px);
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--ui-accent-strong);
+        box-shadow: 0 0 0 4px #fff8;
+        pointer-events: none;
+        offset-path: path("M51 36C87 45 86 10 120 21S138 40 163 31");
+        animation: device-bridge .8s var(--ui-ease) both;
+      }
+    }
+  }
+  @media (max-width: 600px), (max-height: 550px) {
+    --device-gutter: 10px;
+    padding-inline: 10px;
+    .device-transfer-heading { padding: 12px 14px; gap: 10px; }
+    .device-transfer-heading > svg { width: 36px; height: 36px; padding: 8px; border-radius: 13px; }
+    .device-transfer-heading h2 { font-size: 18px; }
+    .device-transfer-heading p { font-size: 12px; }
+    .device-transfer-content { padding: 1px 10px 10px; }
+    .device-transfer-content > section { padding: 12px; border-radius: 17px; }
+    .device-connection-row { flex-wrap: wrap; gap: 6px; }
+    .device-connection-row:has(.device-paired) select { flex-basis: 100%; max-width: 100%; }
+    .device-paired { margin-right: auto; }
+    .device-pairing { padding: 10px; }
+    .device-pairing output { font-size: 22px; }
+    .device-pairing button { flex-basis: 100%; }
+    .device-task-heading { flex-wrap: wrap; gap: 6px; }
+    .device-sync-versions label { padding: 10px; }
+  }
+  @media (max-width: 400px) {
+    .device-pairing > div { flex-basis: 100%; }
+  }
+  @media (pointer: coarse) {
+    .device-transfer-dialog :is(button, select), .device-results summary { min-height: 44px; }
+    .icon-button { min-width: 44px; }
+  }
+  @media (forced-colors: active) {
+    backdrop-filter: none;
+    .device-transfer-dialog, .device-transfer-content > section, .device-task progress { border: 1px solid CanvasText; }
+    .device-transfer-dialog { background: Canvas; }
+    .device-transfer-dialog button:disabled { opacity: 1; color: GrayText; }
+    .device-task progress, .device-sync-versions input { appearance: auto; }
+    .device-sync-versions label:has(:checked) { border-color: Highlight; }
+    .device-transfer-heading::before, h3::before { display: none; }
+  }
+}
+@keyframes device-choice { from { opacity: .65; scale: 1; } to { opacity: 0; scale: 1.8; } }
+@keyframes device-mark { from { scale: .78; } 60% { scale: 1.12; } to { scale: 1; } }
+@keyframes device-lit { from { opacity: .75; } to { opacity: 1; } }
+@keyframes device-bridge { from { opacity: 0; offset-distance: 0%; } 20%, 75% { opacity: 1; } to { opacity: 0; offset-distance: 100%; } }

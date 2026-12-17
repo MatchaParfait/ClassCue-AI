@@ -193,7 +193,7 @@ it('never advances ASR or invents results on a demo timer', async () => {
   expect(scene.render.mock.lastCall[0]).toBe(4);
   expect(scene.render.mock.lastCall[1].size).toBe(0);
   expect(scene.uniqueShown).toBe(0);
-  expect(scene.render.mock.calls.length).toBeLessThan(760);
+  expect(scene.load).toHaveBeenCalledTimes(1);
 });
 it('completion bypasses the intro and stops rendering after highlights settle', async () => {
   controller.update({ subtitles: text, markers, phase: 'completed', reduced: false });
@@ -407,14 +407,43 @@ it('synchronizes evidence feedback once per phase, clears it, and accepts repeat
   expect(onEvidence).toHaveBeenCalledTimes(calls); expect(options.onError).not.toHaveBeenCalled();
 });
 
-it('renders high-quality analysis at display cadence and keeps its clock moving across polling', async () => {
+it.each([
+  ['preparing', 'high', 'nailong', 60],
+  ['transcribing', 'high', 'nailong', 60],
+  ['transcribing', 'low', 'gravity', 60],
+  ['analyzing', 'low', 'gravity', 60],
+  ['analyzing', 'high', 'particle', 60],
+  ['analyzing', 'high', 'gravity', 60],
+  ['analyzing', 'high', 'gravity', 120],
+])('draws %s with %s / %s on each available %i Hz frame', async (phase, analysisQuality, analysisVariant, hz) => {
+  controller.dispose();
+  let nextFrame, ticket = 0;
+  vi.stubGlobal('requestAnimationFrame', fn => {
+    expect(nextFrame).toBeUndefined();
+    nextFrame = fn;
+    return ++ticket;
+  });
+  vi.stubGlobal('cancelAnimationFrame', () => { nextFrame = undefined; });
+  controller = createTaskSpace(canvas, { ...options, analysisQuality, analysisVariant });
+  controller.update({ subtitles: phase === 'preparing' ? [] : text, markers: [], phase, reduced: false });
+  await advance(0);
+  const scene = shared.instances.at(-1);
+  for (let i = 0; i <= hz; i++) {
+    const tick = nextFrame; nextFrame = undefined;
+    expect(tick).toBeTypeOf('function');
+    tick(100 + i * 1000 / hz);
+    expect(scene.render).toHaveBeenCalledTimes(i + 1);
+    expect(scene.render.mock.lastCall[4]).toBeCloseTo(i / hz, 7);
+  }
+  expect(canvas.dataset.frames).toBe(String(hz + 1));
+  expect(options.onError).not.toHaveBeenCalled();
+});
+
+it('keeps the high-quality analysis clock moving across polling', async () => {
   controller.dispose(); controller = createTaskSpace(canvas, { ...options, analysisQuality: 'high' });
   const snapshot = { subtitles: text, markers: [], phase: 'analyzing', reduced: false };
   controller.update(snapshot); await advance(1000);
-  const scene = shared.instances.at(-1), start = scene.render.mock.calls.length;
-  await advance(1000);
-  expect(scene.render.mock.calls.length - start).toBeGreaterThanOrEqual(58);
-  expect(scene.render.mock.calls.length - start).toBeLessThanOrEqual(64);
+  const scene = shared.instances.at(-1);
   const previousClock = scene.render.mock.lastCall[4];
   controller.update({ ...snapshot, markers: [] }); await advance(16);
   expect(scene.render.mock.lastCall[4]).toBeGreaterThan(previousClock);

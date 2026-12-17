@@ -43,3 +43,22 @@ it("bounds decorative nodes and stagger while retaining the complete original te
 it("does not emit particles for blank characters", () => {
   render("字 空"); expect(glyphs()[1].dataset.ink).toBe("false");
 });
+
+it("launches only bounded new ASR words and never replays the archive", () => {
+  const words = "递归与复杂度 O(n log n)";
+  const active = (text: string, state: "active" | "settled" = "active") =>
+    act(() => root.render(<SubtitleReveal text={text} state={state} fromOrbit />));
+  const orbit = () => host.querySelector(".task-space-subtitle-ink[data-orbit]");
+  active(words);
+  expect(orbit()).toBeTruthy();
+  const original = glyphs()[0];
+  expect(original.style.getPropertyValue("--asr-x")).toBe("0px");
+  active(words, "settled");
+  expect(glyphs()[0]).toBe(original);
+  expect(orbit()).toBeNull();
+  active("字".repeat(43));
+  expect(orbit()).toBeNull();
+  expect(host.querySelector(".task-space-accessible-text")?.textContent).toBe("字".repeat(43));
+  render(words);
+  expect(orbit()).toBeNull();
+});

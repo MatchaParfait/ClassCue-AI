@@ -20,7 +20,7 @@ async function main() {
     { ...common, id: "dolphin-small-cn", name: "Dolphin 中文 small（CTC）", engine: "dolphin", device: "cpu" },
   ];
   const writes = [], errors = [];
-  const browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  const browser = await chromium.launch({ executablePath: process.env.EDGE_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   const context = await browser.newContext({ viewport: { width: 1338, height: 1038 } });
   const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
@@ -68,7 +68,7 @@ async function main() {
     if (url.pathname === "/api/videos") return json([{
       id: 1, display_name: "合成验收视频", filename: "synthetic.mp4", status: "uploaded",
       video_path: "E:/fixture/library/synthetic.mp4", duration_ms: 1000, has_transcript: false }]);
-    if (url.pathname === "/api/jobs/paused") return json([]);
+    if (["/api/jobs/paused", "/api/jobs/recent"].includes(url.pathname)) return json([]);
     if (url.pathname === "/api/batch/latest") return json(null);
     return json({});
   });
@@ -90,7 +90,8 @@ async function main() {
     assert.ok((await card("fireredasr2-aed").innerText()).includes("约 200 秒"));
     assert.ok((await card("paraformer-large-cpu").innerText()).includes("GPU 约 40 秒 · CPU 约 60 秒"));
     assert.ok((await card("dolphin-small-cn").innerText()).includes("GPU 约 50 秒 · CPU 约 75 秒"));
-    assert.equal(await card("fireredasr2-aed").locator('input[value="cpu"]').count(), 0);
+    assert.equal(await card("fireredasr2-aed").locator('input[value="gpu"]').isChecked(), true);
+    assert.equal(await card("fireredasr2-aed").locator('input[value="cpu"]').isChecked(), false);
     assert.equal(await card("qwen3-asr-1.7b").locator(".asr-fixed-device").innerText(), "GPU");
     assert.equal(await section.locator(".firered-device-controls:visible").count(), 4);
     assert.deepEqual(await section.locator(".gpu-device-status:visible").allTextContents(), Array(4).fill("Fixture GPU"));

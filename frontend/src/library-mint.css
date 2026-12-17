@@ -1,0 +1,99 @@
+/* Clear mint. Keep V2's hit boxes, remove the opaque pearl and green slab.
+   Falls back to a light translucent film with a high contrast ink check. */
+@keyframes cc-caustic {
+  0%{opacity:0;transform:translateX(-80%) skewX(-27deg)}
+  25%{opacity:.65} 100%{opacity:0;transform:translateX(180%) skewX(-27deg)}
+}
+:root[data-ui-theme="character"][data-trial="cream"]:not([data-rhythm="off"]):not([data-finish="pearl"]) .library-page {
+  --cc-glass-ink:#153d24;
+  --cc-glass-edge:inset 0 1px 0 #ffffffe6,inset 1px 0 1px #ffffff6b,inset 0 -1px 1px #fff9;
+  --cc-mint-glass:linear-gradient(128deg,#ffffffa1 1%,#ffffff21 28%,transparent 35%,#edffdb63 91%),linear-gradient(108deg,#9bdb8769,#b7e49b85 72%,#aedd7a7c);
+  .library-card.video-card .library-video-select, .library-card.video-card .library-video-select:has(input:enabled:checked){
+    -webkit-backdrop-filter:blur(7px) saturate(1.1);
+    backdrop-filter:blur(7px) saturate(1.1);
+    border:1px solid #ffffffda;border-radius:11px;
+    box-shadow:var(--cc-glass-edge),0 1px 5px #11170e26;
+    background:linear-gradient(132deg,#ffffffd6,#fffdf49e 40%,#fffdf467 100%);
+  }
+  .library-card.video-card .library-video-select:has(input:enabled:checked){
+    background:linear-gradient(135deg,#fffffff0,#ffffff31 30%,#ffffff0a 62%,#fffde688),linear-gradient(105deg,#e3ffd8bd,#f8fff09d);
+    border-color:#fcfff7;
+  }
+  :is(.library-folder-select,.library-video-select,.library-select-all) input[type=checkbox]::before{
+    border:1px solid #56784e99;background:#fffdf432;box-shadow:0 1px 1px #fffd;
+  }
+  :is(.library-folder-select,.library-video-select,.library-select-all) input[type=checkbox]:is(:checked,:indeterminate)::before {
+    background:linear-gradient(133deg,#ffffffe0,#fbfff648 48%,#b3ed9263);
+    border:1.2px solid #467e4fcc;box-shadow:inset 0 1px 1px #fff,0 1px 1px #ffffffb8;
+    border-radius:7px;
+  }
+  .library-video-select input[type=checkbox]:is(:checked,:indeterminate)::before{
+    border:none;background:transparent;box-shadow:none
+  }
+  :is(.library-folder-select,.library-video-select,.library-select-all) input[type=checkbox]:is(:checked,:indeterminate)::after {
+    background:var(--cc-glass-ink);width:16px;height:16px;
+  }
+  .library-video-select input[type=checkbox]:checked::after{width:19px;height:19px}
+  .library-card.video-card.is-selected:not(.drop-folder,.drop-swap,.is-busy),.library-card.folder-card.is-selected:not(.drop-folder,.drop-swap,.is-busy){
+    border-color:#508445;
+    box-shadow:0 0 0 1.6px #86c574b8,0 7px 16px #24502611, var(--cc-glass-edge);
+    background:linear-gradient(116deg,#fbfff0fa,#ecfae7ed 66%,#e5f7d3cc);
+  }
+  .library-card.folder-card.is-selected:not(.drop-folder,.drop-swap,.is-busy){
+    background:linear-gradient(125deg,#fbfff3da,#daefcfb5),linear-gradient(20deg,#85cb7221,#b5e78a51);
+  }
+  :is(.library-inner,.folder-window-content)>.library-processing>.library-selection-toolbar:has(input:is(:indeterminate,:checked)),.library-selection-dock {
+    -webkit-backdrop-filter:blur(19px) saturate(1.14);backdrop-filter:blur(19px) saturate(1.14);
+    border:1px solid #ffffffe6;
+    background:linear-gradient(116deg,#ffffffe0 0%,#fffdf49e 30%,#fffdf468 73%,#fffef9a8),linear-gradient(#fbfff158,#fefff454);
+    box-shadow:var(--cc-glass-edge),0 1px 2px #70521612,0 7px 22px #70521611;
+  }
+  .library-selection-dock{
+    color:var(--character-ink);box-shadow:var(--cc-glass-edge),0 2px 3px #7052161c,0 10px 38px #7052162e;
+    background:linear-gradient(112deg,#ffffffd9,#fffef988 42%,#fffcf057),linear-gradient(110deg,#ffffef32,#faffec37);
+  }
+  .library-selection-toolbar .library-selection-process:enabled,
+  .library-selection-dock .library-selection-dock-process:enabled {
+    position:relative;overflow:hidden;isolation:isolate;
+    color:var(--cc-glass-ink);background:var(--cc-mint-glass);
+    border:1px solid #67a464b5;
+    box-shadow:var(--cc-glass-edge),0 2px 4px #25421a0e;
+    font-weight:675;transform:none;
+  }
+  .library-selection-toolbar .library-selection-process:enabled::after,
+  .library-selection-dock .library-selection-dock-process:enabled::after{
+    content:"";position:absolute;pointer-events:none;inset:0 55% 0 0;opacity:0;
+    background:linear-gradient(90deg,transparent,#ffffffb3,transparent);
+  }
+  .library-selection-dock .library-selection-dock-process:enabled::before {
+    content:"";position:absolute;pointer-events:none;right:7px;top:6px;width:7px;height:7px;
+    background:#ffffffde;clip-path:polygon(50% 0,63% 38%,100% 50%,63% 62%,50% 100%,37% 62%,0 50%,37% 38%);
+  }
+  .library-selection-dock .library-selection-dock-count span,.library-selection-count .cc-quantity{
+    border:1px solid #ffffffda;background:linear-gradient(115deg,#f8fff0b0,#baeb9e69);color:var(--cc-glass-ink);
+    box-shadow:0 0 0 1px #94ba7b85;line-height:1;
+  }
+  .library-selection-dock .library-selection-dock-count span {color:var(--character-ink);background:linear-gradient(135deg,#fffcdbb0,#ffe65d8f);box-shadow:0 0 0 1px #d4ad4852}
+  .library-selection-dock .text-button:not(.library-selection-delete){color:#3d4e35}
+  .library-selection-delete.text-button{color:#a92e24}
+  .library-select-all:has(input:is(:checked,:indeterminate)){background:linear-gradient(105deg,#fcfff566,#d3edc15c);border-color:#92b981}
+  @media(hover:hover) and (pointer:fine){
+    .library-selection-toolbar .library-selection-process:enabled:hover,.library-selection-dock .library-selection-dock-process:enabled:hover{
+      color:var(--cc-glass-ink);background:linear-gradient(128deg,#ffffffa8,#ffffff26 35%,#edffdb6b),#a2da89af;
+      border-color:#54854e;box-shadow:var(--cc-glass-edge),0 3px 8px #285c3519;
+    }
+  }
+  .library-selection-toolbar .library-selection-process:enabled:active,.library-selection-dock .library-selection-dock-process:enabled:active {
+    background:#9ed28896;box-shadow:inset 0 2px 2px #35562522,0 1px 0 #fffc;
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    .library-selection-toolbar .library-selection-process:enabled::after,
+    .library-selection-dock .library-selection-dock-process:enabled::after {
+      animation:cc-caustic .75s var(--cc-soft) .05s;
+    }
+  }
+  @media(forced-colors:active) {
+    .library-selection-dock,.library-selection-toolbar,.library-video-select,.library-selection-dock-process {background:Canvas; color:CanvasText}
+  }
+}
+
