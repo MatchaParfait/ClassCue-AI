@@ -75,19 +75,21 @@ export function RetiredSearchStorage({ active }: { active: boolean }) {
         </li>}
         {plan.skipped.map(item => <li key={item.path}><strong>保留</strong><div>{item.path}</div><div>{item.reason}</div></li>)}
       </ul>
-      {!confirm && <div className="settings-heading-actions">
+      {!confirm && <div className="retired-search-actions">
         {model?.state === "owned" && <button className="secondary-button" type="button" onClick={() => setConfirm("isolate")}>{actions.isolate}</button>}
         {model?.can_restore && <button className="secondary-button" type="button" onClick={() => setConfirm("restore")}>{actions.restore}</button>}
         {((model && ["owned", "isolated", "partial"].includes(model.state)) || plan.index.state === "owned") &&
           <button className="secondary-button" type="button" onClick={() => setConfirm("release")}>{actions.release}</button>}
         <button className="text-button" type="button" onClick={() => setPlan(null)}>暂不处理</button>
       </div>}
-      {confirm && <fieldset aria-label="确认操作"><legend>{actions[confirm]}</legend>
+      {confirm && <fieldset className="retired-search-confirm" aria-label="确认操作"><legend>{actions[confirm]}</legend>
         <p>{confirm === "release" ? "仅处理上面已核对的资源。永久移除不可撤回；旧版需要重新下载模型或重建索引。"
           : confirm === "restore" ? "将已隔离的模型移回原位置，不覆盖新文件，也不恢复索引。" : "模型移到同一磁盘的暂存位置，不释放空间，不更改数据库。"}</p>
-        <button className="secondary-button" type="button" disabled={busy}
-          onClick={() => clean.mutate({ action: confirm, planId: plan.plan_id })}>{busy ? "正在处理…" : `确认${actions[confirm]}`}</button>
-        <button className="text-button" type="button" disabled={busy} onClick={() => setConfirm(null)}>取消</button>
+        <div className="retired-search-actions">
+          <button className="secondary-button" type="button" disabled={busy}
+            onClick={() => clean.mutate({ action: confirm, planId: plan.plan_id })}>{busy ? "正在处理…" : `确认${actions[confirm]}`}</button>
+          <button className="text-button" type="button" disabled={busy} onClick={() => setConfirm(null)}>取消</button>
+        </div>
       </fieldset>}
     </>}
   </section>;

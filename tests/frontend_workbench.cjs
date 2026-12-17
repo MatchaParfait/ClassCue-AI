@@ -233,6 +233,12 @@ async function main() {
       }
     }
     await page.goto(origin);
+    if (process.env.RETIRED_SEARCH_QA) {
+      await require("./frontend_retired_search.cjs")({ page, origin });
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ output, passed: true, checks: "Old vector cleanup actions and non-destructive cancel at two widths" }));
+      return;
+    }
     if (process.env.SEARCH_QA) {
       await require("./frontend_search.cjs")({ page, origin, output, requests, base });
       assert.deepEqual(errors, []);
