@@ -10,11 +10,7 @@ const glsl = hex => `vec3(${new Color(hex).toArray().map(value => value.toFixed(
 export function applyGptPalette(scene) {
   const p = GPT_PALETTE;
   scene.scene.background = new Color(p.background);
-  scene.hole.material.fragmentShader = scene.hole.material.fragmentShader
-    .replace('vec3 gold=mix(vec3(1.,.60,.25),vec3(1.,.90,.69),pow(heat,2.4));',
-      `vec3 gold=mix(mix(${glsl(p.pink)},${glsl(p.halo)},.88),${glsl(p.core)},pow(heat,5.));`)
-    .replace('return gold*luminosity*arc*inner*outer*(1.+uPulse*.18);',
-      'return gold*luminosity*arc*inner*outer*(1.+uPulse*.18)*.85;');
+  // The optical projection owns its theme spectrum; tint only the ink and stars here.
   scene.sheets.forEach((mesh, i) => {
     mesh.material.uniforms.uColor.value.set(i >= 7 ? p.distant : p.ribbon);
     mesh.material.fragmentShader = mesh.material.fragmentShader
@@ -35,7 +31,4 @@ export function applyGptPalette(scene) {
     stars.setXYZ(i, color.r * luminance, color.g * luminance, color.b * luminance);
   }
   stars.needsUpdate = true;
-  const dust = scene.stars.group.children[1].material;
-  dust.fragmentShader = dust.fragmentShader.replace('vec3(.028,.034,.042),vec3(.047,.04,.029)',
-    'vec3(.028,.016,.052),vec3(.045,.023,.043)');
 }

@@ -11,9 +11,7 @@ const glsl = hex => `vec3(${new Color(hex).toArray().map(value => value.toFixed(
 export function applyDafeiyuPalette(scene) {
   const p = DAFEIYU_PALETTE;
   scene.scene.background = new Color(p.background);
-  scene.hole.material.fragmentShader = scene.hole.material.fragmentShader.replace(
-    'vec3 gold=mix(vec3(1.,.60,.25),vec3(1.,.90,.69),pow(heat,2.4));',
-    `vec3 gold=mix(mix(${glsl(p.violet)},${glsl(p.halo)},.88),${glsl(p.core)},pow(heat,2.4));`);
+  // The optical projection owns its theme spectrum; tint only the ink and stars here.
   scene.sheets.forEach((mesh, i) => {
     mesh.material.uniforms.uColor.value.set(i >= 7 ? p.distant : p.ribbon);
     mesh.material.fragmentShader = mesh.material.fragmentShader
@@ -34,7 +32,4 @@ export function applyDafeiyuPalette(scene) {
     stars.setXYZ(i, color.r * luminance, color.g * luminance, color.b * luminance);
   }
   stars.needsUpdate = true;
-  const dust = scene.stars.group.children[1].material;
-  dust.fragmentShader = dust.fragmentShader.replace('vec3(.028,.034,.042),vec3(.047,.04,.029)',
-    'vec3(.012,.024,.065),vec3(.035,.023,.075)');
 }

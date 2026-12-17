@@ -83,7 +83,8 @@ import "./themes/character.css";
 import "./library-glass.css";
 import "./folder-navigation.css";
 import "./onboarding.css";
-import { CharacterAccent, CharacterEye } from "./components/CharacterAccent";
+import { CharacterEye } from "./components/CharacterAccent";
+import { HomeMascot } from "./components/homeMascot/HomeMascot";
 import { DesktopControls } from "./components/DesktopControls";
 import { WarmAtmosphere } from "./components/WarmAtmosphere";
 import { AnimatePresence, AnimatedOverlay, AnimatedPopup, motion, spotlight, useEntryMotion, useMotionTransition, useNewItems, useReducedMotion } from "./components/Motion";
@@ -1439,7 +1440,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
             <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
             <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
           </div>
-          <CharacterAccent />
+          <HomeMascot visible={active} interactive={!suspended && !folderId && !renamingFolder && !isCreatingFolder && draggedKey === null} />
         </div>
         <div className="library-toolbar">
           <div className="library-breadcrumb"><span>本地视频库</span></div>

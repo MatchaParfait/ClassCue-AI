@@ -14,6 +14,7 @@ import { applyDafeiyuPalette } from './dafeiyu-palette.js';
 import { GptCore, GPT_CORE_SIZE } from './gpt-core.js';
 import { applyGptPalette } from './gpt-palette.js';
 import { ribbonSample, findRibbonEvidence, movingRibbonEvidence, evidenceCameraPose, focusCamera, EVIDENCE_CAMERA_LIMITS } from './gravity-focus.js';
+import { installEvidenceLens, updateWitness } from './evidence-lens.js';
 import { referenceCamera, referenceRibbon, referenceHole, referenceFragments, referenceStars, ribbonVertex, ribbonFragment } from './gravity-reference.js';
 
 // Only color actual subtitle ink. Geometry, optical emission and camera retain
@@ -56,7 +57,16 @@ const evidenceInk = `
   float reveal=smoothstep(max(0.,order)*.48,max(0.,order)*.48+.12,uEvidenceAge);
   float evidence=region*inkState.r*inkState.g*uEvidenceStrength*reveal;
   float locator=evidenceCorners(evidenceUv)*uEvidenceStrength*(1.-smoothstep(1.05,1.5,uEvidenceAge));
-  float primary=text*((.95*rowAccent+hover*3.5+wave*4.)*pulse+evidence*2.6);
+  // Light racing down an actual text-bearing fold, not an extra plane.
+  // The same bend and pointer displacements continue to drive hit-testing.
+  float edgeWidth=max(fwidth(vUv.y),.0005);
+  float edgeSpot=abs(fract(vFlowUv.x*.052+uTime*.31+uAtlasOffset.x)-.5);
+  float particle=1.-smoothstep(.0,.085,edgeSpot);
+  float border=1.-smoothstep(.0,edgeWidth*1.3,edgeDistance);
+  float fringe=exp(-edgeDistance*72.)*(.08+particle*.28);
+  float ribbon=(border*(.42+particle*1.42)+fringe)*membrane;
+  float primary=text*((1.05*rowAccent+hover*3.5+wave*4.)*pulse+evidence*2.6);
+  float readable=1.-.85*smoothstep(.12,.28,fwidth(lettering.y));
 `;
 
 export class GravitySubtitleScene {
@@ -88,23 +98,7 @@ export class GravitySubtitleScene {
       gpt: { Core: GptCore, coreSize: GPT_CORE_SIZE, coreName: 'GPT' },
     }[variant];
     if (characterPreset && !referenceTexture) {
-      const { Core, coreSize, coreName } = characterPreset;
-      // Keep the original ray-marched gold emission and lensing. Only replace
-      // its opaque sphere with the character silhouette once the asset is ready.
-      this.hole.material.uniforms.uCharacterReady = { value: 0 };
-      this.hole.material.uniforms.uCharacterMap = { value: null };
-      this.hole.material.fragmentShader = 'uniform float uCharacterReady;\nuniform sampler2D uCharacterMap;\n' + this.hole.material.fragmentShader
-        .replace('vec3 sphereNormal=normalize(uEye+rd*sphereDistance);', `
-          if(uCharacterReady>.5){
-            sphereDistance=-dot(uEye,uForward)/dot(rd,uForward);
-            vec3 characterPoint=uEye+rd*sphereDistance;
-            vec2 characterUv=vec2(dot(characterPoint,uRight),dot(characterPoint,uUp))/${coreSize.toFixed(2)}+.5;
-            float inside=step(0.,characterUv.x)*step(characterUv.x,1.)*step(0.,characterUv.y)*step(characterUv.y,1.);
-            sphereHit=inside*step(.08,texture2D(uCharacterMap,characterUv).a)*step(0.,sphereDistance);
-          }
-          vec3 sphereNormal=normalize(uEye+rd*sphereDistance);`)
-        .replace('light+=bodyLight*sphereHit*(1.-opacity);', 'light+=bodyLight*sphereHit*(1.-opacity)*(1.-uCharacterReady);')
-        .replace('captured=max(captured,sphereHit);', 'captured=max(captured,sphereHit)*(1.-uCharacterReady);');
+      const { Core, coreName } = characterPreset;
       this.character = new Core({ onReady: () => {
         this.hole.material.uniforms.uCharacterMap.value = this.character.texture;
         this.hole.material.uniforms.uCharacterReady.value = 1;
@@ -136,8 +130,6 @@ export class GravitySubtitleScene {
     if (!referenceTexture) {
       this.emphasisRed = { value: 0 };
       this.hole.material.uniforms.uArrival = { value: 1 };
-      this.hole.material.fragmentShader = 'uniform float uArrival;\n' + this.hole.material.fragmentShader.replace(
-        'gl_FragColor=vec4(light,max(opacity,captured));', 'gl_FragColor=vec4(light*uArrival,max(opacity,captured)*uArrival);');
       for (const mesh of this.sheets) {
         mesh.material.uniforms.uArrival = { value: 1 };
         mesh.material.uniforms.uStates = { value: this.atlas.states };
@@ -150,11 +142,12 @@ export class GravitySubtitleScene {
         mesh.material.uniforms.uNavigationSafety = { value: 0 };
         mesh.material.fragmentShader = 'uniform float uArrival;\n' + hitShader + evidenceShader + ribbonFragment
           .replace('uTime*uFlow', 'uTextTime*uFlow')
+          .replace('float microInk=texture2D(uAtlas,lettering*vec2(9.,11.)+vec2(.593,.721)).r;', 'float microInk=0.;')
           .replace('float primary=text*(.95*rowAccent+hover*3.5+wave*4.)*pulse;', evidenceInk)
           .replace('  gl_FragColor = vec4(tint * luminosity, 1.0);',
             '  gl_FragColor = vec4(tint * luminosity, uArrival);\n  gl_FragColor.rgb *= 1. - smoothstep(.45, 1., max(-vUv.x, vUv.x - 1.));')
           .replace('tint * luminosity',
-          '((mix(subtitleTint(tint,lettering),mix(vec3(.08,1.,.28),vec3(1.,.035,.055),uEmphasisRed)*inkState.b,evidence)*primary + subtitleTint(tint,lettering*vec2(3.,4.)+vec2(.137,.319))*fineInk*(.10+coreLight*.16) + subtitleTint(tint,lettering*vec2(9.,11.)+vec2(.593,.721))*microInk*(.025+glint*.35*coreLight) + tint*(edge*(1.+wave*2.)+sheet))*uVisibility*mix(1.,.7,uEvidenceStrength*(1.-region)) + mix(vec3(.24,.95,.5),vec3(1.,.035,.055),uEmphasisRed)*locator*1.2)*mix(1.,smoothstep(1.2,3.2,length(cameraPosition-vWorld)),uNavigationSafety)');
+          '((mix(subtitleTint(tint,lettering),mix(vec3(.08,1.,.28),vec3(1.,.035,.055),uEmphasisRed)*inkState.b,evidence)*primary + tint*fineInk*inkState.b*(.08+coreLight*.12)*readable + mix(tint,uColor,.76)*(ribbon+sheet))*uVisibility*mix(1.,.7,uEvidenceStrength*(1.-region)) + mix(vec3(.24,.95,.5),vec3(1.,.035,.055),uEmphasisRed)*locator*1.2)*mix(1.,smoothstep(1.2,3.2,length(cameraPosition-vWorld)),uNavigationSafety)');
       }
       this.fragments.material.uniforms.uStates = { value: this.atlas.states };
       this.fragments.material.uniforms.uEmphasisRed = this.emphasisRed;
@@ -167,6 +160,7 @@ export class GravitySubtitleScene {
     }
     if (['dafeiyu', 'dafeiyu31', 'dafeiyu-rice'].includes(variant) && !referenceTexture) applyDafeiyuPalette(this);
     if (variant === 'gpt' && !referenceTexture) applyGptPalette(this);
+    if (!referenceTexture) installEvidenceLens(this, variant, characterPreset?.coreSize);
     if (variant === 'dafeiyu31' && !referenceTexture) {
       // Its opaque circular backdrop also conceals the distant sky, while
       // foreground subtitle ribbons and lens emission still cross in front.
@@ -187,6 +181,7 @@ export class GravitySubtitleScene {
     this.ribbonClockOffsets = new Map();
   }
 
+  get renderRatio() { return this.simplified && !this.referenceTexture ? Math.min(.8, this.pixelRatio) : this.pixelRatio; }
   get journeyPending() { return this.journey.pending; }
   get coreScreenAnchor() {
     const center = new THREE.Vector3().project(this.camera);
@@ -209,12 +204,16 @@ export class GravitySubtitleScene {
     this.pixelRatio = Math.min(globalThis.devicePixelRatio || 1, this.mobile ? 1.25 : 1.5);
     renderer.setPixelRatio(this.pixelRatio); renderer.setClearColor(0, 1);
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
-    (this.referenceTexture ?? this.atlas.texture).anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const anisotropy = renderer.capabilities.getMaxAnisotropy();
+    (this.referenceTexture ?? this.atlas.texture).anisotropy = this.referenceTexture ? anisotropy : Math.min(2, anisotropy);
     this.composer = new EffectComposer(renderer);
     this.renderPass = new RenderPass(this.scene, this.camera);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.bloomStrength, .3, 1.25);
+    // The analytical lens carries its own radiance. Only parity captures need full-screen bloom.
+    if (this.referenceTexture) this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), this.bloomStrength, .3, 1.25);
     this.output = new OutputPass();
-    this.composer.addPass(this.renderPass); this.composer.addPass(this.bloom); this.composer.addPass(this.output);
+    this.composer.addPass(this.renderPass);
+    if (this.bloom) this.composer.addPass(this.bloom);
+    this.composer.addPass(this.output);
     this.stars.group.children[0].material.uniforms.uPixelRatio.value = this.pixelRatio;
   }
 
@@ -232,7 +231,7 @@ export class GravitySubtitleScene {
     // The shared owner can lower DPR after sustained slow frames. Keep the
     // offscreen composer and the lens's pixel footprint in sync with that size.
     if (renderer.getPixelRatio() !== this.pixelRatio) {
-      this.pixelRatio = renderer.getPixelRatio(); this.composer.setPixelRatio(this.pixelRatio);
+      this.pixelRatio = renderer.getPixelRatio(); this.composer.setPixelRatio(this.renderRatio);
       this.stars.group.children[0].material.uniforms.uPixelRatio.value = this.pixelRatio;
     }
     renderer.getSize(this.size);
@@ -322,7 +321,7 @@ export class GravitySubtitleScene {
     h.uRight.value.copy(this.right); h.uUp.value.copy(this.up);
     h.uForward.value.setFromMatrixColumn(camera.matrixWorld, 2).negate().applyQuaternion(this.inverse);
     h.uAspect.value = aspect; h.uTanFov.value = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) / camera.zoom;
-    h.uPixelHeight.value = this.size.y * this.pixelRatio; h.uPulse.value = 0;
+    h.uPixelHeight.value = this.size.y * this.renderRatio; h.uPulse.value = 0;
     f.uPixelHeight.value = this.size.y; f.uTanFov.value = h.uTanFov.value;
     f.uRight.value.copy(this.right); f.uUp.value.copy(this.up); f.uPulse.value = 0;
     f.uPointer.value.copy(this.pointer);
@@ -336,6 +335,7 @@ export class GravitySubtitleScene {
     const emphasis = movingAnchor && !this.journey.pending && !this.journey.resetting && !reduced
       ? smooth(age, 0, .16) * (1 - smooth(age, 1.9, 2.6)) : 0;
     this.evidenceStrength = emphasis;
+    if (h.uWitness) updateWitness(h.uWitness.value, movingAnchor, camera, this.journey, !reduced && featureMapping != null);
     if (f.uContextDim) f.uContextDim.value = 1 - emphasis * .3;
     this.sheets.forEach((mesh, i) => {
       const u = mesh.material.uniforms;
@@ -353,6 +353,7 @@ export class GravitySubtitleScene {
       if (u.uEvidenceStrength) u.uEvidenceStrength.value = mesh === movingAnchor?.mesh ? emphasis : 0;
       if (u.uEvidenceAge) u.uEvidenceAge.value = age;
       if (u.uNavigationSafety) u.uNavigationSafety.value = this.focusStrength;
+      if (!this.referenceTexture) mesh.visible = u.uVisibility.value > 0;
       u.uPointer.value.copy(this.pointer); u.uPointerActive.value = f.uPointerActive.value;
       u.uAspect.value = aspect; u.uInteraction.value = reduced ? 0 : 1;
     });
@@ -392,7 +393,12 @@ export class GravitySubtitleScene {
       this.focusTransport = { mesh: anchor.mesh, from, to: from + anchor.clockShift };
     }
     // No matching inscription means no substitute or fabricated front layer.
-    if (!anchor) this.focusFrom = null;
+    if (!anchor) {
+      // All matching glyphs can be behind the lens after a long orbit. Ease
+      // back from the real pose; never leave a completed task stuck at 1.3×.
+      this.journey.resetting = true;
+      this.journey.keys = [];
+    }
   }
 
   // CPU counterpart of the source floating-fragment vertex shader. These meshes
@@ -524,10 +530,12 @@ export class GravitySubtitleScene {
   reduceQuality() {
     if (this.simplified) return;
     this.simplified = true;
+    // Reduce only the offscreen target after sustained slow frames. Never
+    // mutate the shared canvas dimensions or shrink its clickable viewport.
+    this.composer?.setPixelRatio(this.renderRatio);
     this.fragments.geometry.instanceCount = 96;
-    this.stars.group.children[0].geometry.setDrawRange(0, 24000);
-    // Keep all nine source ribbons, the lens and bloom. Only reduce peripheral
-    // density after sustained slow frames, never on initial entry.
+    this.stars.group.children[0].geometry.setDrawRange(0, this.referenceTexture ? 24000 : 6000);
+    // Keep all original ribbon coordinates and every evidence hit target.
   }
 
   dispose() {

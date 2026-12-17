@@ -19,7 +19,7 @@ export function validateData(input) {
     total += Array.from(item.text).length;
     return { id: item.id, start_ms: item.start_ms, end_ms: item.end_ms, text: item.text };
   }).sort((a, b) => a.start_ms - b.start_ms);
-  if (total > 100000) throw new Error("本实验一次最多接收 100,000 个字幕字符，请分段导入。");
+  if (total > 100000) throw new Error("字幕空间一次最多接收 100,000 个字幕字符，请分段导入。");
   const markerIds = new Set();
   const markers = input.markers.flatMap((item) => {
     checkItem(item);

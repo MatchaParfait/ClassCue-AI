@@ -448,3 +448,20 @@ it('waits for newly inserted evidence ink to fade in before moving, without free
   expect(scene.journeyCount).toBe(1); expect(scene.focusAnchor).not.toBeNull();
   scene.dispose();
 });
+
+it('rests at true scale instead of getting stuck zoomed when no physical inscription is visible', () => {
+  const scene = new GravitySubtitleScene();
+  scene.camera.position.set(0, 4, 19); scene.camera.lookAt(0, 0, 0);
+  scene.camera.updateProjectionMatrix(); scene.camera.updateMatrixWorld();
+  scene.navigationZoom = 1.19;
+  const request = { serial: 1, markerId: 1, keys: ['8:2'] };
+  scene.journey.start(request);
+  scene.beginFocus(request, 1.6);
+  expect(scene.focusAnchor).toBeFalsy();
+  expect(scene.journey.resetting).toBe(true);
+  scene.journey.advance(1.6);
+  expect(scene.journey.cameraScale(scene.focusFromZoom, 1.3)).toBe(1);
+  expect(scene.evidenceCue).toBeNull();
+  expect(scene.presentationPending).toBe(false);
+  scene.dispose();
+});

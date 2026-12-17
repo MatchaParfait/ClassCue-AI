@@ -9,6 +9,7 @@ import { InteractionSettings } from "../components/InteractionSettings";
 import { SecondaryViewSettings } from "../components/SecondaryViewSettings";
 import { RecallSchemeSettings } from "../components/RecallSchemeSettings";
 import { ExperimentalSettings } from "../components/ExperimentalSettings";
+import { MascotStyleSettings } from "../components/homeMascot/MascotStyleSettings";
 import { UpdateSettings } from "../components/UpdateSettings";
 import { SemanticSettings } from "../components/SemanticSettings";
 import { SlideSettings } from "../components/SlideSettings";
@@ -21,7 +22,7 @@ import {
   CircuitBoard,
   Database,
   FolderOpen,
-  FlaskConical,
+  Palette,
   HardDrive,
   LoaderCircle,
   Plus,
@@ -169,7 +170,7 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
 
         <div className="settings-layout">
           {!guidedSection && <nav className="settings-navigation" aria-label="设置分类">
-            {([ ["storage", "存储与导入", FolderOpen], ["asr", "ASR 模型", WandSparkles], ["slides", "PPT 提取", Presentation], ["ai", "AI 服务", Server], ["semantic", "课程检索", Search], ["recall", "考点提取", Target], ["desktop", "桌面设置", Monitor], ["shortcuts", "快捷键", Keyboard], ["experimental", "实验功能", FlaskConical], ["updates", "关于与更新", Info] ] as const).map(([key, label, Icon]) =>
+            {([ ["storage", "存储与导入", FolderOpen], ["asr", "ASR 模型", WandSparkles], ["slides", "PPT 提取", Presentation], ["ai", "AI 服务", Server], ["semantic", "课程检索", Search], ["recall", "考点提取", Target], ["desktop", "桌面设置", Monitor], ["shortcuts", "快捷键", Keyboard], ["experimental", "视觉效果", Palette], ["updates", "关于与更新", Info] ] as const).map(([key, label, Icon]) =>
               <button key={key} data-onboarding-section={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => showSection(key)}>
                 {section === key && <SelectionIndicator id={`${selectionScope}-settings`} />}<Icon size={18} /><span>{label}</span>
               </button>)}
@@ -193,7 +194,10 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
           <ShortcutSettings />
         </UnsavedDraftScope></div>}
         {!guidedSection && <div hidden={section !== "desktop"}><DesktopSettings active={active && section === "desktop"} /><InteractionSettings /></div>}
-        {!guidedSection && <div hidden={section !== "experimental"}><ExperimentalSettings active={active && section === "experimental"} /></div>}
+        {!guidedSection && <div hidden={section !== "experimental"}>
+          <MascotStyleSettings />
+          <ExperimentalSettings active={active && section === "experimental"} />
+        </div>}
         {(!guidedSection || section === "storage") && <div hidden={section !== "storage"}><UnsavedDraftScope onReview={() => showSection("storage")}>
         <StorageDirectoriesSection
           data={directories.data}

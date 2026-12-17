@@ -1,3 +1,4 @@
+import './asr-presentation.css';
 import { SubtitleScene } from './scenes/scene.js';
 import { Timeline, mapMarkers, smooth, TIMES, WALL_TIME } from './scenes/core.js';
 import { TaskAurora } from './aurora.js';
@@ -104,8 +105,9 @@ export function createTaskSpace(canvas, { key, onSelect, onError, onQuality, onR
       scene.asrPresence = 1 - preparing;
       if (preparing > 0) scene.entranceScale = 1;
       aurora.update(timeline.ambientTime, scene.camera.aspect, reduced,
-        smooth((timeline.time - TIMES.build) / TIMES.morph), scene.degraded, analysisQuality === 'high' && !scene.particleFailure);
+        smooth((timeline.time - TIMES.build) / TIMES.morph), scene.degraded, analysisQuality === 'high' && !scene.particleFailure, scene.asrPresence);
       stage?.update(timeline.ambientTime, { active: asrActive, reduced,
+        subtitles: loadedText, flowClock: timeline.flowTime, degraded: scene.degraded,
         records: scene.records, positionOf: record => scene.positionOf(record), presence: 1 - preparing });
       scene.render(scene.live || loadedText?.length ? timeline.time : Math.min(timeline.time, TIMES.space), hits, reduced,
         requested.phase === 'completed' ? Math.max(WALL_TIME, highlights.endAt) : Infinity,

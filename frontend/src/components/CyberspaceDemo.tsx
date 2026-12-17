@@ -1,3 +1,4 @@
+import { DemoExcerpt } from "./EvidencePosition";
 import { Pause, Play, RotateCcw, Scan, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -99,13 +100,16 @@ export function CyberspaceDemo({ onClose, analysisQuality = "high", analysisVari
           <button ref={close} type="button" aria-label="关闭演示" title="关闭演示" onClick={onClose}><X size={19} /></button>
         </div>
       </header>
-      <div className="subtitle-demo-scene" data-stage={stage} data-analysis-variant={analysisQuality === "high" && stage > 1 ? analysisVariant : undefined}>
+      <div className="subtitle-demo-scene" data-paused={paused || hidden} data-stage={stage} data-analysis-variant={analysisQuality === "high" && stage > 1 ? analysisVariant : undefined}>
         <canvas ref={canvas} aria-label="字幕空间演示场景" />
         <div className="subtitle-demo-label"><span>SUBTITLE SPACE / DEMO</span><h3 aria-label={STAGES[stage]}><PhaseLabel text={STAGES[stage]} /></h3></div>
         {!ready && !error && <p className="subtitle-demo-loading" role="status">正在加载演示…</p>}
         {error && <div className="subtitle-demo-loading" role="alert"><p>{error}</p><button type="button" onClick={() => restart()}>重新加载</button></div>}
         {stage === 0 && <PreparationCaption waitingFirstText={waitingFirstText} />}
         {stage === 1 && data && <blockquote className="subtitle-demo-quote">{data.subtitles[Math.min(8, Math.floor(elapsed - STARTS[1]))]?.text}</blockquote>}
+        {stage >= 2 && ready && !error && <DemoExcerpt lines={subtitles}
+          marker={detail ?? markers.find(item => item.id === evidenceCue?.id) ?? markers.at(-1)}
+          position={Math.max(0, Math.floor((elapsed - STARTS[2]) / 1.8))} />}
         {stage === 3 && <aside className="subtitle-demo-results" aria-label="示例考点">
           <h3>示例考点 <span>{markers.length}</span></h3>
           {markers.map(marker => <button type="button" key={marker.id} aria-pressed={selected === marker.id} onClick={() => { controller.current?.select(marker.id, { travel: true }); setSelected(marker.id); }}><EvidenceFeedback cue={evidenceCue} id={marker.id} />{marker.title}</button>)}

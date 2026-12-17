@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { asrPosition, infinityFrame, ringCoordinates, rowPhase, PATH_LENGTH } from './asr-layout.js';
+import { loomPalette } from '../asr-loom.js';
 import { RowVolume } from './row-volume.js';
 import { SignalIntro } from './intro.js';
 import { wallLayout } from './wall-layout.js';
@@ -18,7 +19,9 @@ export class LiveSubtitleField {
     this.glyphs = new Map(); this.unused = new Map(); this.pages = []; this.dirty = new Set();
     this.clock = 0; this.coverage = 0; this.immediate = false; this.fontReady = false; this.disposed = false;
     owner.intro = new SignalIntro(owner.scene);
-    owner.rowVolume = new RowVolume(owner.scene, this.layout.entries, owner.options.graphite);
+    // The full ASR loom supplies its own surface. Don't render the old 194k
+    // fibre vertices behind it (even the empty preparation stage used them).
+    owner.rowVolume = owner.options.asrRibbon ? null : new RowVolume(owner.scene, this.layout.entries, owner.options.graphite);
     owner.asrSlots = this.layout.entries.length;
     owner.present = new Set(); owner.uniqueShown = owner.total = 0;
     this.structureDirty = false;
@@ -60,6 +63,7 @@ export class LiveSubtitleField {
         uAsrElapsed: { value: 0 }, uTrailLag: { value: 0 }, uReduced: { value: 0 }, uDim: { value: 0 },
         uLiveMode: { value: 1 }, uLiveClock: { value: 0 }, uLiveImmediate: { value: 0 },
         uLiveRibbon: { value: this.owner.options.asrRibbon ? 1 : 0 },
+        uUnfold: { value: 1 }, uRibbonTint: { value: new THREE.Vector3(...loomPalette(this.owner.options.analysisVariant ?? 'gravity')[1]) },
         uAnalysisLayers: { value: this.analysis ? 1 : 0 }, uAnalysisScan: { value: 0 }, uScanTime: { value: 0 }, uParticleBlend: { value: 0 } },
       transparent: true, depthWrite: true, depthTest: true, blending: THREE.NormalBlending, side: THREE.DoubleSide,
     });
@@ -173,6 +177,7 @@ export class LiveSubtitleField {
     });
     for (const page of this.pages) {
       page.mesh.material.uniforms.uLiveClock.value = clock;
+      page.mesh.material.uniforms.uUnfold.value = this.owner.asrPresence ?? 1;
       page.mesh.material.uniforms.uLiveImmediate.value = immediate ? 1 : 0;
       if (page.textureDirty) { page.texture.needsUpdate = true; page.textureDirty = false; }
     }
@@ -190,7 +195,7 @@ export class LiveSubtitleField {
     this.owner.uniqueShown = this.owner.total = this.owner.records.length;
     const occupancy = this.owner.total / this.layout.limit;
     this.coverage = immediate ? occupancy : this.coverage + (occupancy - this.coverage) * (1 - Math.exp(-delta * 3));
-    this.owner.rowVolume.mesh.material.uniforms.uOpacity.value = (.24 + this.coverage * .65) * (this.owner.asrPresence ?? 1);
+    if (this.owner.rowVolume) this.owner.rowVolume.mesh.material.uniforms.uOpacity.value = (.24 + this.coverage * .65) * (this.owner.asrPresence ?? 1);
     // The planner clock must progress even while waiting for the local font.
     this.layout.clock = clock;
   }

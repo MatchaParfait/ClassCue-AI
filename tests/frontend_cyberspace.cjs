@@ -7,7 +7,8 @@ const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
 const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace");
-const processingOnly = process.argv.includes('--processing-only');
+const narrowOnly = process.argv.includes('--narrow-only');
+const processingOnly = narrowOnly || process.argv.includes('--processing-only');
 const key = 'classroom.experimental.subtitle-space.v1';
 
 (async () => {
@@ -25,10 +26,14 @@ with av.open(sys.argv[1], 'w') as container:
     for packet in stream.encode(): container.mux(packet)
 `, media], { windowsHide: true });
   const { fixture } = await import(pathToFileURL(path.resolve(__dirname, '../frontend/src/cyberspace/scenes/fixture.js')));
-  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+  const browser = await chromium.launch({
+    executablePath: process.env.BROWSER_EXECUTABLE
+      || (process.platform === 'win32' ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : undefined),
+    headless: true,
+  });
   const page = await browser.newPage({ viewport: { width: 1540, height: 949 } });
   const errors = [], writes = [], snapshots = [], requests = [];
-  const video = { id: 7, filename: '临时测试课程.mp4', display_name: '临时测试课程', status: 'processing', duration_ms: 100000,
+  const video = { id: 7, filename: '分治算法与时间复杂度 · 第三讲 · 长课程名称与窄屏控件回归测试.mp4', display_name: '临时测试课程', status: 'processing', duration_ms: 100000,
     library_id: 'visual-test', video_path: 'X:/test-only/video.mp4', has_transcript: false };
   let job = { id: 'space-job', job_id: 'space-job', video_id: 7, job_type: 'video_process', status: 'running', stage: 'transcribing', progress: 20, analysis_modes: ['medium_recall'] };
   let noResults = false, started = false, liveCount = 0, completedChunks = 0;
@@ -92,6 +97,22 @@ with av.open(sys.argv[1], 'w') as container:
   });
   const waitCanvas = () => page.waitForFunction(() => Number(document.querySelector('.task-space canvas')?.dataset.frames) > 0);
   const frames = () => page.locator('.task-space canvas').getAttribute('data-frames').then(Number);
+  async function checkNarrowTools(phase) {
+    const before = page.viewportSize();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const fits = await page.locator('.task-space').evaluate(host => {
+        const tools = [...host.querySelectorAll('.task-space-tools button, .task-space-footer button')];
+        return document.documentElement.scrollWidth <= innerWidth && tools.length >= 4
+          && tools.every(tool => {
+            const r = tool.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.width > 0;
+          });
+      });
+      assert.ok(fits, `A long filename must leave the toolbar and Stop in bounds: ${phase} at ${width}px`);
+    }
+    await page.setViewportSize(before);
+  }
   async function exerciseView(label) {
     const point = await page.evaluate(() => {
       const canvas = document.querySelector('.task-space canvas'), rect = canvas.getBoundingClientRect();
@@ -156,7 +177,7 @@ with av.open(sys.argv[1], 'w') as container:
   }
   try {
     await page.goto(`${origin}/settings?section=experimental`);
-    const toggle = page.getByRole('switch', { name: '启用实验性字幕空间' });
+    const toggle = page.getByRole('switch', { name: '启用字幕空间' });
     await toggle.waitFor(); assert.equal(await toggle.isChecked(), false);
     assert.equal(requests.some((u) => u.includes('/cyberspace/runtime') || u.includes('/deps/three')), false, 'Default off does not load the renderer');
     const themes = page.getByRole('group', { name: '动画主题' });
@@ -222,6 +243,20 @@ with av.open(sys.argv[1], 'w') as container:
     await page.getByRole('button', { name: '开始处理', exact: true }).waitFor();
     assert.equal(await page.locator('.is-space-cooling').count(), 0);
     await page.screenshot({ path: path.join(output, 'before-start-warm.png') });
+    if (narrowOnly) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      liveCount = 24;
+      await page.getByRole('button', { name: '开始处理', exact: true }).click();
+      await page.locator('.task-space[data-phase="transcribing"] .task-space-transcript-window').waitFor();
+      await checkNarrowTools('transcribing');
+      job = { ...job, stage: 'analyzing', progress: 65 };
+      completedChunks = 1;
+      await page.locator('.task-space[data-phase="analyzing"] .task-space-evidence').waitFor();
+      await checkNarrowTools('analyzing');
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ passed: true, widths: [390, 320], phases: ['transcribing', 'analyzing'] }));
+      return;
+    }
     await page.evaluate(() => {
       window.__entrySamples = [];
       window.__entryTimer = setInterval(() => {
@@ -326,6 +361,7 @@ with av.open(sys.argv[1], 'w') as container:
       .evaluate(el => getComputedStyle(el).backgroundImage);
     assert.ok(surface.includes('28, 33, 31'), `Transcription status uses its dark surface: ${surface}`);
     assert.equal(await page.locator('.workbench-topbar .task-indicator').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 42, 39)', 'Task status matches the dark surface');
+    await checkNarrowTools('transcribing');
     for (const width of [856, 1316, 1540, 1920]) {
       await page.setViewportSize({ width, height: 949 }); await page.waitForTimeout(200);
       await page.screenshot({ path: path.join(output, `asr-page-${width}.png`) });
@@ -403,6 +439,7 @@ with av.open(sys.argv[1], 'w') as container:
     await page.getByText('正在分析第 3 / 3 块', { exact: true }).waitFor();
     await page.waitForTimeout(1600);
     assert.ok(Number(await page.locator('.task-space canvas').getAttribute('data-highlighted')) > firstHits, 'Next chunk adds hits while analysis is still running');
+    await checkNarrowTools('analyzing');
     for (const width of [856, 1316, 1540, 1920]) {
       await page.setViewportSize({ width, height: 949 }); await page.waitForTimeout(200);
       await page.screenshot({ path: path.join(output, `chunk-progress-${width}.png`) });

@@ -1,0 +1,119 @@
+/* Loaded with the opt-in renderer, never in the ordinary processing view. */
+:is(.task-space:is([data-phase="preparing"], [data-phase="transcribing"]), .subtitle-demo-scene:is([data-stage="0"], [data-stage="1"])) {
+  --asr-light: #ffe09a;
+  --asr-night: #17140d;
+  --space-accent: var(--asr-light);
+}
+:is(.task-space:is([data-phase="preparing"], [data-phase="transcribing"]), .subtitle-demo-scene:is([data-stage="0"], [data-stage="1"])):has(canvas[data-analysis-variant^="dafeiyu"]) {
+  --asr-light: #8cdeff;
+  --asr-night: #080e1e;
+}
+:is(.task-space:is([data-phase="preparing"], [data-phase="transcribing"]), .subtitle-demo-scene:is([data-stage="0"], [data-stage="1"])):has(canvas[data-analysis-variant="gpt"]) {
+  --asr-light: #dccdff;
+  --asr-night: #120f22;
+}
+.subtitle-demo-scene:is([data-stage="0"], [data-stage="1"]) .subtitle-demo-label > span {
+  color: var(--asr-light);
+  letter-spacing: .09em;
+}
+.subtitle-demo-scene:is([data-stage="0"], [data-stage="1"]) :is(.subtitle-preparation-caption, .subtitle-demo-quote) {
+  background: color-mix(in srgb, var(--asr-night) 90%, transparent);
+  color: #f3f5f6;
+  border: 1px solid color-mix(in srgb, var(--asr-light) 32%, transparent);
+  border-radius: 15px;
+  box-shadow: inset 0 1px #ffffff12;
+}
+/* In the product view the status heading already contains this sentence.
+   Retain the live announcement without drawing a second, overlapping bubble. */
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .subtitle-preparation-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.subtitle-demo-scene[data-stage="1"] .subtitle-demo-quote {
+  max-width: min(34%, 410px);
+  overflow-wrap: anywhere;
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-body {
+  border-radius: 20px;
+  background: linear-gradient(148deg, color-mix(in srgb, var(--asr-night) 94%, var(--asr-light)), var(--asr-night) 64%);
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-dossier {
+  border-radius: 17px 0 0 17px;
+  background: linear-gradient(152deg, color-mix(in srgb, var(--asr-night) 86%, var(--asr-light)), var(--asr-night));
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-float-face {
+  border: 1px solid color-mix(in srgb, var(--asr-light) 21%, transparent);
+  border-radius: 17px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--asr-light) 9%, var(--asr-night)), var(--asr-night));
+  box-shadow: inset 0 1px #ffffff10, 0 14px 30px -15px #0008;
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-status-surface > .task-space-float-face {
+  background: linear-gradient(130deg, #1c211fe8, color-mix(in srgb, var(--asr-night) 90%, var(--asr-light)));
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-pipeline li > span {
+  border-radius: 7px;
+}
+.task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-transcript li[data-current="true"] {
+  --spark-color: var(--asr-light);
+}
+@media (min-width: 701px) {
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-status-surface {
+    max-width: min(760px, 100%);
+    margin-inline: auto;
+    width: 100%;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-transcript {
+    width: min(760px, 100%);
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-visual {
+    padding: 15px 18px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-title { padding-bottom: 0; }
+  .process-page .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-title h2 {
+    margin-block: 5px;
+    font-size: 25px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-viewport {
+    top: 99px;
+    bottom: 170px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-transcript .task-space-float-face {
+    padding: 9px 14px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-transcript-window { --transcript-row-height: 39px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-transcript li { padding-block: 2px; line-height: 1.42; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-subtitle-ink { padding-block: 1px; }
+}
+@media (min-width: 701px) and (max-height: 844px) {
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) {
+    height: max(570px, calc(100dvh - 136px));
+    grid-template-rows: auto minmax(460px, 1fr) auto;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) :is(.task-space-heading, .task-space-footer) { padding-block: 7px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-dossier { padding-block: 16px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-dossier .job-status-heading {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-dossier .job-status-heading > span {
+    font-size: 40px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-source dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+  }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-source dl > div { border-bottom: 0; padding-block: 5px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-source dd { font-size: 13px; }
+}
+@media (min-width: 701px) and (max-width: 1040px) {
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-visual { padding-inline: 12px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-pipeline li { gap: 4px; padding-right: 6px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-pipeline li + li::before { width: 4px; }
+  .task-space:is([data-phase="preparing"], [data-phase="transcribing"]) .task-space-status-surface > .task-space-float-face { gap: 8px; padding: 10px 12px; }
+}

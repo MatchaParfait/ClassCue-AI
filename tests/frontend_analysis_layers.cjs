@@ -82,7 +82,7 @@ with av.open(sys.argv[1], 'w') as container:
     await page.addInitScript(variant => localStorage.setItem('classroom.experimental.subtitle-space.variant.v1', variant), variant);
     await page.goto(`${origin}/settings?section=experimental`);
     assert.equal(await page.locator('input[name="analysis-quality"]').count(), 0);
-    const enabled = page.getByRole('switch', { name: '启用实验性字幕空间' });
+    const enabled = page.getByRole('switch', { name: '启用字幕空间' });
     await enabled.uncheck();
     await enabled.check();
     if (quality === 'high') {

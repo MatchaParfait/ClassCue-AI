@@ -1,3 +1,4 @@
+import { EvidencePosition } from "./EvidencePosition";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpRight, AudioLines, Check, Cpu, FileText, PanelRight, RotateCcw, Settings2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -149,18 +150,25 @@ export function ProcessingExperience({ job, video, preference, connectionError, 
   }, [open]);
   const detail = visibleMarkers.find((item) => item.id === selected);
   const latestEvidence = visibleMarkers.at(-1);
+  // A mixed job may be processing questions while a recall scheme remains
+  // selected. Keep pipeline, current chunk and selected evidence distinct.
+  const questionOnly = modes.length === 1 && modes[0] === "question_extraction";
+  const resultName = questionOnly ? "题目" : "考点";
+  const evidenceName = mode === "question_extraction" ? "题目" : "考点";
+  const chunkName = (preview?.active_mode ?? mode) === "question_extraction" ? "题目" : "考点";
+  const drawerLabel = provisional ? `本次${resultName}预览` : `已保存${resultName}`;
   const closeResults = () => { setOpen(false); resultsButton.current?.focus(); };
   const step = phase === "completed" ? 3 : ["analyzing", "waiting"].includes(phase) ? 2 : phase === "preparing" ? 0 : 1;
   const title = connectionError ? "连接暂时中断" : phaseLabels[phase];
-  return <section className="task-space" data-phase={phase} data-analysis-variant={analysisQuality === "high" && readable ? analysisVariant : undefined} data-entrance={entrance} data-moving={panelMotion && !terminal && !connectionError} data-panel-motion={panelMotion} data-hidden={!visible} aria-label="实验性字幕空间" onKeyDown={(event) => {
+  return <section className="task-space" data-phase={phase} data-analysis-variant={analysisQuality === "high" && readable ? analysisVariant : undefined} data-entrance={entrance} data-moving={panelMotion && !terminal && !connectionError} data-panel-motion={panelMotion} data-hidden={!visible} aria-label="字幕空间" onKeyDown={(event) => {
     if (event.key === "Escape" && open) { event.stopPropagation(); closeResults(); }
   }}>
     <header className="task-space-heading">
-      <div><span className="task-space-badge">实验性</span><strong title={video.filename}>{video.filename}</strong></div>
+      <div><span className="task-space-badge">可视化</span><strong title={video.filename}>{video.filename}</strong></div>
       <div className="task-space-tools">
         <button className="icon-button" type="button" aria-label="重置视角" title="重置视角" disabled={Boolean(error)} onClick={() => controller.current?.resetView()}><RotateCcw size={17} /></button>
         <button className="text-button" type="button" onClick={() => { setEntrance("done"); onClose(); }}><Settings2 size={16} />查看配置</button>
-        <button ref={resultsButton} className="icon-button" type="button" aria-label={provisional ? "本次考点预览" : "已保存考点"} title={provisional ? "本次考点预览" : "已保存考点"} aria-expanded={open} onClick={() => { setEntrance("done"); setOpen(!open); }}><PanelRight size={17} /></button>
+        <button ref={resultsButton} className="icon-button" type="button" aria-label={drawerLabel} title={drawerLabel} aria-expanded={open} onClick={() => { setEntrance("done"); setOpen(!open); }}><PanelRight size={17} /></button>
       </div>
     </header>
     <div className={`task-space-body${open ? " has-results" : ""}`}>
@@ -172,8 +180,8 @@ export function ProcessingExperience({ job, video, preference, connectionError, 
         <div className="task-space-entry task-space-title-entry" onFocusCapture={() => setEntrance("done")}>
         <div className="task-space-float task-space-status-surface" {...titleTilt}><div className="task-space-float-face">
         <div className="task-space-title"><span><AudioLines size={14} aria-hidden="true" /> SUBTITLE SPACE <b>/ {String(video.id).padStart(3, "0")}</b></span><h2 aria-label={title}><PhaseLabel text={title} /></h2>
-          <p>{connectionError ? "正在尝试恢复连接" : phase === "preparing" ? "先静一会儿，正在准备课堂声音。" : phase === "transcribing" ? text.some(s => s.text.trim()) ? "将课堂声音整理为可检索的文字" : "音频已就绪，正在识别第一段字幕" : phase === "analyzing" ? "从字幕中定位课堂考点" : phase === "completed" ? "字幕与考点已就绪" : phase === "stopped" ? "已停止，正在返回处理选项" : "ClassCue-AI"}</p></div>
-        <ol className="task-space-pipeline" aria-label="处理阶段">{["音频准备", "语音转写", "考点分析"].map((label, i) => <li key={label} data-state={i < step ? "done" : i === step ? "current" : "pending"} aria-current={i === step ? "step" : undefined}><span>{i < step ? <Check size={12} aria-hidden="true" /> : `0${i + 1}`}</span><strong>{label}</strong>{i === step && <motion.i className="task-space-step-indicator" aria-hidden="true" layoutId={`${pipelineId}-step`} transition={{ duration: reduced ? 0 : .18 }} />}</li>)}</ol>
+          <p>{connectionError ? "正在尝试恢复连接" : phase === "preparing" ? "先静一会儿，正在准备课堂声音。" : phase === "transcribing" ? text.some(s => s.text.trim()) ? "将课堂声音整理为可检索的文字" : "音频已就绪，正在识别第一段字幕" : phase === "analyzing" ? `从字幕中定位课堂${chunkName}` : phase === "completed" ? `字幕与${resultName}已就绪` : phase === "stopped" ? "已停止，正在返回处理选项" : "ClassCue-AI"}</p></div>
+        <ol className="task-space-pipeline" aria-label="处理阶段">{["音频准备", "语音转写", questionOnly ? "题目提取" : "考点分析"].map((label, i) => <li key={label} data-state={i < step ? "done" : i === step ? "current" : "pending"} aria-current={i === step ? "step" : undefined}><span>{i < step ? <Check size={12} aria-hidden="true" /> : `0${i + 1}`}</span><strong>{label}</strong>{i === step && <motion.i className="task-space-step-indicator" aria-hidden="true" layoutId={`${pipelineId}-step`} transition={{ duration: reduced ? 0 : .18 }} />}</li>)}</ol>
         </div></div>
         </div>
         <div className="task-space-breathing-room">
@@ -181,11 +189,12 @@ export function ProcessingExperience({ job, video, preference, connectionError, 
             <PreparationCaption waitingFirstText={phase === "transcribing"} />}
           {phase === "analyzing" && latestEvidence && <button type="button" className="task-space-evidence"
             key={`${mode}:${latestEvidence.start_ms}:${latestEvidence.end_ms}:${latestEvidence.source_quote}`}
-            aria-label={`查看新考点：${latestEvidence.title}`}
+            aria-label={`查看新${evidenceName}：${latestEvidence.title}`}
             onClick={() => { controller.current?.select(latestEvidence.id, { travel: true }); setSelected(latestEvidence.id); setOpen(true); }}>
             <EvidenceFeedback cue={evidenceCue} id={latestEvidence.id} />
-            <span className="task-space-evidence-label">发现考点 <span>点击查看原文</span></span>
+            <span className="task-space-evidence-label">发现{evidenceName} <span>点击查看原文</span></span>
             <strong>{latestEvidence.title}</strong>
+            <EvidencePosition lines={text} span={latestEvidence} />
             <span className="task-space-evidence-quote">{latestEvidence.source_quote}</span>
           </button>}
         </div>
@@ -205,30 +214,30 @@ export function ProcessingExperience({ job, video, preference, connectionError, 
           {chunkState && <div className="task-space-chunks" role="status">
             <strong>{phase === "analyzing" && chunkState.current_chunk ? `正在分析第 ${chunkState.current_chunk} / ${chunkState.total_chunks} 块` : `已校验 ${chunkState.completed_chunks} / ${chunkState.total_chunks} 块`}</strong>
             <span>{labelForMode(preview?.active_mode ?? mode)} · 约 10 分钟 / 块 · 重叠 30 秒</span>
-            {phase !== "completed" && <span>{chunkState.candidate_count} 个已校验考点 · 待最终汇总{chunkState.truncated ? "（仅展示部分预览）" : ""}</span>}
+            {phase !== "completed" && <span>{chunkState.candidate_count} 个已校验{chunkName} · 待最终汇总{chunkState.truncated ? "（仅展示部分预览）" : ""}</span>}
           </div>}
           {analysis.isError && <p className="task-space-preview-error">分块预览暂不可用，后台分析不受影响。<button className="text-button" type="button" onClick={() => void analysis.refetch()}>重试读取</button></p>}
         </section>
         {!open && <section className="task-space-source"><div className="task-space-strip-heading"><h3><Cpu size={14} aria-hidden="true" />处理配置</h3><span>SESSION</span></div><dl>
           <div><dt>ASR 模型</dt><dd>{asrLabel || "当前模型"}</dd></div><div><dt>AI 服务</dt><dd>{aiLabel || "当前服务"}</dd></div>
-          <div><dt>视频时长</dt><dd>{time(video.duration_ms || 0)}</dd></div><div><dt>考点召回</dt><dd>{(job.analysis_modes?.length ? job.analysis_modes : ["medium_recall" as const]).map(labelForMode).join(" / ")}</dd></div>
+          <div><dt>视频时长</dt><dd>{time(video.duration_ms || 0)}</dd></div><div><dt>{questionOnly ? "提取方案" : "考点召回"}</dt><dd>{(job.analysis_modes?.length ? job.analysis_modes : ["medium_recall" as const]).map(labelForMode).join(" / ")}</dd></div>
         </dl></section>}
-      {open && <aside className="task-space-results" aria-label={provisional ? "本次考点预览结果" : "已保存考点结果"}>
-        <div className="task-space-result-heading"><h2>{provisional ? "考点预览" : "已保存考点"} <span>{visibleMarkers.length}</span></h2><button className="icon-button" aria-label="关闭考点结果" title="关闭考点结果" onClick={closeResults}><X size={16} /></button></div>
+      {open && <aside className="task-space-results" aria-label={`${drawerLabel}结果`}>
+        <div className="task-space-result-heading"><h2>{provisional ? `${resultName}预览` : drawerLabel} <span>{visibleMarkers.length}</span></h2><button className="icon-button" aria-label={`关闭${resultName}结果`} title={`关闭${resultName}结果`} onClick={closeResults}><X size={16} /></button></div>
         {provisional && <p className="task-space-preview-note">已校验，待最终汇总；尚未写入复习记录。</p>}
-        <select aria-label="考点召回方案" value={mode} onChange={(event) => { setMode(event.target.value as MarkerMode); setSelected(null); }}>
+        <select aria-label={questionOnly ? "题目提取方案" : "考点召回方案"} value={mode} onChange={(event) => { setMode(event.target.value as MarkerMode); setSelected(null); }}>
           {modes.map((value) => <option key={value} value={value}>{labelForMode(value)}</option>)}
         </select>
         {detail && <section className="task-space-detail"><h3>{detail.title}</h3><blockquote>{detail.source_quote}</blockquote><p>{detail.note}</p>
           {!detail.preview && <Link to={`/review/${video.id}?start_ms=${detail.user_start_ms ?? detail.start_ms}&library_id=${encodeURIComponent(video.library_id ?? "default-library")}`}>进入复习 <ArrowUpRight size={14} /></Link>}</section>}
-        {!visibleMarkers.length && <p className="task-space-empty">{!terminal ? "等待分析结果" : markers.isError ? "考点暂时无法读取" : markers.isPending ? "正在读取考点" : phase === "completed" ? "当前方案未识别到考点" : "暂无已保存考点"}</p>}
+        {!visibleMarkers.length && <p className="task-space-empty">{!terminal ? "等待分析结果" : markers.isError ? "考点暂时无法读取" : markers.isPending ? "正在读取考点" : phase === "completed" ? `当前方案未识别到${evidenceName}` : `暂无已保存${evidenceName}`}</p>}
         <div className="task-space-result-list">{visibleMarkers.map((marker) => <button key={marker.id} type="button" aria-pressed={marker.id === selected} onClick={() => { controller.current?.select(marker.id, { travel: true }); setSelected(marker.id); }}>
           <EvidenceFeedback cue={evidenceCue} id={marker.id} />
           <time>{time(marker.start_ms)}</time><strong>{marker.title}</strong></button>)}</div>
       </aside>}
       </div>
     </div>
-    <footer className="task-space-footer"><div><span>{reduced ? "已减少动态效果" : quality || "字幕空间"}</span><Link to="/settings?section=experimental">实验功能设置</Link></div>{actions}</footer>
+    <footer className="task-space-footer"><div><span>{reduced ? "已减少动态效果" : quality || "字幕空间"}</span><Link to="/settings?section=experimental">视觉效果设置</Link></div>{actions}</footer>
     {(subtitles.isError || markers.isError) && <p className="task-space-error" role="alert">字幕或考点读取失败，处理任务不受影响。<button type="button" onClick={() => { void subtitles.refetch(); void markers.refetch(); }}>重新读取</button></p>}
   </section>;
 }
