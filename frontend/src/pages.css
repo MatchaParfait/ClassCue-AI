@@ -828,7 +828,7 @@
 .task-space-footer a, .task-space-detail a { color: var(--space-accent); }
 .task-space-results { padding: 20px 0 0; border-top: 1px solid var(--space-line); margin-top: 24px; min-height: 0; box-sizing: border-box; background: transparent; }
 .task-space-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
-.task-space-result-heading h2 { color: var(--space-ink); font-size: 15px; }
+.task-space-result-heading h2 { min-width: 0; overflow-wrap: anywhere; color: var(--space-ink); font-size: 15px; }
 .task-space-result-heading span { color: var(--space-success); }
 .task-space-results select { width: 100%; background: #252a27; color: var(--space-ink); border: 1px solid #454d48; padding: 6px; }
 .task-space-result-list { display: grid; margin-top: 14px; }

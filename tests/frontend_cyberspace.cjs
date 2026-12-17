@@ -8,7 +8,8 @@ const { execFileSync } = require('node:child_process');
 const origin = process.env.FRONTEND_URL || 'http://127.0.0.1:5175';
 const output = require("./artifacts.cjs").artifactDir("browser", "cyberspace");
 const narrowOnly = process.argv.includes('--narrow-only');
-const processingOnly = narrowOnly || process.argv.includes('--processing-only');
+const resultHeadingOnly = process.argv.includes('--result-heading-only');
+const processingOnly = narrowOnly || resultHeadingOnly || process.argv.includes('--processing-only');
 const key = 'classroom.experimental.subtitle-space.v1';
 
 (async () => {
@@ -113,6 +114,47 @@ with av.open(sys.argv[1], 'w') as container:
     }
     await page.setViewportSize(before);
   }
+  const resultHeading = () => page.locator('.task-space-result-heading');
+  async function resultHeadingGeometry() {
+    return resultHeading().evaluate(row => {
+      const title = row.querySelector('h2');
+      const close = row.querySelector('button');
+      const box = row.getBoundingClientRect();
+      const button = close.getBoundingClientRect();
+      const text = title.firstChild;
+      const range = document.createRange();
+      const lines = () => {
+        range.selectNodeContents(title);
+        return [...range.getClientRects()].filter(rect => rect.width > 0);
+      };
+      const inset = lines()[0].left - box.left;
+      const closeInset = box.right - button.right;
+      const original = text.data;
+      let fitsLong, wrapped;
+      try {
+        // Stress the actual rendered layout with a longer/localized header.
+        text.data = '课堂分析考点回源与验证 ' + 'SourceEvidencePreview'.repeat(3) + ' ';
+        const titleBox = title.getBoundingClientRect();
+        const closeBox = close.getBoundingClientRect();
+        const rects = lines();
+        fitsLong = rects.every(rect => rect.left >= titleBox.left - 1 && rect.right <= closeBox.left - 7);
+        wrapped = titleBox.height > parseFloat(getComputedStyle(title).lineHeight) * 1.5;
+      } finally {
+        text.data = original;
+      }
+      return { inset, closeInset, fitsLong, wrapped, width: innerWidth, closeWidth: button.width,
+        pageFits: document.documentElement.scrollWidth <= innerWidth,
+        rowFits: box.left >= 0 && box.right <= innerWidth };
+    });
+  }
+  function assertResultHeading(layout) {
+    const details = JSON.stringify(layout);
+    if (layout.width >= 701) {
+      assert.ok(layout.inset >= 10 && layout.closeInset >= 10 && Math.abs(layout.inset - layout.closeInset) < 1,
+        'Sticky result heading needs balanced left and right gutters: ' + details);
+    }
+    assert.ok(layout.rowFits && layout.pageFits && layout.fitsLong && layout.wrapped && layout.closeWidth >= 34, details);
+  }
   async function exerciseView(label) {
     const point = await page.evaluate(() => {
       const canvas = document.querySelector('.task-space canvas'), rect = canvas.getBoundingClientRect();
@@ -194,8 +236,45 @@ with av.open(sys.argv[1], 'w') as container:
     await toggle.waitFor(); assert.equal(await toggle.isChecked(), false);
     assert.equal(requests.some((u) => u.includes('/cyberspace/runtime') || u.includes('/deps/three')), false, 'Default off does not load the renderer');
     const themes = page.getByRole('group', { name: '动画主题' });
-    assert.deepEqual(await themes.getByRole('radio').evaluateAll(inputs => inputs.map(input => input.value)),
-      ['auto', 'gpt', 'dafeiyu-rice', 'dafeiyu31', 'dafeiyu', 'nailong', 'gravity']);
+    const variants = await themes.getByRole('radio').evaluateAll(inputs => inputs.map(input => input.value));
+    assert.deepEqual(variants, ['auto', 'gpt', 'dafeiyu-rice', 'dafeiyu31', 'dafeiyu', 'nailong', 'gravity']);
+    if (resultHeadingOnly) {
+      await toggle.check();
+      started = true; completedChunks = 1;
+      job = { ...job, stage: 'analyzing', progress: 65, resource: null, message: '课堂字幕分析' };
+      const layouts = [];
+      for (const theme of ['dafeiyu', ...variants.slice(1).filter(value => value !== 'dafeiyu')]) {
+        await page.setViewportSize({ width: 1920, height: 980 });
+        await page.evaluate(value => localStorage.setItem('classroom.experimental.subtitle-space.variant.v1', value), theme);
+        await page.goto(`${origin}/process?videoId=7`);
+        const sky = page.locator(`.task-space[data-loading-sky][data-analysis-variant="${theme}"]`);
+        await sky.getByRole('button', { name: /^查看新考点/ }).click();
+        await resultHeading().getByRole('heading', { name: '考点预览 1', exact: true }).waitFor();
+        for (const reducedMotion of ['no-preference', 'reduce']) {
+          await page.emulateMedia({ reducedMotion });
+          await sky.and(page.locator(`[data-panel-motion="${reducedMotion === 'no-preference'}"]`)).waitFor();
+          for (const width of [1920, 856, 390, 320]) {
+            await page.setViewportSize({ width, height: width > 700 ? 980 : 844 });
+            if (theme === 'dafeiyu' && reducedMotion === 'no-preference' && width !== 856) {
+              await page.locator('.task-space-results').screenshot({ path: path.join(output, `result-heading-${width}.png`) });
+            }
+            const layout = await resultHeadingGeometry();
+            assertResultHeading(layout);
+            layouts.push({ theme, reducedMotion, ...layout });
+          }
+        }
+        await resultHeading().getByRole('button', { name: '关闭考点结果' }).click();
+        await resultHeading().waitFor({ state: 'detached' });
+        const trigger = sky.getByRole('button', { name: '本次考点预览' });
+        assert.ok(await trigger.evaluate(el => el === document.activeElement), 'Close returns focus to the preview button');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+      }
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      fs.writeFileSync(path.join(output, 'result-heading-layout.json'), JSON.stringify(layouts, null, 2));
+      console.log(JSON.stringify({ output, passed: true, resultHeadingLayouts: layouts.length }));
+      return;
+    }
     // The pixel and camera checks below use the original black-hole scene.
     await themes.getByRole('radio', { name: '黑洞原版' }).check();
     async function exerciseSettingsDemo() {
@@ -448,8 +527,21 @@ with av.open(sys.argv[1], 'w') as container:
         assert.equal(await face.evaluate(el => getComputedStyle(el).transform), resting, 'Panel returns to rest');
       }
     }
-    const before = await frames(); await page.waitForTimeout(1200); const fps = ((await frames()) - before) / 1.2;
-    assert.ok(fps <= 31, `Capped FPS ${fps}`);
+    // Compare draws with available browser callbacks, not with a fixed FPS.
+    // Headless CI hardware can delay both; one draw should not be skipped by the app.
+    const { fps, draws, callbacks } = await page.locator('.task-space canvas').evaluate(canvas => new Promise(resolve => {
+      let start, first, callbacks = 0;
+      const measure = now => {
+        const frames = Number(canvas.dataset.frames);
+        if (start === undefined) { start = now; first = frames; }
+        else callbacks++;
+        if (now - start < 1200) requestAnimationFrame(measure);
+        else resolve({ fps: (frames - first) * 1000 / (now - start), draws: frames - first, callbacks });
+      };
+      requestAnimationFrame(measure);
+    }));
+    assert.ok(draws > 0 && Math.abs(draws - callbacks) <= 1,
+      `ASR uses the available display callbacks: ${draws} draws / ${callbacks} callbacks`);
     const originalCanvas = await page.locator('.task-space canvas').elementHandle();
     assert.equal(await page.locator('.task-space .asr-prologue').count(), 1);
     job = { ...job, stage: 'analyzing', progress: 65 };
@@ -501,6 +593,7 @@ with av.open(sys.argv[1], 'w') as container:
     const firstChunk = await pixels('chunk-1');
     assert.ok(firstChunk.green > 0 && firstChunk.silver > 20, 'First chunk highlights evidence while other text stays neutral');
     await page.getByRole('button', { name: '本次考点预览', exact: true }).click();
+    assertResultHeading(await resultHeadingGeometry());
     await page.locator('.task-space-result-list button').first().click();
     assert.equal(await page.locator('.task-space-detail a').count(), 0, 'Preview is not a saved review record');
     await page.keyboard.press('Escape');
@@ -608,8 +701,8 @@ with av.open(sys.argv[1], 'w') as container:
     assert.equal(await page.locator('.is-space-cooling').count(), 0);
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), key), 'off');
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ snapshots, fps, result, visibleResult, writes, errors }, null, 2));
-    console.log(JSON.stringify({ output, passed: true, fps, result }));
+    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ snapshots, fps, draws, callbacks, result, visibleResult, writes, errors }, null, 2));
+    console.log(JSON.stringify({ output, passed: true, fps, draws, callbacks, result }));
   } catch (error) {
     await page.screenshot({ path: path.join(output, 'failure.png') });
     console.error({ output, errors, message: error.stack }); process.exitCode = 1;

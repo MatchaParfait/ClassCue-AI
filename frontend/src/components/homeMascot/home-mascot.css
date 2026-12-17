@@ -24,6 +24,11 @@
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none;
 }
+/* Keep both glass-tint layers visible, but avoid recompositing the entire
+   library behind every video frame. CSS resumes at the same phase on cleanup. */
+.library-page:has(.home-mascot-slot:is([data-playback="loading"], [data-playback="playing"])) > .warm-atmosphere > span {
+  animation-play-state: paused;
+}
 /* Local viewport mask: no global overflow changes and no invisible hit area over the header. */
 .home-mascot-overlay {
   position: fixed; display: block; inset: 0; z-index: 24; pointer-events: none;

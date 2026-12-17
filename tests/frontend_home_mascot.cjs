@@ -11,6 +11,16 @@ const target = page => page.getByRole("button", { name: "让奶蛙大笑", exact
 const ready = (page, look = "flat") => page.locator(`${selector.slot}[data-ready=true][data-look=${look}]`).waitFor();
 const started = page => page.locator(`${selector.overlay}[data-visible=true]`).waitFor();
 const ended = page => page.locator(selector.overlay).waitFor({ state: "detached", timeout: 7500 });
+const checkLight = async (page, state) => {
+  const lights = await page.locator(".library-page > .warm-atmosphere > span").evaluateAll(nodes => nodes.map(node => {
+    const css = getComputedStyle(node);
+    return {
+      state: css.animationName === "none" ? "none" : css.animationPlayState,
+      visible: node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && css.backgroundImage !== "none",
+    };
+  }));
+  assert.deepEqual(lights, [{ state, visible: true }, { state, visible: true }]);
+};
 const geometry = page => page.evaluate(() => {
   const r = document.querySelector(".library-heading").getBoundingClientRect();
   return { x: r.x, y: r.y, width: r.width, height: r.height, scrollWidth: document.documentElement.scrollWidth };
@@ -69,6 +79,7 @@ async function armMetrics(page) {
           result.dropped = q.droppedVideoFrames;
           result.corrupt = q.corruptedVideoFrames;
           result.duration = player.duration;
+          result.asset = new URL(player.currentSrc).search;
         }, { once: true });
       });
       mutation.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-visible"] });
@@ -81,6 +92,7 @@ async function playbackProof(page, how, label) {
   await armMetrics(page);
   await how();
   await started(page);
+  await checkLight(page, "paused");
   await page.waitForFunction(() => document.querySelector(".home-mascot-movie video")?.currentTime > .55);
   const valid = await page.evaluate(() => {
     const overlay = document.querySelector(".home-mascot-overlay"), video = overlay.querySelector("video");
@@ -100,12 +112,52 @@ async function playbackProof(page, how, label) {
   assert.equal(valid.muted, true); assert.equal(valid.paused, false);
   assert.deepEqual(valid.dimensions, [480, 576]);
   await ended(page);
+  await checkLight(page, "running");
   const metrics = await page.evaluate(() => window.__frogRun);
   assert.equal(metrics.duration, 4); assert.equal(metrics.corrupt, 0);
-  assert.ok(metrics.frames >= 110, `${label}: ${JSON.stringify(metrics)}`);
+  assert.equal(metrics.asset, "?v=60");
+  assert.ok(metrics.frames >= 230, `${label}: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.firstVisibleMs < 2000, `${label}: ${JSON.stringify(metrics)}`);
   assert.equal(await target(page).getAttribute("aria-disabled"), null);
   return metrics;
+}
+
+// Sample the fast turn separately from real-time playback. Reporting 60 fps
+// on a file with duplicated 30 fps poses would not pass this silhouette check.
+async function checkSourceMotion(page, look) {
+  const changes = await page.evaluate(async look => {
+    const movie = document.createElement("video");
+    const canvas = document.createElement("canvas");
+    canvas.width = 480; canvas.height = 576;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const wait = event => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out: " + event)), 5000);
+      movie.addEventListener(event, () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    const loaded = wait("loadeddata");
+    movie.muted = true; movie.preload = "auto";
+    movie.src = `/art/naiwa/naiwa-${look}-laugh.webm?v=60`;
+    await loaded;
+    const samples = [];
+    let last;
+    for (let i = 95; i <= 102; i++) {
+      const seek = wait("seeked");
+      movie.currentTime = (i + 0.25) / 60;
+      await seek;
+      ctx.clearRect(0, 0, 480, 576);
+      ctx.drawImage(movie, 0, 0);
+      const pixels = ctx.getImageData(0, 0, 480, 576).data;
+      if (last) {
+        let count = 0;
+        for (let k = 3; k < pixels.length; k += 4) if ((last[k] >= 128) !== (pixels[k] >= 128)) count++;
+        samples.push(count);
+      }
+      last = pixels;
+    }
+    movie.removeAttribute("src"); movie.load();
+    return samples;
+  }, look);
+  assert.ok(changes.every(count => count > 300), `${look} has duplicated poses: ${changes}`);
 }
 
 (async () => {
@@ -166,6 +218,7 @@ async function playbackProof(page, how, label) {
     assert.deepEqual(await digest(page), idle);
     const replay = await playbackProof(page, async () => page.keyboard.press("Space"), "flat immediate replay");
     assert.deepEqual(await digest(page), idle);
+    await checkSourceMotion(page, "flat");
 
     await target(page).click(); await started(page);
     await page.getByRole("link", { name: "设置", exact: true }).click();
@@ -198,11 +251,13 @@ async function playbackProof(page, how, label) {
       JSON.stringify(matteStartup));
     const matte = await playbackProof(page, () => target(page).click(), "matte mouse");
     assert.deepEqual(await digest(page), matteIdle);
+    await checkSourceMotion(page, "matte");
 
     await target(page).click(); await started(page);
     await page.emulateMedia({ reducedMotion: "reduce" }); await ended(page);
     assert.equal(await target(page).count(), 0);
     assert.deepEqual(await digest(page), matteIdle);
+    await checkLight(page, "none");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await target(page).click(); await started(page);
     await page.evaluate((key) => {
@@ -210,7 +265,36 @@ async function playbackProof(page, how, label) {
       window.dispatchEvent(new StorageEvent("storage", { key }));
     }, KEY);
     await ended(page); await ready(page);
+    await checkLight(page, "running");
     assert.deepEqual(await digest(page), idle);
+
+    // Hold the first request of this play without racing a fast local decode.
+    let releaseLoad;
+    const holdLoad = new Promise(resolve => { releaseLoad = resolve; });
+    await page.route("**/art/naiwa/*-laugh.webm*", async route => {
+      await holdLoad;
+      await route.continue();
+    }, { times: 1 });
+    await target(page).click();
+    try {
+      await page.locator(`${selector.slot}[data-playback=loading]`).waitFor();
+      await checkLight(page, "paused");
+    } finally { releaseLoad(); }
+    await started(page);
+
+    // Returning to the library must not strand the light or restart playback.
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await ended(page);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator(".library-page > .warm-atmosphere[data-moving=true]").waitFor();
+    await checkLight(page, "running");
+    assert.equal(await page.locator(selector.overlay).count(), 0);
 
     for (const [control, dialog] of [
       [page.getByRole("button", { name: "全局搜索字幕", exact: true }), "全局字幕搜索"],
@@ -235,10 +319,11 @@ async function playbackProof(page, how, label) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => scrollTo(0, 0));
     let blocked = true;
-    await page.route("**/art/naiwa/*-laugh.webm", route => blocked ? route.abort() : route.continue());
+    await page.route("**/art/naiwa/*-laugh.webm*", route => blocked ? route.abort() : route.continue());
     await target(page).click();
     await page.getByRole("status").filter({ hasText: "奶蛙动画暂未载入" }).waitFor();
     await ended(page);
+    await checkLight(page, "running");
     assert.deepEqual(await digest(page), idle);
     blocked = false;
     await target(page).click(); await started(page);
@@ -265,7 +350,7 @@ async function playbackProof(page, how, label) {
     console.log(JSON.stringify({ flat, replay, matte, touch, flatAndMatteReturnPixelExact: true,
       checks: ["transparent-corner/drag guard", "gaze bounds", "native settings and persistence",
         "no eager video or unselected assets", "topbar pass-through", "route/dialog/style/reduced/scroll cleanup",
-        "load failure recovery", "square theme", "no application writes"] }, null, 2));
+        "load failure recovery", "warm light pause/resume and hidden-tab cleanup", "square theme", "no application writes"] }, null, 2));
     await mobile.close();
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

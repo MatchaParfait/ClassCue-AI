@@ -1,5 +1,5 @@
 import type { MascotLook } from "./preference";
-import type { Point, Rig } from "./scene";
+import { MEDIA_FPS, type Point, type Rig } from "./scene";
 
 // Pixel coordinates measured on the authored 480 × 576 neutral render.
 type Box = readonly [number, number, number, number];
@@ -29,7 +29,8 @@ export function mascotArt(look: MascotLook) {
   const prefix = `${import.meta.env.BASE_URL}art/naiwa/naiwa-${look}-`;
   return {
     idle: prefix + "idle.png",
-    video: prefix + "laugh.webm",
+    // The desktop host may cache the older 30 fps file at this path for an hour.
+    video: prefix + `laugh.webm?v=${MEDIA_FPS}`,
     eyeBase: prefix + "eye-base.png",
     eyeSheet: prefix + "eyes.png",
     irises: LOOKS[look].irises,

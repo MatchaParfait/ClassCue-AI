@@ -225,7 +225,7 @@
     scrollbar-width:thin; pointer-events:auto; margin-top:0;
   }
   .task-space[data-loading-sky] .task-space-dossier .task-space-result-heading {
-    position:sticky; top:-18px; padding:10px 0; z-index:1; background:var(--atelier-night); border-radius:8px;
+    position:sticky; top:-18px; padding:10px 14px; z-index:1; background:var(--atelier-night); border-radius:8px;
   }
   .task-space[data-loading-sky] .task-space-dossier .task-space-result-list { max-height:none; overflow:visible; }
 

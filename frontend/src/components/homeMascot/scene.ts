@@ -1,8 +1,9 @@
 export const MEDIA_WIDTH = 480;
 export const MEDIA_HEIGHT = 576;
+export const MEDIA_FPS = 60;
 export const PLAY_SECONDS = 4;
 export const VISUAL_START = 0.10; // Exact poster frames before the rig starts moving.
-export const VISUAL_END = 119 / 30; // Last frame is the exact poster again.
+export const VISUAL_END = PLAY_SECONDS - 2 / MEDIA_FPS; // The last two source frames use the poster.
 export const PORTRAIT_WIDTH = 400;
 export const PORTRAIT_HEIGHT = 310;
 const PORTRAIT_EYE = { x: 117, y: 82 };
