@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Ban, CheckCircle2, Clock3, LoaderCircle, PauseCircle, RotateCcw, Settings2 } from "lucide-react";
 import { cancelJob, resumeJob, retryBatch } from "../api/client";
-import { isTaskTerminal, taskLabel, taskTypeLabel } from "../hooks/useTaskStatus";
+import { isRetiredSearchJob, isTaskTerminal, taskLabel, taskTypeLabel } from "../hooks/useTaskStatus";
 import { FireRedResourceStatus } from "./FireRedResourceStatus";
 import type { Job } from "../types";
 import { hasActivePreparation, ModelPreparationProgress } from "./ModelPreparationProgress";
@@ -40,7 +40,8 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
   if (error) return <div className="task-load-error" role="alert"><AlertCircle size={18} /><span>任务状态读取失败</span>
     <button className="secondary-button compact" onClick={onRetryLoad}><RotateCcw size={15} />重新读取</button></div>;
   if (!job) return <div className="task-empty"><Clock3 size={28} /><strong>{loading ? "正在读取任务" : "暂无处理任务"}</strong></div>;
-  const running = !isTaskTerminal(job);
+  const retired = isRetiredSearchJob(job);
+  const running = !retired && !isTaskTerminal(job);
   const cleaning = isCleanupJob(job);
   const migrating = job.job_type === "storage_migration";
   const downloadPaused = job.stage === "download_paused";
@@ -63,7 +64,7 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       : preparing ? <ModelPreparationProgress job={job} label={pptResources ? "PPT GPU 安装进度" : undefined} />
       : <div className="job-progress"><span style={{ width: `${progress}%` }} /></div>}
     <p className="task-message">{job.message}</p>
-    {!preparing && hasActivePreparation(job) && <ModelPreparationProgress job={job} />}
+    {!preparing && !retired && hasActivePreparation(job) && <ModelPreparationProgress job={job} />}
     {summary && <dl className="task-summary">{(job.job_type === "course_sequence" ? [
       ["已完成", summary.completed], ["已跳过", summary.skipped],
       ["失败", summary.failed], ["待处理", summary.pending_asr],
@@ -80,13 +81,14 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
     {job.retranscription_warning && <p className="field-error" role="status">{job.retranscription_warning.message}</p>}
     {["asr_prepare", "asr_download_cleanup"].includes(job.job_type ?? "") && <TaskModelDownloadControls job={job} onJob={onJob} />}
     <div className="task-commands">
-      {job.status === "resource_paused" ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("resume")}>{commandIcon}{job.retranscription_warning ? "确认并继续任务" : "继续任务"}</button>
+      {retired ? <button className="secondary-button" onClick={() => onOpen(job)}>查看旧检索缓存</button>
+        : job.status === "resource_paused" ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("resume")}>{commandIcon}{job.retranscription_warning ? "确认并继续任务" : "继续任务"}</button>
         : job.can_retry
           ? <button className="primary-button" aria-busy={command.isPending} disabled={command.isPending} onClick={() => command.mutate("retry")}>{commandIcon}{job.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
           : <button className="secondary-button" onClick={() => onOpen(job)}>{pptResources ? "打开 PPT 设置" : migrating ? "打开存储设置" : ["course_transcribe", "course_sequence"].includes(job.job_type ?? "") ? "打开视频库" : "打开处理详情"}</button>}
-      {job.status === "awaiting_api" && <button className="secondary-button" onClick={onSettings}><Settings2 size={16} />AI 服务设置</button>}
+      {!retired && job.status === "awaiting_api" && <button className="secondary-button" onClick={onSettings}><Settings2 size={16} />AI 服务设置</button>}
     </div>
-    {!migrating && job.job_type !== "semantic_cleanup" && (running || job.status === "resource_paused") && <div className="task-danger-zone"><button className="stop-job-button"
+    {!migrating && !retired && (running || job.status === "resource_paused") && <div className="task-danger-zone"><button className="stop-job-button"
       disabled={command.isPending || job.stage === "stopping"} onClick={() => command.mutate("stop")}><Ban size={15} />
       {command.isPending || job.stage === "stopping" ? "正在请求停止…" : "停止任务"}</button>
     </div>}

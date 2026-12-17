@@ -57,7 +57,7 @@ async function main() {
   }
   try {
     await startServer();
-    browser = await chromium.launch({ executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+    browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
     page = await browser.newPage({ viewport: { width: 1316, height: 949 },
       recordVideo: process.env.THEME_QA || process.env.SEARCH_QA ? { dir: output, size: { width: 1440, height: 960 } } : undefined });
     await page.addInitScript(() => {

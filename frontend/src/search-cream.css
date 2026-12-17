@@ -97,7 +97,7 @@
       background: linear-gradient(165deg, #abe597, var(--ui-accent) 90%); box-shadow: -1px -3px 0 -1px #438742;
       rotate: -5deg;
     }
-    :is(.global-search-range, .global-search-mode) {
+    .global-search-range {
       padding: 3px; gap: 2px; background: #fffef795; border-radius: 15px;
       border: 1px solid #b0a3584a; box-shadow: var(--cue-glint);
       button { min-height: 31px; padding: 5px 12px; border-radius: 11px; color: #394635; font-weight: 520; }
@@ -106,7 +106,6 @@
         color: #19351d; font-weight: 700;
       }
     }
-    .global-search-mode { border-color: #fffdf4b8; }
     .global-search-field {
       margin-inline: var(--cue-inset); gap: 10px; padding-block: 4px;
       border: 1px solid #a8b291ad; border-radius: 17px;
@@ -182,12 +181,6 @@
     .global-search-preview-caption { background: var(--ui-surface); }
     .global-search-preview-caption strong { padding-right: 76px; color: #265930; font-weight: 660; }
   }
-  @media (min-width: 540px) {
-    .global-search-dialog .global-search-scope:has(> .global-search-mode) {
-      position: absolute; right: calc(var(--cue-inset) + 48px); top: 19px; margin: 0;
-    }
-    .global-search-heading:has(+ .global-search-scope > .global-search-mode) > div { padding-right: 134px; }
-  }
   @media (max-width: 760px) {
     .global-search-backdrop { padding-top: 16px; }
     .global-search-dialog {
@@ -215,7 +208,7 @@
     .global-search-heading { animation: cue-sunrise .33s var(--cue-ease); }
     .global-search-dialog[data-exiting] .global-search-heading { animation: cue-sunrise .12s ease-in reverse; }
     .global-search-empty > svg { animation: cue-turn .42s var(--cue-ease); }
-    .global-search-dialog :is(.global-search-mode, .global-search-range) button[aria-pressed="true"] {
+    .global-search-dialog .global-search-range button[aria-pressed="true"] {
       animation: cue-switch .26s var(--cue-ease);
       background-repeat: no-repeat;
       &:first-child { background-position: right; }

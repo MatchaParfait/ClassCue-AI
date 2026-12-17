@@ -10,7 +10,7 @@ if (!['--clips', '--courses'].includes(mode) || !python || !isAbsolute(python)) 
   throw new Error("请传入 --clips 或 --courses，并提供 ClassCue 的 Python 完整路径。");
 }
 const application = { python, project_root: fileURLToPath(new URL("../../", import.meta.url)) };
-const server = new Server({ name: mode === "--clips" ? "classcue-clips" : "classcue", version: "0.14.0" },
+const server = new Server({ name: mode === "--clips" ? "classcue-clips" : "classcue", version: "0.15.0" },
   { capabilities: { tools: {} } });
 const clipTool = {
   name: "read_clip",

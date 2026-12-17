@@ -375,8 +375,6 @@ class VideoStore:
             initialize_subtitle_search(connection)
             from classcue.library_search.phonetics import initialize_phonetic_search
             initialize_phonetic_search(connection)
-            from classcue.library_search.semantic_index import initialize_semantic_index
-            initialize_semantic_index(connection)
             initialize_legacy_search_history(connection)
             from classcue.playback.bookmarks import initialize_study_bookmarks
             initialize_study_bookmarks(connection)
@@ -2304,7 +2302,10 @@ class VideoStore:
             ).fetchall()
 
     def mark_jobs_interrupted(self) -> int:
+        from classcue.library_search.retired_vectors import interrupt_retired_jobs
+
         with self.connect() as connection:
+            retired = interrupt_retired_jobs(connection)
             for alignment in connection.execute(
                 "SELECT id, request_json FROM processing_jobs WHERE job_type = 'secondary_view_align' "
                 "AND status IN ('queued', 'running')"
@@ -2367,4 +2368,4 @@ class VideoStore:
                     "UPDATE videos SET status = 'failed' WHERE id = ? AND status = 'processing'",
                     (video_id,),
                 )
-            return cursor.rowcount
+            return cursor.rowcount + retired

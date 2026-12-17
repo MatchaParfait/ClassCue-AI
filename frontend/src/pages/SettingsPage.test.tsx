@@ -31,6 +31,7 @@ async function waitFor(check: () => void) {
 function mountSettings(path = "/settings", models = catalogue, guidedSection?: GuidedSettingsSection) {
   mockDirectories();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(api.request).mockResolvedValue({ available: false });
   vi.mocked(api.getAsrModels).mockResolvedValue(models);
   vi.mocked(api.getLibraryStatus).mockResolvedValue({
     data_root: "D:\\course", database_path: "D:\\course\\project.db", temp_audio_dir: "D:\\course\\audio", video_count: 0,
@@ -282,8 +283,8 @@ it("does not inspect ASR models or AI services in the default storage category",
   const page = mountSettings();
   try {
     await waitFor(() => expect(api.getStorageDirectories).toHaveBeenCalled());
-    expect(page.container.querySelectorAll(".settings-navigation button:not(.settings-onboarding-trigger)")).toHaveLength(10);
-    expect(page.container.querySelector(".settings-navigation")?.textContent).toContain("课程检索");
+    expect(page.container.querySelectorAll(".settings-navigation button:not(.settings-onboarding-trigger)")).toHaveLength(9);
+    expect(page.container.querySelector(".settings-navigation")?.textContent).not.toContain("课程检索");
     expect(page.container.querySelector(".settings-navigation")?.textContent).toContain("快捷键");
     expect(page.container.querySelector(".settings-navigation")?.textContent).toContain("桌面设置");
     expect(page.container.querySelector(".settings-navigation")?.textContent).not.toContain("工作区");
@@ -802,6 +803,7 @@ it.each(["cpu", "gpu"] as const)("hides Nano from an old backend without a retir
     { id: "dolphin-small-cn", name: "Dolphin", engine: "dolphin",
       device: "cpu" as const, selected: false, downloaded: true, cache_size_bytes: 1000 },
   ];
+  vi.mocked(api.request).mockResolvedValue({ available: false });
   vi.mocked(api.getAsrModels).mockResolvedValue(models);
   vi.mocked(api.getAsrModelStatus).mockImplementation(async (id) => models.find((model) => model.id === id)!);
   vi.mocked(api.selectAsrModel).mockResolvedValue(undefined);

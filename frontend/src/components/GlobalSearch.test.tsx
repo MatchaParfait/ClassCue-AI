@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FolderSubtitleSearchButton, GlobalSearchButton, GlobalSearchProvider } from "./GlobalSearch";
 import { getLibrary, getLibraryStatus, searchSubtitles } from "../api/client";
-import { searchSemanticSubtitles } from "../api/semantic";
 import type { SubtitleSearchHit, SubtitleSearchResult } from "../types";
 
 vi.mock("../api/client", () => ({
@@ -14,7 +13,6 @@ vi.mock("../api/client", () => ({
   getSearchPreviewUrl: (videoId: number, timeMs: number, libraryId: string) =>
     `/api/videos/${videoId}/preview-frame?time_ms=${timeMs}&library_id=${libraryId}`,
 }));
-vi.mock("../api/semantic", () => ({ searchSemanticSubtitles: vi.fn() }));
 vi.mock("./Motion", () => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,
   useIsPresent: () => true,
@@ -92,90 +90,16 @@ it("debounces, groups literal highlights, navigates by keyboard and retains the 
   expect(vi.mocked(searchSubtitles).mock.calls[1][3]).toBe(1);
 });
 
-it("only invokes semantic inference when selected and keeps folder scope and index coverage visible", async () => {
-  vi.mocked(searchSemanticSubtitles).mockResolvedValue({
-    ...result("减少重复保存", [hit(2, 9)]), snapshot_id: "a".repeat(64),
-    semantic_coverage: { video_count: 2, with_subtitles: 2, missing_subtitles: 0,
-      indexed_videos: 1, pending_videos: 1, chunk_count: 4 },
-  });
-  act(() => button("搜索文件夹字幕").click());
-  type("减少重复保存"); await tick();
-  expect(searchSemanticSubtitles).not.toHaveBeenCalled();
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  await tick();
-  expect(vi.mocked(searchSemanticSubtitles).mock.calls[0].slice(0, 2)).toEqual(["减少重复保存", 0]);
-  expect(vi.mocked(searchSemanticSubtitles).mock.calls[0][3]).toBe(7);
-  expect(container.textContent).toContain("1 个字幕视频尚未建立索引");
-  expect(container.querySelector('[role="option"]')?.id).toBe("search-hit-2:9");
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[0].click());
-  await tick();
-  expect(searchSubtitles).toHaveBeenCalledTimes(2);
-});
-
-it("switches the search dialog to literal-only when the desktop bridge connects", async () => {
+it("uses keyword search without a model in browser and desktop contexts", async () => {
   open();
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  vi.stubGlobal("pywebview", { api: {
-    describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(), set_close_behavior: vi.fn(),
-  } });
-  act(() => window.dispatchEvent(new Event("pywebviewready")));
   expect(container.querySelector('[aria-label="字幕搜索方式"]')).toBeNull();
   type("分治"); await tick();
-  expect(searchSemanticSubtitles).not.toHaveBeenCalled();
   expect(searchSubtitles).toHaveBeenCalledWith("分治", 0, expect.any(AbortSignal), undefined);
+  vi.stubGlobal("pywebview", { api: { describe: vi.fn() } });
+  act(() => window.dispatchEvent(new Event("pywebviewready")));
+  expect(container.querySelector('[aria-label="字幕搜索方式"]')).toBeNull();
   expect(container.querySelectorAll("mark")).toHaveLength(2);
-});
-
-it("points to transcription when a folder has videos without subtitles", async () => {
-  vi.mocked(searchSemanticSubtitles).mockResolvedValue({
-    ...result("课堂内容", []), snapshot_id: "a".repeat(64), empty_reason: "no_subtitles",
-    semantic_coverage: { video_count: 1, with_subtitles: 0, missing_subtitles: 1,
-      indexed_videos: 0, pending_videos: 0, chunk_count: 0 },
-  });
-  act(() => button("搜索文件夹字幕").click());
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  type("课堂内容"); await tick();
-  expect(container.textContent).toContain("当前范围内的视频还没有字幕，请先转写");
-  expect(container.textContent).not.toContain("检查索引状态");
-});
-
-it("reports subtitle coverage gaps and the candidate limit alongside semantic results", async () => {
-  vi.mocked(searchSemanticSubtitles).mockResolvedValue({
-    ...result("课堂内容", [hit(1, 1)]), snapshot_id: "a".repeat(64), semantic_candidates_truncated: true,
-    semantic_coverage: { video_count: 3, with_subtitles: 2, missing_subtitles: 1,
-      indexed_videos: 1, pending_videos: 1, chunk_count: 101 },
-  });
-  open();
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  type("课堂内容"); await tick();
-  expect(container.querySelectorAll('[role="option"]')).toHaveLength(1);
-  expect(container.textContent).toContain("1 个视频缺少字幕");
-  expect(container.textContent).toContain("1 个字幕视频尚未建立索引");
-  expect(container.textContent).toContain("语义候选达到上限");
-});
-
-it("counts accumulated semantic candidates for each video across pages", async () => {
-  const query = "重复保存";
-  const semantic_coverage = { video_count: 1, with_subtitles: 1, missing_subtitles: 0,
-    indexed_videos: 1, pending_videos: 0, chunk_count: 25 };
-  const page = (offset: number, count: number) => ({
-    ...result(query, Array.from({ length: count }, (_, index) => ({
-      ...hit(2, offset + index + 1), video_match_count: count,
-    })), { total: 25, offset, has_more: offset === 0 }),
-    snapshot_id: "a".repeat(64), semantic_coverage,
-  });
-  vi.mocked(searchSemanticSubtitles).mockResolvedValueOnce(page(0, 20))
-    .mockResolvedValueOnce(page(20, 5));
-  open();
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  type(query); await tick();
-  expect(container.querySelector(".global-search-video")?.textContent).toContain("已加载 20 处候选");
-  act(() => container.querySelector<HTMLButtonElement>(".global-search-more")!.click());
-  await tick();
-  expect(container.querySelectorAll('[role="option"]')).toHaveLength(25);
-  expect(container.querySelector(".global-search-video")?.textContent).toContain("已加载 25 处候选");
-  expect(container.querySelector(".global-search-video")?.textContent).not.toContain("处匹配");
-  expect(vi.mocked(searchSemanticSubtitles).mock.calls.at(-1)?.[4]).toBe("a".repeat(64));
+  expect(searchSubtitles).toHaveBeenCalledTimes(1);
 });
 
 function selectFolder(value: string) {
@@ -185,29 +109,6 @@ function selectFolder(value: string) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-
-it("restarts semantic search from page one after a pagination snapshot expires", async () => {
-  const query = "重复保存";
-  const semantic_coverage = { video_count: 1, with_subtitles: 1, missing_subtitles: 0,
-    indexed_videos: 1, pending_videos: 0, chunk_count: 25 };
-  vi.mocked(searchSemanticSubtitles).mockResolvedValueOnce({
-    ...result(query, [hit(2, 1)], { has_more: true, total: 25 }),
-    snapshot_id: "a".repeat(64), semantic_coverage,
-  }).mockRejectedValueOnce(new Error("搜索资料或参数已变化"))
-    .mockResolvedValueOnce({ ...result(query, [hit(2, 9)]), snapshot_id: "b".repeat(64), semantic_coverage });
-  open();
-  act(() => container.querySelectorAll<HTMLButtonElement>(".global-search-mode button")[1].click());
-  type(query); await tick();
-  act(() => container.querySelector<HTMLButtonElement>(".global-search-more")!.click()); await tick();
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("搜索资料或参数已变化");
-  act(() => [...container.querySelectorAll<HTMLButtonElement>('[role="alert"] button')]
-    .find(item => item.textContent === "重试")!.click());
-  await tick();
-  expect(vi.mocked(searchSemanticSubtitles).mock.calls.at(-1)?.[1]).toBe(0);
-  expect(vi.mocked(searchSemanticSubtitles).mock.calls.at(-1)?.[4]).toBeUndefined();
-  expect(container.querySelector('[role="option"]')?.id).toBe("search-hit-2:9");
-  expect(container.querySelector('[role="alert"]')).toBeNull();
-});
 
 it("offers only first-level folder prefixes and preserves keywords while switching and paginating", async () => {
   open(); await tick(1);

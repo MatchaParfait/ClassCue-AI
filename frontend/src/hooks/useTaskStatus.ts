@@ -39,6 +39,10 @@ export function taskLabel(status: string) {
   }[status] ?? status;
 }
 
+export function isRetiredSearchJob(job: Job) {
+  return ["semantic_prepare", "semantic_index", "semantic_setup", "semantic_cleanup"].includes(job.job_type ?? "");
+}
+
 export function taskTypeLabel(job: Job) {
   if (job.job_type === "slide_extract") return "PPT 提取";
   if (job.job_type === "slide_prepare") return "PPT CUDA 准备";
