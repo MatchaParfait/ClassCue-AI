@@ -143,7 +143,7 @@ it("starts panel choreography with the first scene frame and does not restart on
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('running');
   await render({ stage: "transcribing", progress: 30 });
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('running');
-  const event = new Event('animationend', { bubbles: true }); Object.defineProperty(event, 'animationName', { value: 'space-unroll-up' });
+  const event = new Event('animationend', { bubbles: true }); Object.defineProperty(event, 'animationName', { value: 'asr-caption-arrive' });
   act(() => host.querySelector('.task-space-transcript')!.dispatchEvent(event));
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('done');
   act(() => callbacks.onReady?.(true));

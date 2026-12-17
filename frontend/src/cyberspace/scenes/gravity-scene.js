@@ -22,6 +22,7 @@ import { referenceCamera, referenceRibbon, referenceHole, referenceFragments, re
 const hitShader = `
 uniform sampler2D uStates;
 uniform float uEmphasisRed;
+uniform vec3 uMatchedInk;
 vec3 subtitleState(vec2 uv){
  vec2 tile=fract(uv)*vec2(4.,12.);
  float row=min(11.,floor((1.-fract(uv.y))*12.));
@@ -32,8 +33,9 @@ vec3 subtitleState(vec2 uv){
 }
 vec3 subtitleTint(vec3 color,vec2 uv){
  vec3 state=subtitleState(uv);
- vec3 hitColor=mix(vec3(.32,1.,.52),vec3(1.,.035,.055),state.g*uEmphasisRed);
- return mix(color,hitColor*(1.+state.g*.25),state.r)*state.b;
+ vec3 hitColor=mix(uMatchedInk,vec3(1.,.035,.055),state.g*uEmphasisRed);
+ float settled=state.r*(1.-state.g*uEmphasisRed);
+ return mix(color,hitColor*(1.+state.g*.25+.28*settled),state.r)*state.b;
 }`;
 const fract = n => n - Math.floor(n);
 const smooth = THREE.MathUtils.smoothstep;
@@ -65,7 +67,12 @@ const evidenceInk = `
   float border=1.-smoothstep(.0,edgeWidth*1.3,edgeDistance);
   float fringe=exp(-edgeDistance*72.)*(.08+particle*.28);
   float ribbon=(border*(.42+particle*1.42)+fringe)*membrane;
-  float primary=text*((1.05*rowAccent+hover*3.5+wave*4.)*pulse+evidence*2.6);
+  // At a wide, moving view a thin glyph is filtered over the brighter
+  // optical disk. Strengthen the real settled strokes, not the whole fold
+  // or a duplicate foreground label. Picking uses the same atlas cell.
+  float settled=inkState.r*(1.-inkState.g*uEmphasisRed);
+  float strokeInk=mix(text,sqrt(max(0.,text)),.70*settled);
+  float primary=strokeInk*((1.05*rowAccent+hover*3.5+wave*4.)*pulse+evidence*2.6+.98*settled);
   float readable=1.-.85*smoothstep(.12,.28,fwidth(lettering.y));
 `;
 
@@ -129,11 +136,15 @@ export class GravitySubtitleScene {
     }
     if (!referenceTexture) {
       this.emphasisRed = { value: 0 };
+      // Physical ribbons are composited against a lit disk in linear
+      // light. Richer green here survives that blend, including minified ink.
+      const matchedInk = { value: new THREE.Color(.012, .96, .13) };
       this.hole.material.uniforms.uArrival = { value: 1 };
       for (const mesh of this.sheets) {
         mesh.material.uniforms.uArrival = { value: 1 };
         mesh.material.uniforms.uStates = { value: this.atlas.states };
         mesh.material.uniforms.uEmphasisRed = this.emphasisRed;
+        mesh.material.uniforms.uMatchedInk = matchedInk;
         mesh.material.uniforms.uTextTime = { value: 0 };
         mesh.material.uniforms.uEvidence = { value: new THREE.Vector4() };
         mesh.material.uniforms.uEvidenceStrength = { value: 0 };
@@ -147,10 +158,11 @@ export class GravitySubtitleScene {
           .replace('  gl_FragColor = vec4(tint * luminosity, 1.0);',
             '  gl_FragColor = vec4(tint * luminosity, uArrival);\n  gl_FragColor.rgb *= 1. - smoothstep(.45, 1., max(-vUv.x, vUv.x - 1.));')
           .replace('tint * luminosity',
-          '((mix(subtitleTint(tint,lettering),mix(vec3(.08,1.,.28),vec3(1.,.035,.055),uEmphasisRed)*inkState.b,evidence)*primary + tint*fineInk*inkState.b*(.08+coreLight*.12)*readable + mix(tint,uColor,.76)*(ribbon+sheet))*uVisibility*mix(1.,.7,uEvidenceStrength*(1.-region)) + mix(vec3(.24,.95,.5),vec3(1.,.035,.055),uEmphasisRed)*locator*1.2)*mix(1.,smoothstep(1.2,3.2,length(cameraPosition-vWorld)),uNavigationSafety)');
+          '((mix(subtitleTint(tint,lettering),mix(uMatchedInk,vec3(1.,.035,.055),uEmphasisRed)*inkState.b,evidence)*primary + tint*fineInk*inkState.b*(.08+coreLight*.12)*readable + mix(tint,uColor,.76)*(ribbon+sheet))*uVisibility*mix(1.,.7,uEvidenceStrength*(1.-region)) + mix(uMatchedInk,vec3(1.,.035,.055),uEmphasisRed)*locator*1.2)*mix(1.,smoothstep(1.2,3.2,length(cameraPosition-vWorld)),uNavigationSafety)');
       }
       this.fragments.material.uniforms.uStates = { value: this.atlas.states };
       this.fragments.material.uniforms.uEmphasisRed = this.emphasisRed;
+      this.fragments.material.uniforms.uMatchedInk = matchedInk;
       this.fragments.material.uniforms.uArrival = { value: 1 };
       this.fragments.material.uniforms.uNavigationSafety = { value: 0 };
       this.fragments.material.uniforms.uContextDim = { value: 1 };
@@ -336,6 +348,8 @@ export class GravitySubtitleScene {
       ? smooth(age, 0, .16) * (1 - smooth(age, 1.9, 2.6)) : 0;
     this.evidenceStrength = emphasis;
     if (h.uWitness) updateWitness(h.uWitness.value, movingAnchor, camera, this.journey, !reduced && featureMapping != null);
+    this.press?.update(this.atlas, movingAnchor, this.waitingEvidence ? null : featureMapping,
+      this.journey, this.uniforms.uTime.value, this.renderRatio, aspect);
     if (f.uContextDim) f.uContextDim.value = 1 - emphasis * .3;
     this.sheets.forEach((mesh, i) => {
       const u = mesh.material.uniforms;
@@ -541,7 +555,7 @@ export class GravitySubtitleScene {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.character?.dispose();
+    this.character?.dispose(); this.press?.dispose();
     const geometries = new Set([this.pickGeometry]), materials = new Set([this.pickMaterial]);
     this.scene.traverse(node => { if (node.geometry) geometries.add(node.geometry); if (node.material) materials.add(node.material); });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());

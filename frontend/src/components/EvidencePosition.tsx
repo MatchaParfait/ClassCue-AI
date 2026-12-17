@@ -12,15 +12,24 @@ const clock = (ms: number) => {
 
 // The rail is an index into the actual transcript, not audio amplitude, model
 // attention, or inference progress. Render one path even for long lectures.
-export function transcriptIndex(lines: Subtitle[]) {
+function transcriptRange(lines: Subtitle[]) {
   let start = Infinity, end = -Infinity;
   for (const line of lines) {
     if (!(line.end_ms > line.start_ms) || !line.text.trim()) continue;
     start = Math.min(start, line.start_ms); end = Math.max(end, line.end_ms);
   }
   if (!Number.isFinite(end - start) || end <= start) return null;
-  const density = Array<number>(bins).fill(0);
   const at = (ms: number) => clamp((ms - start) / (end - start));
+  return { at, start, end };
+}
+
+// Preserve the density index for consumers that need it. The time ruler
+// itself only needs the extent; don't walk every character on long lectures.
+export function transcriptIndex(lines: Subtitle[]) {
+  const range = transcriptRange(lines);
+  if (!range) return null;
+  const { at, start, end } = range;
+  const density = Array<number>(bins).fill(0);
   for (const line of lines) {
     if (!(line.end_ms > line.start_ms)) continue;
     const slot = Math.min(bins - 1, Math.floor(at(line.start_ms) * bins));
@@ -36,7 +45,7 @@ export function transcriptIndex(lines: Subtitle[]) {
 }
 
 export const EvidencePosition = memo(function EvidencePosition({ lines, span }: { lines: Subtitle[]; span: Span }) {
-  const index = useMemo(() => transcriptIndex(lines), [lines]);
+  const index = useMemo(() => transcriptRange(lines), [lines]);
   if (!index || !(span.end_ms > span.start_ms) || span.end_ms <= index.start || span.start_ms >= index.end) return null;
   // A break between two lines is not evidence. Use the same half-open
   // temporal intersection as mapMarkers, and ignore blank placeholders.
@@ -44,13 +53,13 @@ export const EvidencePosition = memo(function EvidencePosition({ lines, span }: 
     && line.end_ms > span.start_ms && line.text.trim())) return null;
   const left = index.at(span.start_ms) * 100;
   const width = index.at(span.end_ms) * 100 - left;
-  return <span className="evidence-position" title="字幕分布与当前片段的位置">
+  return <span className="evidence-position" title="当前片段在字幕时间轴上的位置">
     <time>{clock(span.start_ms)} – {clock(span.end_ms)}</time>
     <svg viewBox="0 0 288 18" aria-hidden="true" preserveAspectRatio="none">
-      <path d="M0,16H288" opacity=".3" stroke="currentColor" />
-      <path d={index.path} opacity=".68" strokeWidth="2.2" strokeLinecap="round" stroke="currentColor" />
-      <rect x={left + "%"} width={width + "%"} height="17" rx="2" opacity=".4" fill="currentColor" />
-      <line x1={left + "%"} x2={left + "%"} y1="1" y2="17" strokeWidth="2" strokeLinecap="round" stroke="white" />
+      <path d="M0,9H288" opacity=".35" stroke="currentColor" strokeWidth="2" />
+      <path d="M0,9H288" opacity=".5" stroke="currentColor" strokeWidth="7" strokeDasharray="2 22" />
+      <rect x={left + "%"} y="5" width={width + "%"} height="8" rx="4" opacity=".85" fill="currentColor" />
+      <line x1={left + "%"} x2={left + "%"} y1="3" y2="15" strokeWidth="4" strokeLinecap="round" stroke="white" />
     </svg>
   </span>;
 });
@@ -61,6 +70,7 @@ export function DemoExcerpt({ lines, marker, position }: { lines: Subtitle[]; ma
   if (!span) return null;
   return <div className="demo-excerpt" data-evidence={Boolean(marker)}>
     <div><span>{marker ? "考点原文" : "字幕摘录"}</span><EvidencePosition lines={lines} span={span} /></div>
+    {marker && <strong>{marker.title}</strong>}
     <blockquote key={span.start_ms}>{marker ? marker.source_quote : sample?.text}</blockquote>
   </div>;
 }

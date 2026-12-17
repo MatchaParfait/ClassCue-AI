@@ -62,3 +62,25 @@ it('does not conceal a valid fallback forever when a character asset cannot load
   handoff.advance(.5, { ready: false }); handoff.advance(.5, { ready: false });
   expect(handoff.active).toBe(false);
 });
+
+it('starts at the measured Orbits aperture and moves into the CSS-transformed analysis lens', () => {
+  host.className = 'task-space-body';
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({ left: 40, top: 60, width: 1200, height: 500 });
+  const bounds = vi.spyOn(canvas, 'getBoundingClientRect')
+    .mockReturnValueOnce({ left: 40, top: 110, width: 600, height: 250 })
+    .mockReturnValue({ left: -80, top: -40, width: 1440, height: 600 });
+  handoff.observe({ phase: 'transcribing' }, null, capture);
+  handoff.observe(snapshot, 'transcribing', capture);
+  const still = host.querySelector('.subtitle-stage-handoff > div > div');
+  expect([still.style.left, still.style.top, still.style.width, still.style.height])
+    .toEqual(['25%', '35%', '50%', '50%']);
+  expect(still.style.transform).toBe('translate(-50%, -50%)');
+  handoff.advance(.75, { anchor: { x: .5, y: .5, radius: .12 } });
+  // Camera centre projects to (50%, 40%) in the new CSS viewport.
+  const [x, y] = still.style.transform.match(/-?[0-9.]+%/g).map(parseFloat);
+  expect(x).toBeCloseTo(0); expect(y).toBeCloseTo(-40);
+  expect(bounds).toHaveBeenCalledTimes(2);
+  handoff.advance(.16);
+  expect(still.isConnected).toBe(false);
+  expect(host.querySelectorAll('canvas')).toHaveLength(1);
+});

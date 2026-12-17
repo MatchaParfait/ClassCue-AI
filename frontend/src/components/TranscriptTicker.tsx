@@ -77,7 +77,7 @@ function reduce(state: Feed, action: Action): Feed {
 }
 function time(ms: number) { const seconds = Math.floor(ms / 1000); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; }
 
-export function TranscriptTicker({ subtitles, live, reduced, paused }: { subtitles: Subtitle[]; live: boolean; reduced: boolean; paused: boolean }) {
+export function TranscriptTicker({ subtitles, live, reduced, paused, fromOrbit }: { subtitles: Subtitle[]; live: boolean; reduced: boolean; paused: boolean; fromOrbit?: boolean }) {
   const [feed, dispatch] = useReducer(reduce, undefined, initial);
   const clock = useRef({ turn: -1, remaining: 0 });
   useEffect(() => { dispatch({ type: "sync", subtitles, live, reduced }); }, [subtitles, live, reduced]);
@@ -99,7 +99,7 @@ export function TranscriptTicker({ subtitles, live, reduced, paused }: { subtitl
         const current = index === feed.rows.length - 1;
         const reveal = !current || reduced || ["idle", "holding"].includes(feed.phase) ? "settled" : scrolling ? "pending" : "active";
         return <li key={item.key} data-subtitle-key={item.key} data-current={current} data-reveal={reveal}>
-          <time>{time(item.subtitle.start_ms)}</time><SubtitleReveal text={item.subtitle.text} durationMs={item.duration} state={reveal} />
+          <time>{time(item.subtitle.start_ms)}</time><SubtitleReveal text={item.subtitle.text} durationMs={item.duration} state={reveal} fromOrbit={fromOrbit && !reduced} />
         </li>;
       })}
     </ol>

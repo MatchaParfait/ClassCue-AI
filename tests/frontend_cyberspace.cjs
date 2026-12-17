@@ -123,7 +123,12 @@ with av.open(sys.argv[1], 'w') as container:
     });
     assert.ok(point, `Scene has an interactive exposed region ${label}`);
     const scroll = await page.evaluate(() => scrollY);
-    const panel = await page.locator('.task-space-dossier').boundingBox();
+    // On the open sky the dossier itself covers the whole stage. Its centre
+    // is the exposed camera, so exercise the actual scrollable settings here.
+    const telemetry = await page.locator('.task-space[data-loading-sky]').count()
+      ? page.locator('.task-space-source dl')
+      : page.locator('.asr-flight-telemetry, .task-space-dossier').first();
+    const panel = await telemetry.boundingBox();
     await page.mouse.move(point.x, point.y); await page.mouse.wheel(0, -120);
     await page.waitForFunction(() => Number(document.querySelector('.task-space canvas').dataset.viewZoom) > 1.15);
     await page.waitForTimeout(700);
@@ -131,24 +136,32 @@ with av.open(sys.argv[1], 'w') as container:
     assert.ok(Math.abs(view.yaw) + Math.abs(view.pitch) > .001, `Pointer changes the scene angle ${label}`);
     assert.ok(Math.abs(view.yaw) < .053 && Math.abs(view.pitch) < .036, 'Tilt stays subtle');
     assert.equal(await page.evaluate(() => scrollY), scroll, 'Scene wheel does not scroll the page');
-    assert.deepEqual(await page.locator('.task-space-dossier').boundingBox(), panel, 'UI does not scale with the scene');
+    assert.deepEqual(await telemetry.boundingBox(), panel, 'UI does not scale with the scene');
     await page.screenshot({ path: path.join(output, `view-zoom-tilt-${label}.png`) });
     await page.mouse.wheel(0, 120);
     await page.waitForFunction(() => Math.abs(Number(document.querySelector('.task-space canvas').dataset.viewZoom) - 1) < .001);
-    await page.locator('.task-space-dossier').hover(); await page.mouse.wheel(0, 150); await page.waitForTimeout(1200);
+    await telemetry.hover(); await page.mouse.wheel(0, 150); await page.waitForTimeout(1200);
     assert.equal(await page.locator('.task-space canvas').getAttribute('data-view-zoom'), '1.0000', 'Panel scrolling does not zoom');
     assert.equal(await page.locator('.task-space canvas').getAttribute('data-view-yaw'), '0.0000', 'Leaving the scene restores angle');
-    await page.locator('.task-space-dossier').evaluate(el => { el.scrollTop = 0; });
+    await telemetry.evaluate(el => { el.scrollTop = 0; });
     await page.getByRole('button', { name: '重置视角', exact: true }).click();
     await page.mouse.move(2, 2);
   }
   // Screenshot pixels are sampled through a 2D image, so production needs no preserved WebGL buffer.
-  async function pixels(name) {
+  async function pixels(name, clip) {
     // The scene now runs behind the UI; exclude foreground labels and cards
     // from pixel assertions about mapped green characters.
-    const isolate = await page.addStyleTag({ content: '.task-space-visual, .task-space-dossier { visibility: hidden !important; }' });
+    const isolate = await page.addStyleTag({ content: `
+      .task-space :is(.task-space-visual, .task-space-dossier, .asr-prologue, .sky-horizon, .star-chart),
+      .task-space :is(.task-space-visual, .task-space-dossier, .asr-prologue, .sky-horizon, .star-chart) * {
+        visibility: hidden !important;
+      }` });
     let png;
-    try { png = await page.locator('.task-space canvas').screenshot({ path: path.join(output, `${name}.png`) }); }
+    try {
+      const file = path.join(output, `${name}.png`);
+      png = clip ? await page.screenshot({ path: file, clip })
+        : await page.locator('.task-space canvas').screenshot({ path: file });
+    }
     finally { await isolate.evaluate(el => el.remove()); }
     return page.evaluate(async (src) => {
       const image = new Image(); image.src = src; await image.decode();
@@ -205,6 +218,9 @@ with av.open(sys.argv[1], 'w') as container:
         await page.waitForFunction(() => Number(document.querySelector('.subtitle-demo-scene canvas')?.dataset.characters) > 0);
         await page.waitForTimeout(1800);
         await page.screenshot({ path: path.join(output, `settings-demo-asr-${width}.png`) });
+        const demo = page.locator('.subtitle-demo-scene');
+        assert.equal(await demo.locator('.asr-flight-art').count(), 1, 'The ASR stage owns the orbit artwork');
+        assert.equal(await demo.locator('.sky-horizon').count(), 0, 'No analysis controls during ASR');
         const fits = await page.getByRole('dialog').evaluate(el => {
           const r = el.getBoundingClientRect();
           return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
@@ -216,6 +232,8 @@ with av.open(sys.argv[1], 'w') as container:
         await page.locator('.subtitle-demo-results > button').first().click();
         assert.ok(await page.locator('.subtitle-demo-detail blockquote').innerText());
         await page.screenshot({ path: path.join(output, `settings-demo-hits-${width}.png`) });
+        assert.equal(await demo.locator('.asr-flight-art').count(), 0);
+        assert.equal(await demo.locator('.sky-horizon').count(), 1, 'The analysis stage replaces rather than covers the ASR scene');
       }
       await page.getByRole('button', { name: '重播演示', exact: true }).click();
       // The demo slows down after 12 seconds, so a full replay takes about 50 seconds.
@@ -260,20 +278,22 @@ with av.open(sys.argv[1], 'w') as container:
     await page.evaluate(() => {
       window.__entrySamples = [];
       window.__entryTimer = setInterval(() => {
-        const root = document.querySelector('.task-space'); if (!root) return;
+        const root = document.querySelector('.task-space:has(.asr-prologue)'); if (!root) return;
         const surface = selector => { const style = getComputedStyle(root.querySelector(selector));
-          return { visibility: style.visibility, opacity: Number(style.opacity), clip: style.clipPath }; };
+          return { visibility: style.visibility, opacity: Number(style.opacity), transform: style.transform }; };
         const canvas = root.querySelector('canvas');
         window.__entrySamples.push({ time: performance.now(),
           scale: Number(canvas.dataset.entranceScale ?? 0),
           preparationOpacity: Number(canvas.dataset.preparationOpacity ?? 0),
-          right: surface('.task-space-dossier'), top: surface('.task-space-title-entry'), bottom: surface('.task-space-transcript') });
+          telemetry: surface('.asr-flight-telemetry'), chapter: surface('.asr-chapter-title'), captions: surface('.asr-caption-float') });
       }, 30);
     });
+    const opacity = () => page.locator('.workbench-screen:not([hidden])').evaluate(el => Number(getComputedStyle(el, '::before').opacity));
+    // Sample the warm baseline before clicking; a slow renderer can otherwise
+    // finish the page transition before the first post-click DOM inspection.
+    const initialOpacity = await opacity();
     await page.getByRole('button', { name: '开始处理', exact: true }).click();
     await page.waitForSelector('.is-space-cooling');
-    const opacity = () => page.locator('.workbench-screen:not([hidden])').evaluate(el => Number(getComputedStyle(el, '::before').opacity));
-    const initialOpacity = await opacity();
     assert.ok(await page.getByRole('button', { name: '停止处理', exact: true }).isVisible(), 'Stop is available throughout entry');
     assert.ok(await page.getByRole('button', { name: '停止处理', exact: true }).evaluate(el => {
       const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
@@ -281,20 +301,23 @@ with av.open(sys.argv[1], 'w') as container:
     await waitCanvas();
     await page.screenshot({ path: path.join(output, 'transition-start.png') });
     await page.waitForTimeout(650);
-    await page.screenshot({ path: path.join(output, 'entrance-right-unroll.png') });
+    await page.screenshot({ path: path.join(output, 'entrance-stage-rail.png') });
     await page.waitForTimeout(500);
-    await page.screenshot({ path: path.join(output, 'entrance-top-bottom-unroll.png') });
+    await page.screenshot({ path: path.join(output, 'entrance-chapter-and-captions.png') });
     await page.waitForFunction(() => document.querySelector('.task-space')?.dataset.entrance === 'done');
     const entry = await page.evaluate(() => { clearInterval(window.__entryTimer); return window.__entrySamples; });
     fs.writeFileSync(path.join(output, 'entrance-sequence.json'), JSON.stringify(entry, null, 2));
     assert.ok(entry.some(sample => sample.preparationOpacity > 0 && sample.scale === 1),
       'The preparation scene uses normal framing when no transcript is available');
     assert.equal(entry.at(-1).scale, 1, 'The scene settles at its normal framing');
-    const visibleAt = key => entry.find(sample => sample[key].visibility === 'visible' && sample[key].opacity > .1)?.time;
-    assert.ok(visibleAt('right') < visibleAt('top') && visibleAt('right') < visibleAt('bottom'), 'Right rail opens before the two left surfaces');
-    assert.ok(Math.abs(visibleAt('top') - visibleAt('bottom')) < 150, 'Top and bottom unfold together');
-    for (const region of ['right', 'top', 'bottom']) {
-      assert.ok(new Set(entry.map(sample => sample[region].clip)).size > 4, `${region} reveals continuously through a directional mask`);
+    assert.ok(entry.length > 2, 'The loading entrance is observable');
+    assert.ok(entry.every(sample => sample.telemetry.visibility === 'visible' && sample.telemetry.opacity === 1),
+      'Live task state and progress remain legible from the first frame');
+    assert.ok(entry.some(sample => sample.chapter.transform !== 'none' || sample.captions.transform !== 'none'),
+      'The chapter or captions arrive using a composited transform');
+    for (const region of ['chapter', 'captions']) {
+      assert.ok(entry.every(sample => sample[region].opacity >= .6),
+        `${region} never hides meaningful status while animating`);
     }
     await page.screenshot({ path: path.join(output, 'entrance-settled.png') });
     assert.ok((await opacity()) > initialOpacity, 'Warm page crossfades into cool page');
@@ -317,9 +340,14 @@ with av.open(sys.argv[1], 'w') as container:
       const glyphs = [...row.querySelectorAll('.task-space-reveal-glyph')];
       return { first: Number(getComputedStyle(glyphs[0].firstElementChild).opacity),
         last: Number(getComputedStyle(glyphs.at(-1).firstElementChild).opacity),
-        particles: glyphs.some(g => Number(getComputedStyle(g, '::before').opacity) > .1) };
+        particles: glyphs.some(g => Number(getComputedStyle(g, '::before').opacity) > .1),
+        flight: getComputedStyle(glyphs[0].firstElementChild).animationName,
+        sharedOrigin: glyphs.every(g => Math.abs(g.offsetLeft + parseFloat(g.style.getPropertyValue('--asr-x'))) < 1
+          && Math.abs(g.offsetTop + parseFloat(g.style.getPropertyValue('--asr-y'))) < 1) };
     });
     assert.ok(reveal.first > .5 && reveal.last === 0 && reveal.particles, 'Per-character reveal leaves the ungenerated right side blank, with local particles');
+    assert.ok(reveal.flight === 'asr-note' && reveal.sharedOrigin,
+      'Characters including wrapped glyphs converge from the timecode, not just an in-place fade');
     await page.screenshot({ path: path.join(output, 'subtitle-gathering.png') });
     await page.evaluate(() => { for (const a of document.querySelector('.task-space-transcript').getAnimations({ subtree: true })) a.play(); });
     await page.waitForFunction(() => document.querySelector('.task-space-transcript-window')?.dataset.feedPhase === 'idle');
@@ -357,9 +385,23 @@ with av.open(sys.argv[1], 'w') as container:
     assert.ok(a.silver > 20, 'Silver glyphs are visible against the graphite background');
     assert.ok(a.silver > a.cyan, 'Neutral glyphs dominate instead of saturated cyan');
     assert.notEqual(a.glyphHash, b.glyphHash, 'Bright glyphs move, not only the dark background');
-    const surface = await page.locator('.task-space-status-surface > .task-space-float-face')
-      .evaluate(el => getComputedStyle(el).backgroundImage);
-    assert.ok(surface.includes('28, 33, 31'), `Transcription status uses its dark surface: ${surface}`);
+    const planes = await page.locator('.asr-caption-pane').evaluate(el => {
+      const css = getComputedStyle(el);
+      return {
+        clear: css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none'
+          && css.boxShadow === 'none' && css.borderStyle === 'none',
+        words: [...el.querySelectorAll('li[data-subtitle-key]')].map(row => {
+          const glyph = row.querySelector('.task-space-reveal-glyph').getBoundingClientRect();
+          const stamp = row.querySelector('time').getBoundingClientRect();
+          return { height: glyph.height, x: stamp.x, y: stamp.y };
+        }),
+      };
+    });
+    assert.ok(planes.clear, 'The orbital captions float without a panel, border or shadow');
+    const [far, middle, near] = planes.words;
+    assert.ok(near.height > 24 && near.height > middle.height * 1.25 && middle.height > far.height
+      && near.x < middle.x && middle.x < far.x && near.y > middle.y && middle.y > far.y,
+      `Live words lead; history recedes on two successive arcs: ${JSON.stringify(planes)}`);
     assert.equal(await page.locator('.workbench-topbar .task-indicator').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 42, 39)', 'Task status matches the dark surface');
     await checkNarrowTools('transcribing');
     for (const width of [856, 1316, 1540, 1920]) {
@@ -370,20 +412,25 @@ with av.open(sys.argv[1], 'w') as container:
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const composition = await page.evaluate(() => {
         const canvas = document.querySelector('.task-space canvas').getBoundingClientRect();
-        const rail = document.querySelector('.task-space-dossier').getBoundingClientRect();
-        const transcript = document.querySelector('.task-space-transcript li:last-child').getBoundingClientRect();
+        const telemetry = document.querySelector('.asr-flight-telemetry').getBoundingClientRect();
+        const stage = document.querySelector('.task-space-body').getBoundingClientRect();
+        const transcript = document.querySelector('.asr-caption-float li:last-child').getBoundingClientRect();
         const latest = document.elementFromPoint(transcript.x + transcript.width / 2, transcript.y + transcript.height / 2);
-        const heading = document.querySelector('.task-space-title h2');
-        return { leftOfRail: canvas.right <= rail.left, aboveLastRow: canvas.bottom <= transcript.bottom,
-          foregroundText: Boolean(latest?.closest('.task-space-transcript')), weight: Number(getComputedStyle(heading).fontWeight),
-          configFits: document.querySelector('.task-space-source dl').getBoundingClientRect().bottom <= rail.bottom };
+        const heading = document.querySelector('.asr-chapter h2');
+        const settings = document.querySelector('.asr-prologue-kit dl').getBoundingClientRect();
+        return { canvasCenter: (canvas.x + canvas.width / 2 - stage.x) / stage.width,
+          lowerProgress: telemetry.top >= canvas.y + canvas.height / 2,
+          foregroundText: Boolean(latest?.closest('.task-space-transcript')),
+          weight: Number(getComputedStyle(heading).fontWeight),
+          configFits: settings.left >= stage.left && settings.right <= stage.right && settings.bottom <= telemetry.top };
       });
-      assert.ok(composition.leftOfRail && composition.aboveLastRow && composition.foregroundText,
-        `Transcription keeps the ribbon left of task details and the latest subtitle readable at ${width}px: ${JSON.stringify(composition)}`);
+      assert.ok(composition.canvasCenter >= .19 && composition.canvasCenter <= .29 &&
+        composition.lowerProgress && composition.foregroundText,
+        `The left-hand ribbon leaves the right orbit readable and progress beneath it at ${width}px: ${JSON.stringify(composition)}`);
       assert.ok(composition.weight >= 650 && composition.configFits, `Text hierarchy and complete configuration ${width}`);
       await exerciseView(`asr-${width}`);
-      for (const selector of ['.task-space-status-surface', '.task-space-transcript .task-space-float']) {
-        const panel = page.locator(selector), face = panel.locator(':scope > .task-space-float-face');
+      for (const [selector, front] of [['.asr-chapter-tilt', '.asr-chapter-surface'], ['.asr-caption-tilt', '.asr-caption-pane']]) {
+        const panel = page.locator(selector), face = panel.locator(':scope > ' + front);
         const resting = await face.evaluate(el => getComputedStyle(el).transform);
         const bounds = await panel.boundingBox();
         await page.mouse.move(bounds.x + bounds.width * .85, bounds.y + bounds.height * .2);
@@ -395,7 +442,7 @@ with av.open(sys.argv[1], 'w') as container:
           return rect.left >= parent.left && rect.right <= parent.right && rect.top >= parent.top && rect.bottom <= parent.bottom;
         });
         assert.ok(fit, `Tilt is not clipped ${selector} at ${width}`);
-        await page.screenshot({ path: path.join(output, `floating-${selector.includes('transcript') ? 'transcript' : 'status'}-${width}.png`) });
+        await page.screenshot({ path: path.join(output, `floating-${selector.includes('caption') ? 'transcript' : 'chapter'}-${width}.png`) });
         await page.mouse.move(2, 2); await page.waitForTimeout(300);
         assert.equal(await panel.getAttribute('data-hovered'), null);
         assert.equal(await face.evaluate(el => getComputedStyle(el).transform), resting, 'Panel returns to rest');
@@ -403,8 +450,24 @@ with av.open(sys.argv[1], 'w') as container:
     }
     const before = await frames(); await page.waitForTimeout(1200); const fps = ((await frames()) - before) / 1.2;
     assert.ok(fps <= 31, `Capped FPS ${fps}`);
+    const originalCanvas = await page.locator('.task-space canvas').elementHandle();
+    assert.equal(await page.locator('.task-space .asr-prologue').count(), 1);
     job = { ...job, stage: 'analyzing', progress: 65 };
     await page.waitForFunction(() => document.querySelector('.task-space canvas')?.dataset.phase === 'analyzing');
+    // If the previous stage still reports FireRed recovery data, preserve
+    // the readable resource panel rather than laying effects over it.
+    const resource = page.locator('.task-space[data-phase="analyzing"] .firered-resource-status');
+    await resource.waitFor();
+    assert.ok((await resource.innerText()).includes('当前 BS6'));
+    assert.equal(await page.locator('.task-space[data-loading-sky]').count(), 0);
+    job = { ...job, resource: null, message: '课堂字幕分析' };
+    await page.locator('.task-space[data-loading-sky]').waitFor();
+    const analysisCanvas = page.locator('.task-space canvas');
+    assert.equal(await analysisCanvas.count(), 1);
+    assert.ok(await analysisCanvas.evaluate((el, before) => el === before, originalCanvas), 'One WebGL surface across stages');
+    assert.equal(await analysisCanvas.getAttribute('data-stage-transition-count'), '1', 'The handoff does not replay on updates');
+    assert.equal(await page.locator('.task-space .asr-prologue').count(), 0);
+    await originalCanvas.dispose();
     await page.waitForFunction(() => Number(document.querySelector('.task-space canvas')?.dataset.characters) > 0);
     await page.waitForTimeout(700);
     for (const width of [856, 1316, 1540, 1920]) {
@@ -419,6 +482,9 @@ with av.open(sys.argv[1], 'w') as container:
       const { points: _, ...wallPixels } = wall;
       snapshots.push({ width, wall: wallPixels });
     }
+    const sky = page.locator('.task-space[data-loading-sky]');
+    assert.equal(await sky.locator('.task-space-evidence').count(), 0, 'No evidence before the first verified chunk');
+    assert.ok(await sky.locator('.sky-prelude').isVisible(), 'The unverified state explains what will appear');
     completedChunks = 1;
     await page.getByText('正在分析第 2 / 3 块', { exact: true }).waitFor();
     // The camera move briefly emphasizes evidence in red before the text settles in green.
@@ -428,6 +494,9 @@ with av.open(sys.argv[1], 'w') as container:
         && Number(canvas?.dataset.gravityJourney) > 0 && canvas?.dataset.gravityPresenting === 'false';
     }, count);
     await waitForSettledHits(1);
+    assert.ok(await sky.locator('.task-space-evidence').isVisible(), 'An actual verified chunk unlocks the source card');
+    assert.equal(await sky.locator('.sky-prelude').count(), 0);
+    assert.equal(await sky.locator('.chapter-rail [data-state="active"]').count(), 1);
     const firstHits = Number(await page.locator('.task-space canvas').getAttribute('data-highlighted'));
     const firstChunk = await pixels('chunk-1');
     assert.ok(firstChunk.green > 0 && firstChunk.silver > 20, 'First chunk highlights evidence while other text stays neutral');
@@ -449,11 +518,25 @@ with av.open(sys.argv[1], 'w') as container:
     await page.getByText('正在分析第 3 / 3 块', { exact: true }).waitFor();
     await page.waitForFunction(() => Number(document.querySelector('.task-space canvas')?.dataset.highlighted) > 0);
     completedChunks = 3;
+    // "highlighted" counts characters, not packets. A restored two-chunk
+    // view can already have more than three of them before the next poll.
+    await page.waitForFunction(() => document.querySelector('.task-space canvas')?.dataset.gravityFeatured === '-3');
     await waitForSettledHits(3);
-    const { points: greenPoints, ...result } = await pixels('result'); assert.ok(result.green > 20, 'Only mapped results turn green while analysis continues');
-    const canvasBounds = await page.locator('.task-space canvas').boundingBox();
+    assert.equal(await page.locator('.task-space-evidence-quote').innerText(), fixture.markers[2].source_quote);
+    const { points: _, ...result } = await pixels('result');
+    assert.ok(result.green > 20, 'Only mapped results turn green while analysis continues');
+    // The cinematic canvas extends past the clipping aperture. Its element
+    // screenshot includes offscreen margins, so do not project those pixels
+    // into clicks. Verify both the original sample AND the visible area.
+    const aperture = await page.locator('.task-space-viewport').boundingBox();
+    const size = page.viewportSize();
+    const x = Math.max(0, Math.ceil(aperture.x)), y = Math.max(0, Math.ceil(aperture.y));
+    const clip = { x, y, width: Math.min(size.width, Math.floor(aperture.x + aperture.width)) - x,
+      height: Math.min(size.height, Math.floor(aperture.y + aperture.height)) - y };
+    const { points: greenPoints, ...visibleResult } = await pixels('result-visible', clip);
+    assert.ok(visibleResult.green > 20 && visibleResult.silver > 20, 'The third result remains green within the visible scene');
     for (const point of greenPoints) {
-      const screen = { x: canvasBounds.x + point.x * canvasBounds.width, y: canvasBounds.y + point.y * canvasBounds.height };
+      const screen = { x: clip.x + point.x * clip.width, y: clip.y + point.y * clip.height };
       const exposed = await page.evaluate(p => document.elementFromPoint(p.x, p.y)?.tagName === 'CANVAS', screen);
       if (!exposed) continue;
       await page.mouse.click(screen.x, screen.y);
@@ -483,10 +566,10 @@ with av.open(sys.argv[1], 'w') as container:
     await page.goto(`${origin}/process?videoId=7`); await waitCanvas();
     await page.waitForSelector('.task-space-reveal-glyph');
     assert.ok(await page.locator('.task-space-reveal-glyph > span').evaluateAll(nodes => nodes.every(el => getComputedStyle(el).animationName === 'none' && getComputedStyle(el).opacity === '1')), 'Reduced motion shows complete text immediately');
-    const reducedPanel = page.locator('.task-space-status-surface');
+    const reducedPanel = page.locator('.asr-chapter-tilt');
     await reducedPanel.hover(); await page.waitForTimeout(250);
     assert.equal(await reducedPanel.getAttribute('data-hovered'), null);
-    assert.equal(await reducedPanel.locator(':scope > .task-space-float-face').evaluate(el => getComputedStyle(el).transform), 'none');
+    assert.equal(await reducedPanel.locator(':scope > .asr-chapter-surface').evaluate(el => getComputedStyle(el).transform), 'none');
     await page.waitForFunction(() => document.querySelector('.task-space canvas')?.dataset.pending === '0');
     await page.waitForTimeout(100);
     const staticFrame = await frames(); await page.waitForTimeout(600); assert.equal(await frames(), staticFrame, 'Static mode has no permanent render loop');
@@ -525,7 +608,7 @@ with av.open(sys.argv[1], 'w') as container:
     assert.equal(await page.locator('.is-space-cooling').count(), 0);
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), key), 'off');
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ snapshots, fps, result, writes, errors }, null, 2));
+    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ snapshots, fps, result, visibleResult, writes, errors }, null, 2));
     console.log(JSON.stringify({ output, passed: true, fps, result }));
   } catch (error) {
     await page.screenshot({ path: path.join(output, 'failure.png') });
