@@ -201,7 +201,7 @@ def plan_migration(project: Path, store, values: dict) -> dict:
         settings["migration_requires_restart"] = True
         warnings.append(f"模型权重和下载缓存会迁移；旧运行环境保留在 {assets / '.runtime'}。重启后在模型页按需重新准备运行环境。")
     if assets != new_assets and (assets / "models" / "embeddings").is_dir():
-        warnings.append("退役的向量检索模型保留在旧模型根目录；如需清理，建议先在当前存储设置中检查旧课程检索缓存。")
+        warnings.append("退役的向量检索模型保留在旧模型根目录；更换前可在当前存储设置中检查路径，新版不会移动或删除这些文件。")
     if asr_storage.log_directory(project) != new_logs:
         warnings.append("历史日志保留在原目录；新日志目录重启后生效。")
     if videos != new_videos and any(not Path(row["video_path"]).absolute().is_relative_to(videos)

@@ -9,7 +9,6 @@ from pathlib import Path
 import sqlite3
 
 from fastapi.testclient import TestClient
-from filelock import FileLock
 import pytest
 
 import api.main as api
@@ -19,6 +18,7 @@ from classcue.playback.bookmarks import StudyBookmarkStore
 from classcue.video_store import VideoStore
 
 BASE = "/api/maintenance/retired-search"
+LEGACY_MODEL_FILES = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
 ORIGINAL_DDL = (Path(__file__).parent / "fixtures" / "retired_search_v03.sql").read_text(encoding="utf-8")
 
 
@@ -36,7 +36,7 @@ def prepare_model(root):
     source = root / "models" / "embeddings" / legacy.MODEL
     source.mkdir(parents=True)
     hashes, sizes = {}, {}
-    for name in sorted(legacy.REQUIRED):
+    for name in LEGACY_MODEL_FILES:
         value = ("installed by ClassCue " + name).encode()
         (source / name).write_bytes(value)
         hashes[name] = hashlib.sha256(value).hexdigest()
@@ -113,7 +113,9 @@ def test_upgrade_waits_for_confirmation_and_preserves_search_and_real_data(insta
         assert all(store.get_job(kind)["status"] == "interrupted" for kind in legacy.JOB_TYPES)
         assert store.get_job("keep-history")["status"] == "completed"
         p = preview(client)
-        assert p["model"]["state"] == p["index"]["state"] == "owned"
+        assert p["model"]["state"] == "skipped"
+        assert "独占归属" in p["model"]["reason"]
+        assert p["index"]["state"] == "owned"
         assert p["index"]["chunks"] == 1 and p["index"]["payload_bytes"] > 0
         assert any(entry["path"] == str(legacy_runtime.parent) for entry in p["skipped"])
         assert source.is_dir()
@@ -123,9 +125,10 @@ def test_upgrade_waits_for_confirmation_and_preserves_search_and_real_data(insta
         assert source.is_dir()
         release = act(client, p)
         assert release.status_code == 200, release.text
-        assert release.json() == {"released_bytes": p["model"]["bytes"], "removed_chunks": 1}
+        assert release.json() == {"released_bytes": 0, "removed_chunks": 1}
         assert act(client, p).status_code == 409
-        assert not source.exists()
+        assert (source / "model.safetensors").read_bytes() == b"installed by ClassCue model.safetensors"
+        assert set(path.name for path in source.iterdir()) == {*LEGACY_MODEL_FILES, "ready.json"}
         assert preview(client)["index"]["state"] == "absent"
         assert client.get("/api/library/search", params={"q": "自注意力"}).json()["items"][0]["start_ms"] == 4630
     assert store.search_subtitles("自注意力") == pre
@@ -139,83 +142,104 @@ def test_upgrade_waits_for_confirmation_and_preserves_search_and_real_data(insta
     assert store.search_subtitles("仍可检索")["items"][0]["start_ms"] == 4630
 
 
-def test_resource_boundary_skips_manual_weights_mixed_model_and_links(installed):
-    project, _ = installed
-    source = prepare_model(project)
-    manual = source / "手工下载保留.txt"
-    manual.write_text("outside original file list")
-    assert legacy.model_inventory(project, verify=True)[0]["state"] == "skipped"
-    manual.unlink()
-    weights = source / "model.safetensors"
-    shared = project / "manual.safetensors"
-    os.link(weights, shared)
-    assert legacy.model_inventory(project, verify=True)[0]["state"] == "skipped"
-    assert shared.read_bytes() == weights.read_bytes()
-    shared.unlink()
-    data = weights.read_bytes()
-    weights.write_bytes(b"X" * len(data))
-    assert legacy.model_inventory(project, verify=True)[0]["state"] == "skipped"
-    weights.write_bytes(data)
-    assert legacy.model_inventory(project, verify=True)[0]["state"] == "owned"
-    weights.unlink()
-    shared.write_bytes(data)
-    try:
-        weights.symlink_to(shared)
-    except (OSError, NotImplementedError):
-        return  # Creating symlinks can require privileges on Windows.
-    assert legacy.model_inventory(project, verify=True)[0]["state"] == "skipped"
-    assert shared.read_bytes() == data
+def test_old_download_is_not_assumed_exclusive_even_in_default_root(installed, monkeypatch, tmp_path):
+    # B runs a different course database, but legitimately selects A's model
+    # root in settings. Neither install owns this one physical copy exclusively.
+    app_a, store_a = installed
+    source = prepare_model(app_a)
+    original = {path: path.read_bytes() for path in source.iterdir()}
+    app_b = tmp_path.resolve() / "another-installation"
+    (app_b / "data").mkdir(parents=True)
+    (app_b / "data" / "asr_storage.json").write_text(
+        json.dumps({"storage_root": str(app_a)}), encoding="utf-8")
+    store_b = VideoStore(tmp_path.resolve() / "another-library" / "project.db")
+    for project, store in [(app_a, store_a), (app_b, store_b)]:
+        monkeypatch.setattr(api, "DIRECTORY_PROJECT_ROOT", project)
+        with TestClient(api.create_app(store)) as client:
+            assert client.get(BASE).json() == {"available": True}
+            p = preview(client)
+            assert p["model"]["state"] == "skipped"
+            assert Path(p["model"]["path"]) == source
+            assert p["index"]["state"] == "absent"
+            for action in ("isolate", "restore", "release"):
+                assert act(client, p, action=action).status_code == 409
+        assert {path: path.read_bytes() for path in source.iterdir()} == original
+        assert not any(source.parent.glob(".classcue-retired-*"))
 
 
-def test_isolate_restore_and_resume_after_an_interrupted_purge(installed, monkeypatch):
+@pytest.mark.parametrize("name", [
+    "semantic-search.previous", "semantic-search.incomplete",
+    "semantic-search-cpu.previous", "semantic-search-cpu.incomplete",
+    "semantic-search-cuda.previous", "semantic-search-cuda.incomplete",
+])
+def test_only_runtime_backup_or_incomplete_environment_is_still_reported(installed, name):
+    project, store = installed
+    backup = project / ".runtime" / name
+    backup.mkdir(parents=True)
+    marker = backup / "keep.txt"
+    marker.write_bytes(b"synthetic standby file")
+    with TestClient(api.create_app(store)) as client:
+        assert client.get(BASE).json() == {"available": True}
+        p = preview(client)
+        assert [entry["path"] for entry in p["skipped"]] == [str(backup)]
+        assert act(client, p).status_code == 409
+    assert marker.read_bytes() == b"synthetic standby file"
+
+
+@pytest.mark.parametrize("phase", ["isolating", "purging"])
+def test_pre_release_staged_model_is_reported_but_never_moved_or_purged(installed, phase):
     project, store = installed
     source = prepare_model(project)
-    prepare_profile(store)
+    staged = source.with_name(f".classcue-retired-{legacy.MODEL}")
+    journal = staged.with_name(f"{staged.name}.json")
+    source.rename(staged)
+    files = {}
+    for path in staged.iterdir():
+        info = path.stat()
+        files[path.name] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+    marker = {"owner": "classcue-retired-embedding-v1", "phase": phase, "files": files}
+    journal.write_text(json.dumps(marker), encoding="utf-8")
+    original = {path: path.read_bytes() for path in (*staged.iterdir(), journal)}
     with TestClient(api.create_app(store)) as client:
+        assert client.get(BASE).json() == {"available": True}
         p = preview(client)
-        held = act(client, p, action="isolate")
-        assert held.status_code == 200, held.text
-        p = preview(client)
-        assert p["index"]["chunks"] == 1  # Isolating model files is reversible and does not touch SQLite.
-        assert p["model"]["state"] == "isolated" and p["model"]["can_restore"]
-        assert not source.exists() and Path(p["model"]["path"]).exists()
-        restore = act(client, p, action="restore")
-        assert restore.status_code == 200, restore.text
-        assert source.exists()
-        p = preview(client)
-        unlink = legacy._unlink
-
-        def interrupted(path, identity):
-            if path.name == "model.safetensors":
-                raise PermissionError("synthetic locked model file")
-            unlink(path, identity)
-
-        monkeypatch.setattr(legacy, "_unlink", interrupted)
-        assert act(client, p).status_code == 409
-        p = preview(client)
-        assert p["model"]["state"] == "partial"
-        assert "config.json" not in p["model"]["files"] and p["index"]["chunks"] == 1
+        assert p["model"]["state"] == "absent"
+        assert {entry["path"] for entry in p["skipped"]} == {str(staged), str(journal)}
         assert act(client, p, action="restore").status_code == 409
-        monkeypatch.setattr(legacy, "_unlink", unlink)
-        assert act(client, p).json()["removed_chunks"] == 1
-        assert preview(client)["model"]["state"] == preview(client)["index"]["state"] == "absent"
+        assert act(client, p).status_code == 409
+    assert not source.exists()
+    assert {path: path.read_bytes() for path in (*staged.iterdir(), journal)} == original
 
 
-def test_stale_preview_or_early_file_lock_does_not_consume_model(installed):
+def test_model_stays_visible_but_shared_library_hardlink_has_no_index_action(installed):
     project, store = installed
-    source = prepare_model(project)
+    prepare_profile(store)
+    prepare_model(project)
+    alias = Path(store.path).with_name("other-library.db")
+    os.link(store.path, alias)
     with TestClient(api.create_app(store)) as client:
         p = preview(client)
-        runtime = project / ".runtime"
-        runtime.mkdir(exist_ok=True)
-        with FileLock(str(runtime / "semantic-search-setup.lock"), timeout=0):
-            assert act(client, p).status_code == 409
-        assert source.exists()
-        p = preview(client)
-        file = source / "tokenizer.json"
-        file.write_bytes(b"replaced between preview and confirmation")
+        assert p["model"]["state"] == "skipped"
+        assert p["index"]["state"] == "skipped"
         assert act(client, p).status_code == 409
-        assert file.read_bytes() == b"replaced between preview and confirmation"
+    with sqlite3.connect(alias) as db:
+        assert db.execute("SELECT COUNT(*) FROM semantic_chunks").fetchone()[0] == 1
+
+
+def test_index_changed_after_confirmation_preview_is_preserved(installed):
+    _, store = installed
+    identifier = prepare_profile(store)
+    with TestClient(api.create_app(store)) as client:
+        p = preview(client)
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO semantic_chunks(video_id,ordinal,start_ms,end_ms,text,references_json,vector) "
+                "VALUES (?, 1, 8000, 9000, 'new chunk', '[]', ?)", (identifier, b"new vector"))
+        reply = act(client, p)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["warning"]
+        assert reply.json()["removed_chunks"] is None
+        assert preview(client)["index"]["chunks"] == 2
 
 
 def test_unknown_schema_and_unrelated_dependencies_are_not_removed(installed):

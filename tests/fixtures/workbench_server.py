@@ -2,6 +2,8 @@
 
 from pathlib import Path
 from fractions import Fraction
+from hashlib import sha256
+import json
 import shutil
 import os
 import sys
@@ -85,6 +87,35 @@ if not store.list_videos():
         shutil.copyfile(source, directory / "import.mp4")
     (root / "mixed" / "notes.txt").write_text("disposable non-video fixture", encoding="ascii")
     shutil.copyfile(source, root / "import.mp4")
+
+if os.environ.get("RETIRED_SEARCH_QA"):
+    # Seed the exact old index and model format only in this copied application/run.
+    project = run("workbench-server").contains(Path.cwd())
+    if project != root / "application":
+        raise ValueError("Refusing to create old search data outside the disposable application")
+    model = project / "models" / "embeddings" / "qwen3-embedding-0.6b"
+    model.mkdir(parents=True)
+    hashes, sizes = {}, {}
+    for name in ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"):
+        content = ("synthetic v0.3.3 model " + name).encode()
+        (model / name).write_bytes(content)
+        hashes[name] = sha256(content).hexdigest()
+        sizes[name] = len(content)
+    (model / "ready.json").write_text(json.dumps({
+        "fingerprint": sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+        "files": sizes,
+    }), encoding="utf-8")
+    with store.connect() as db:
+        video_id, = db.execute("SELECT id FROM videos ORDER BY id LIMIT 1").fetchone()
+        db.executescript(Path(__file__).with_name("retired_search_v03.sql").read_text(encoding="utf-8"))
+        db.execute(
+            "INSERT INTO semantic_videos(video_id,source_version,model_version,chunk_count) "
+            "VALUES (?, 'original-v1', 'qwen', 1)", (video_id,),
+        )
+        db.execute(
+            "INSERT INTO semantic_chunks(video_id,ordinal,start_ms,end_ms,text,references_json,vector) "
+            "VALUES (?, 0, 0, 1000, 'synthetic text', '[]', ?)", (video_id, b"synthetic vector"),
+        )
 
 application = create_app(store)
 uvicorn.run(application, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")
