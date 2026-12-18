@@ -16,11 +16,15 @@ $Guard = $null
 $DbLease = $null
 $SetupDone = $false
 function Show($message, $buttons, $icon) {
-    return [Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', $buttons, $icon,
-               [Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if (![Environment]::UserInteractive) { [Console]::Error.WriteLine($message); return 'Cancel' }
+    try {
+        return [Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', $buttons, $icon,
+                   [Windows.Forms.MessageBoxDefaultButton]::Button2)
+    } catch { [Console]::Error.WriteLine($message); return 'Cancel' }
 }
 function Assert-Transaction {
     if ([ClassCueEntries]::Identity($Root) -ne $Record.identity -or
+        ![ClassCueEntries]::FileId($Marker) -or ([IO.FileInfo]$Marker).Length -gt 100 -or
         [IO.File]::ReadAllText($Marker) -ne (Split-Path -Leaf $PSScriptRoot)) {
         throw '安装目录或卸载事务已变化，未继续。'
     }
@@ -113,7 +117,12 @@ function Entries([bool]$Apply) {
         [ClassCueEntries]::Verified([ClassCueEntries]::PathIn($Root,$p.Name), [string]$p.Value, [string]$id, $Apply)
     }
     foreach ($p in $Plan.trees) {
-        [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($Root,$p), '', $true, $false, $Apply)
+        $items = if ($Record.treeLists -is [Collections.IDictionary]) { $Record.treeLists[$p] } else { $Record.treeLists.PSObject.Properties[$p].Value }
+        $base = [ClassCueEntries]::PathIn($Root,$p)
+        foreach ($member in $items) {
+            $path = if (!$member.Name) { $base } else { [ClassCueEntries]::PathIn($base, $member.Name) }
+            [ClassCueEntries]::MemberAt($path,[string]$member.Id,[bool]$member.Directory,$Apply)
+        }
     }
 }
 try {
@@ -122,7 +131,7 @@ try {
         $null = $DesktopProcess.Handle  # bind before acknowledging the *live* desktop
         $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
         $Root = [string]$Plan.root
-        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{} }
+        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{} }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
         Check-Setup
         Owned-Links $false
@@ -137,6 +146,10 @@ try {
         $Record.plan = $Plan
         foreach ($p in $Plan.files.PSObject.Properties) {
             $Record.ids[$p.Name] = [ClassCueEntries]::FileId([ClassCueEntries]::PathIn($Root,$p.Name))
+        }
+        foreach ($item in $Plan.trees) {
+            $base = [ClassCueEntries]::PathIn($Root,$item)
+            $Record.treeLists[$item] = [ClassCueEntries]::Snapshot($base,[ClassCueEntries]::FileId($base))
         }
         $Record.armed=$true; Save-Record
         $Keep = $true
@@ -220,7 +233,10 @@ try {
             $specific = @($Plan.retained | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
             if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }
             if ($Plan.external) { $message += "`n保留的外置位置：`n" + ($Plan.external -join "`n") }
-            [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information')
+            if ([Environment]::UserInteractive) {
+                try { [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information') }
+                catch { [Console]::Out.WriteLine($message) }
+            } else { [Console]::Out.WriteLine($message) }
         } catch {
             if ($DbLease) { $DbLease.Dispose(); $DbLease=$null }
             if ($Pins) { foreach ($h in $Pins) { $h.Dispose() }; $Pins = $null }

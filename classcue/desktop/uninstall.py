@@ -135,6 +135,14 @@ def build_plan(root, installed_version=None, *, include_models=False):
     if cfg["repository"] != REPOSITORY or cfg["public_key"] != OFFICIAL_KEY:
         raise ValueError("不是 ClassCue-AI 的正式发行。")
     current = read_record(root, MARKER, cfg)
+    for relative, key, terminal in (
+        ("data/application_data_migration.json", "status", {"completed", "cancelled", "failed"}),
+        ("data/storage_migration.json", "phase", {"completed", "failed", "interrupted"}),
+        (".runtime/updates/transaction.json", "status", {"completed", "rolled_back", "failed"}),
+    ):
+        journal = clean_path(root / relative)
+        if journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
+            raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
     files, trees, dirs = {}, set(), set()
     settings = locations.read_configuration(root)
     privileged = {
@@ -235,8 +243,14 @@ def build_plan(root, installed_version=None, *, include_models=False):
             previous = read_record(backup, MARKER, cfg)
             for name, checksum in previous["files"].items():
                 add(backup / name, checksum)
-            for name in (MARKER, "library-backup.sqlite3", "backup-state.json"):
-                add(backup / name)
+            add(backup / MARKER)
+            completion = clean_path(backup / "backup-state.json")
+            if completion.is_file():
+                state = json.loads(completion.read_bytes())
+                if state.get("id") == backup.name and state.get("status") == "complete":
+                    add(completion, digest(completion))
+                    if state.get("database_backed_up") is True:
+                        add(backup / "library-backup.sqlite3")
     for name in DATA:
         add(data / name)
     for p in names(data / "ai_keys"):
@@ -255,7 +269,7 @@ def build_plan(root, installed_version=None, *, include_models=False):
                 if video.is_absolute() and video.is_relative_to(library / "videos") and HEXDIGEST.fullmatch(checksum or ""):
                     add(video, checksum)
             tables = {row[0] for row in cn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "question_captures" in tables:
+            if "question_captures" in tables and Path(locations.library_scope(root, db)) == library:
                 for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):
                     if re.fullmatch(r"[a-f0-9]{32}", str(cid)) and HEXDIGEST.fullmatch(sha or ""):
                         add(library / "question-captures" / (cid + ".image"), sha)
@@ -403,7 +417,9 @@ def run_uninstall(lifecycle, ui, root):
         if workspace.is_relative_to(root):
             raise ValueError("卸载助手不能位于安装目录内；请恢复系统临时目录后重试。")
         for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
-            shutil.copyfile(root / "scripts" / name, workspace / name)
+            shutil.copyfile(clean_path(root / "scripts" / name), workspace / name)
+            if digest(workspace / name) != plan["files"].get("scripts/" + name):
+                raise ValueError("卸载助手在准备期间被改动，已取消。")
         # Keep the worker outside the installation, with no app interpreter/DLL,
         # open log, current directory or launcher to hold the installation open.
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"

@@ -47,8 +47,13 @@ public static class ClassCueEntries
         return h;
     }
     // Pin *every* ancestor against rename while the next component is opened.
+    static string Parent(string p) {
+        if (p.Length <= 3) return null;
+        int slash = p.LastIndexOf('\\');
+        return slash <= 2 ? p.Substring(0, 3) : p.Substring(0, slash);
+    }
     static void Under(string path, bool optional, Action action) {
-        var parent = Path.GetDirectoryName(path);
+        var parent = Parent(path);
         if (String.IsNullOrEmpty(parent)) { action(); return; }
         Under(parent, optional, delegate {
             using (var dir = Open(parent, Attr, 3, optional)) {
@@ -60,7 +65,7 @@ public static class ClassCueEntries
     }
     public static List<SafeFileHandle> Pin(string root, string expected) {
         var paths = new Stack<string>();
-        for (string p = root; !String.IsNullOrEmpty(p); p = Path.GetDirectoryName(p)) paths.Push(p);
+        for (string p = root; !String.IsNullOrEmpty(p); p = Parent(p)) paths.Push(p);
         var pins = new List<SafeFileHandle>();
         try {
             foreach (string p in paths) pins.Add(Open(p, Attr, 3, false));
@@ -87,6 +92,55 @@ public static class ClassCueEntries
         });
         return result;
     }
+    public sealed class Member {
+        public string Name {get; set;}
+        public string Id {get; set;}
+        public bool Directory {get; set;}
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct FindData {
+        public uint Attr;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Access, Write;
+        public uint SizeHigh, SizeLow, Reserved0, Reserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=14)] public string Alternate;
+    }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr FindFirstFile(string p, out FindData d);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool FindNextFile(IntPtr h, out FindData d);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool FindClose(IntPtr h);
+    static void Capture(string p, string rel, string expected, List<Member> result) {
+        using (var h = Open(p, Attr, 3, false)) {
+            var i = Inspect(h);
+            string id = i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow;
+            if (expected != null && id != expected) throw new IOException("Private directory changed: " + p);
+            if ((i.Attr & Dir) != 0) {
+                FindData d;
+                IntPtr find = FindFirstFile(@"\\?\" + p + @"\*", out d);
+                if (find == new IntPtr(-1)) {
+                    int e=Marshal.GetLastWin32Error(); if(e!=2) throw new Win32Exception(e);
+                } else try {
+                    do {
+                        if (d.Name=="." || d.Name==".." || (d.Attr & Reparse)!=0) continue;
+                        Capture(p + "\\" + d.Name, rel.Length==0 ? d.Name : rel + "/" + d.Name, null, result);
+                    } while(FindNextFile(find, out d));
+                    int error=Marshal.GetLastWin32Error(); if(error!=18) throw new Win32Exception(error);
+                } finally { FindClose(find); }
+            }
+            if (result.Count>=100000) throw new IOException("Private profile inventory too large.");
+            result.Add(new Member { Name=rel, Id=id, Directory=(i.Attr & Dir)!=0 });
+        }
+    }
+    public static List<Member> Snapshot(string path, string expectedId) {
+        var members=new List<Member>();
+        Under(path, false, delegate { Capture(path, "", expectedId, members); });
+        return members;
+    }
+    public static void MemberAt(string path, string id, bool directory, bool apply) {
+        Under(path, true, delegate { VisitPinned(path,"",false,directory,apply,id); });
+    }
     public static void Verified(string path, string sha, string fileId, bool apply) {
         Under(path, true, delegate {
             VisitPinned(path, sha, false, false, apply, fileId);
@@ -100,7 +154,7 @@ public static class ClassCueEntries
             if (s == "" || s == "." || s == ".." || s.EndsWith(" ") || s.EndsWith("."))
                 throw new IOException("Invalid relative name");
         }
-        string p = Path.GetFullPath(Path.Combine(root, relative.Replace('/', '\\')));
+        string p = root + "\\" + relative.Replace('/', '\\');
         if (!p.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Outside installation");
         return p;
@@ -141,12 +195,7 @@ public static class ClassCueEntries
                         throw new IOException("Changed file preserved: " + path);
                 }
             }
-            if (tree) {
-                foreach (string entry in Directory.EnumerateFileSystemEntries(path)) {
-                    bool subdir = (File.GetAttributes(entry) & FileAttributes.Directory) != 0;
-                    VisitPinned(entry, "", subdir, false, apply);
-                }
-            }
+            if (tree) throw new IOException("A private tree requires a frozen entry inventory.");
             if (!apply) return;
             int remove = 1;
             if (!SetFileInformationByHandle(h, 4, ref remove, 4)) {

@@ -142,6 +142,15 @@ $refused=$false
 try { [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($root,'alias/keep.txt'),'',$false,$false,$true) }
 catch { $refused=$true }
 if (!$refused) { throw 'Followed a junction' }
+$private = [IO.Directory]::CreateDirectory((Join-Path $root 'private')).FullName
+[IO.File]::WriteAllText((Join-Path $private 'cache'),'x')
+$items=[ClassCueEntries]::Snapshot($private,[ClassCueEntries]::FileId($private))
+[IO.File]::WriteAllText((Join-Path $private 'placed-after-preview'),'keep')
+foreach($x in $items) {
+    $p=if ($x.Name) { [ClassCueEntries]::PathIn($private,$x.Name) } else { $private }
+    [ClassCueEntries]::MemberAt($p,$x.Id,$x.Directory,$true)
+}
+if ([IO.File]::Exists((Join-Path $private 'cache')) -or ![IO.File]::Exists((Join-Path $private 'placed-after-preview'))) { throw "Inventory expanded or owned file not cleaned" }
 [ClassCueEntries]::Visit($root,'',$false,$true,$true)
 """
     env = {**os.environ, "CLASSCUE_HELPER": str(helper), "CLASSCUE_FIXTURE": str(fixture)}
@@ -164,23 +173,47 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
     root = install
     if channel == "setup":
         root = _install_windows_fixture(tmp_path, install)
+    from classcue.video_store import VideoStore
+    library = root / "data/library/project.db"
+    library.parent.mkdir(parents=True)
+    store = VideoStore(library)
+    with store.connect() as cn:
+        assert cn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert cn.execute("SELECT count(*) FROM videos").fetchone()[0] == 0
+    (root / ".runtime").mkdir(exist_ok=True)
+    profile = install_receipt.desktop_profile(root)
+    cache = put(profile / "EBWebView/Default/Cache/data")
+    (library.parent / ".project.db.backend.lock").touch()
+    def links():
+        command = ("$s=New-Object -ComObject WScript.Shell; "
+                   "@((Join-Path $s.SpecialFolders.Item('Desktop') 'ClassCue-AI.lnk'),"
+                   "(Join-Path $s.SpecialFolders.Item('Programs') 'ClassCue-AI/ClassCue-AI.lnk'))"
+                   " | ForEach-Object { Test-Path -LiteralPath $_ }")
+        return subprocess.check_output(["powershell.exe","-NoProfile","-Command",command], text=True).split()
+    if channel == "setup":
+        assert links() == ["True", "True"]
     owned = root / "scripts/desktop_launcher.vbs"
     personal = put(root / "scripts/my export.txt")
     stage = tmp_path / "ClassCue-Uninstall-fixture"
     stage.mkdir()
     for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
         shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / name, stage / name)
-    # This disposable stand-in models a desktop with files open until it exits.
-    host = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
-    helper = subprocess.Popen(["powershell.exe", "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy",
-                               "Bypass", "-File", str(stage / "uninstall_worker.ps1"), str(host.pid)],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              cwd=tmp_path)
     marker = root / u.PENDING
     version = u.setup_install(root)
     assert version == ("1.2.0" if channel == "setup" else None)
     plan = u.build_plan(root, version)
     encoded = (json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii")
+
+    # This disposable stand-in models a desktop with files open until it exits.
+    host = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
+    try:
+        helper = subprocess.Popen(["powershell.exe", "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy",
+                               "Bypass", "-File", str(stage / "uninstall_worker.ps1"), str(host.pid)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  cwd=tmp_path)
+    except BaseException:
+        host.terminate(); host.wait(timeout=10)
+        raise
 
     def wait(check, secs=45):
         until = time.monotonic() + secs
@@ -195,10 +228,12 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
         marker.write_text(stage.name, encoding="ascii")
         helper.stdin.write(encoded + b"CONFIRM\n"); helper.stdin.close()
         wait((stage/"armed").exists)
-        assert owned.is_file() and personal.is_file()  # cannot run before host exits
+        assert owned.is_file() and personal.is_file() and library.is_file() and cache.is_file()
+        late = put(profile / "placed-after-confirmation.txt")  # must not enlarge the deletion plan
         host.stdin.close(); host.wait(timeout=5)
         wait(lambda: not marker.exists())
         assert not owned.exists() and personal.read_bytes() == b"test"
+        assert not library.exists() and not cache.exists() and late.is_file()
         # Dismiss only the worker's own completion dialog on this disposable
         # desktop, never a general confirmation, never any other process.
         user32 = ctypes.windll.user32
@@ -223,6 +258,7 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
         assert not stage.exists()
         if channel == "setup":
             import winreg
+            assert links() == ["False", "False"]
             with pytest.raises(FileNotFoundError):
                 winreg.OpenKey(winreg.HKEY_CURRENT_USER, u.REGKEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
             assert not (root / "unins000.exe").exists() and not (root / u.SETUP_RECORD).exists()
@@ -355,3 +391,10 @@ def test_only_native_can_seal_and_busy_work_remains_intact(tmp_path):
     assert client.post(path, headers=auth).status_code == 200 and updating.is_set()
     assert client.post("/api/updates/cancel-install", headers=auth).status_code == 200 and not updating.is_set()
     assert not (tmp_path / u.PENDING).exists()  # a reservation alone never schedules deletion
+
+
+def test_pending_migration_preserves_recovery_journal(install):
+    journal = put(install / "data/storage_migration.json", b'{"phase":"committing"}')
+    with pytest.raises(ValueError, match="迁移或升级"):
+        u.build_plan(install)
+    assert journal.is_file()
