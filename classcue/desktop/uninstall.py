@@ -31,14 +31,14 @@ ASR_ENV = ("qwen-asr", "firered-asr2", "paraformer-cpu", "paraformer-gpu", "dolp
 STATE = ("frontend_state.json", "frontend_start.lock", "desktop_instance.json", "desktop_instance.lock",
          "native_update_auth.json", "native_update_auth.lock", "startup-scene.json",
          "course_tools_auth.json", "course_tools_auth.lock", "desktop_navigation.lock", "desktop_recovery.lock",
-         "asr_status_cache.json", "asr_status_cache.lock", "desktop_ready.json")
+         "asr_status_cache.json", "asr_status_cache.lock", "asr_status_cache.tmp", "course_tools_auth.tmp", "desktop_ready.json")
 UPDATES = ("state.json", "state.lock", "feed.json", "transaction.json", "install-plan.json",
            "helper-ready.json", "worker-error.json", "install.lock")
 DATA = (*CONFIG_FILES, "asr_storage.json", "asr_storage.lock", "application_data_migration.json",
         "application-data.lock", "storage_migration.json", "ai_providers.json.lock")
 LIBRARY = ("project.db", "project.db-wal", "project.db-shm", "project.db-journal",
            ".project.db.backend.lock", "video-library.lock", "video-library-rename.json",
-           "video-library-recycle.lock", "video-library-recycle.json")
+           "video-library-recycle.lock", "video-library-recycle.json", "cache-cleanup.lock")
 
 
 def clean_path(path):
@@ -217,15 +217,28 @@ def build_plan(root, installed_version=None, *, include_models=False):
         # Model environments are separately confirmable (other copies could share them).
         if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
             add(item)
-    for name in ("ClassCue-AI.exe", "python-runtime.txt", "build.json", "host-error.log"):
-        add(runtime / "desktop-host" / name)
-    for name in ("desktop-prepare.log", "desktop-prepare-error.log"):
+    host = runtime / "desktop-host"
+    host_record = clean_path(host / "build.json")
+    if host_record.is_file():
+        try:
+            proof = json.loads(host_record.read_bytes())
+        except (ValueError, UnicodeError):
+            proof = {}
+        if (isinstance(proof, dict) and HEXDIGEST.fullmatch(str(proof.get("inputs", "")))
+                and HEXDIGEST.fullmatch(str(proof.get("exe", "")))):
+            binary = clean_path(host / "ClassCue-AI.exe")
+            if binary.is_file() and digest(binary) == proof["exe"]:
+                add(binary, proof["exe"])
+                add(host_record, digest(host_record))
+                for name in ("python-runtime.txt", "host-error.log"):
+                    add(host / name)
+    for name in ("desktop-prepare.log", "desktop-prepare-error.log", "asr-setup-verify.log"):
         add(runtime / "logs" / name)
     for p in names(runtime / "pickers"):
         if re.fullmatch(r"picker-[a-z0-9_]{8}\.json", p.name):
             add(p)
     for p in names(runtime / "logs"):
-        if re.fullmatch(r"(?:api|launcher|desktop|backend-\d+|[\w-]+-(?:worker|install|bootstrap))\.log(?:\.\d+)?", p.name):
+        if re.fullmatch(r"(?:api|launcher|desktop|backend-\d+|[\w-]+-(?:worker|install|bootstrap|download|vad-error))\.log(?:\.\d+)?", p.name):
             add(p)
     for p in names(runtime / "install-cache"):
         if p.suffix == ".owner" and not p.stem.startswith("semantic-search") and clean_path(p).is_file():
@@ -235,15 +248,40 @@ def build_plan(root, installed_version=None, *, include_models=False):
                 add(p.with_suffix(".verified"))
     for name in UPDATES:
         add(runtime / "updates" / name)
+    proofs = [current["files"]]
+    update_ids = set()
+    for name in ("transaction.json", "install-plan.json"):
+        evidence = clean_path(runtime / "updates" / name)
+        if evidence.is_file():
+            obj = json.loads(evidence.read_bytes())
+            if isinstance(obj, dict) and re.fullmatch(r"[a-f0-9]{32}", str(obj.get("id", ""))):
+                update_ids.add(obj["id"])
     for p in names(runtime / "updates"):
-        if re.fullmatch(r"[\w.+-]+-[a-f0-9]{64}\.(?:zip|part)", p.name):
-            add(p)
+        archive = re.fullmatch(r"\d+\.\d+\.\d+-([a-f0-9]{64})\.zip", p.name)
+        if archive and clean_path(p).is_file() and digest(p) == archive[1]:
+            add(p, archive[1])
+    # The updating subsystem uses GUIDs for directories, but a name alone
+    # is not an ownership record; delete only a recorded, signed payload.
+    for tx in update_ids:
+        stage = runtime / "updates/staging" / tx
+        envelope = clean_path(stage / MARKER)
+        if envelope.is_file():
+            staged = read_record(stage, MARKER, cfg)
+            proofs.append(staged["files"])
+            for relative, sha in staged["files"].items():
+                p = clean_path(stage / relative)
+                if p.is_file() and digest(p) == sha:
+                    add(p, sha)
+            add(envelope, digest(envelope))
     for backup in names(runtime / "updates/backups"):
         if re.fullmatch(r"[0-9a-f]{32}", backup.name) and clean_path(backup / MARKER).is_file():
             previous = read_record(backup, MARKER, cfg)
+            proofs.append(previous["files"])
             for name, checksum in previous["files"].items():
-                add(backup / name, checksum)
-            add(backup / MARKER)
+                obj = clean_path(backup / name)
+                if obj.is_file() and digest(obj) == checksum:
+                    add(obj, checksum)
+            add(backup / MARKER, digest(backup / MARKER))
             completion = clean_path(backup / "backup-state.json")
             if completion.is_file():
                 state = json.loads(completion.read_bytes())
@@ -251,10 +289,26 @@ def build_plan(root, installed_version=None, *, include_models=False):
                     add(completion, digest(completion))
                     if state.get("database_backed_up") is True:
                         add(backup / "library-backup.sqlite3")
+    for tx in update_ids:
+        helper = runtime / "updates/helper" / tx
+        if clean_path(helper).is_dir():
+            for relative in ("worker.py", "pyproject.toml", "classcue/__init__.py", "classcue/paths.py",
+                             "classcue/storage/__init__.py", "classcue/storage/database_lease.py",
+                             "classcue/updates/__init__.py", "classcue/updates/install.py",
+                             "classcue/updates/center.py", "classcue/updates/version.py", "classcue/updates/security.py"):
+                p = clean_path(helper / relative)
+                if not p.is_file():
+                    continue
+                source = "scripts/app_update_worker.py" if relative == "worker.py" else relative
+                expected = {v[source] for v in proofs if source in v}
+                if expected:
+                    actual = digest(p)
+                    if actual in expected:
+                        add(p, actual)
     for name in DATA:
         add(data / name)
     for p in names(data / "ai_keys"):
-        if p.suffix in {".dpapi", ".disabled"}:
+        if p.suffix in {".dpapi", ".disabled"} and HEXDIGEST.fullmatch(p.stem):
             add(p)
     library = data / "library"
     for name in LIBRARY:
@@ -325,18 +379,28 @@ def build_plan(root, installed_version=None, *, include_models=False):
         comps = dict(model.repositories)
         if record.get("repositories") != comps or not isinstance(record.get("files"), dict):
             continue
+        model_digests = record.get("sha256")
+        incomplete = False
         for name, size in record["files"].items():
             parts = PurePosixPath(name).parts
             if (len(parts) < 2 or parts[0] not in comps or ".." in parts or "\\" in name
                     or any(":" in p for p in parts) or "/".join(parts) != name):
                 raise ValueError("模型清单中的路径无效。")
             f = clean_path(directory / name)
-            if include_models and f.is_file() and f.stat().st_size == size:
-                add(f)
+            if include_models and f.is_file():
+                expected = model_digests.get(name) if isinstance(model_digests, dict) else None
+                if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
+                        and f.stat().st_size == size and digest(f) == expected):
+                    add(f, expected)
+                else:
+                    # Old size-only inventories can list a bystander's file.
+                    # Keep both it and the metadata for manual identification.
+                    incomplete = True
         if not include_models:
             ext.append(str(directory))
             continue
-        add(marker, digest(marker))
+        if not incomplete:
+            add(marker, digest(marker))
         add(root / "models/asr/.locks" / (model.id + ".lock"))
     if include_models:
         from classcue.storage import torch_packages as torch
@@ -357,9 +421,9 @@ def build_plan(root, installed_version=None, *, include_models=False):
     # Known nonexclusive resources are reported as concrete locations, not as
     # an assertion that a generic runtime directory was completely removed.
     attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",
-                 runtime / "cache", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
+                 runtime / "cache", runtime / "desktop-host", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
                  runtime / "webview", runtime / "venv", runtime / "python", runtime / "updates/backups",
-                 runtime / "updates/staging", data / "qwen_jobs", data / "firered_jobs",
+                 runtime / "updates/staging", runtime / "updates/helper", runtime / "updates", data / "qwen_jobs", data / "firered_jobs",
                  library / "temporary_audio", library / "materials", library / "device-transfers"]
     for env in (*ASR_ENV, "semantic-search", "semantic-search-cpu", "semantic-search-cuda"):
         attention.extend(runtime / (env + suff) for suff in ("", ".previous", ".incomplete"))
@@ -369,6 +433,34 @@ def build_plan(root, installed_version=None, *, include_models=False):
     return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
                 dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
                 marker=files[MARKER], retained=retained)
+
+
+def prepare_review(root, plan, state):
+    """Freeze a read-only review before presenting destructive confirmation."""
+    # A durable per-user recovery location, not a sweeping %TEMP% cleanup.
+    recovery = clean_path(Path(os.environ["LOCALAPPDATA"]) / "ClassCue-AI-Uninstall")
+    recovery.mkdir(exist_ok=True)
+    state.workspace = workspace = clean_path(Path(tempfile.mkdtemp(prefix="ClassCue-Uninstall-", dir=recovery)))
+    if workspace.is_relative_to(root):
+        raise ValueError("卸载助手不能位于安装目录内；请恢复系统临时目录后重试。")
+    for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
+        shutil.copyfile(clean_path(root / "scripts" / name), workspace / name)
+        if digest(workspace / name) != plan["files"].get("scripts/" + name):
+            raise ValueError("卸载助手在准备期间被改动，已取消。")
+    # Keep the worker outside the installation, with no app interpreter/DLL,
+    # open log, current directory or launcher to hold the installation open.
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    state.worker = worker = subprocess.Popen([str(powershell), "-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy",
+                               "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid())],
+                              stdin=subprocess.PIPE, cwd=workspace.parent,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+    worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
+    worker.stdin.flush()
+    deadline = time.monotonic() + 300
+    while not (workspace / "ready").exists():
+        if worker.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("卸载助手未能就绪，没有开始卸载。")
+        time.sleep(.1)
 
 
 def run_uninstall(lifecycle, ui, root):
@@ -381,7 +473,8 @@ def run_uninstall(lifecycle, ui, root):
             raise RuntimeError("请先保存编辑、关闭弹窗，等待服务就绪。")
         lifecycle.exiting = True
     services = lifecycle.services
-    workspace = worker = None
+    from types import SimpleNamespace
+    state = SimpleNamespace(workspace=None, worker=None)
     sealed = stopped = armed = False
     marker = root / PENDING
     marked = False
@@ -397,6 +490,8 @@ def run_uninstall(lifecycle, ui, root):
             include_models = ctypes.windll.user32.MessageBoxW(owner, text, "是否清除本地模型？", 0x134) == 6
             if include_models:
                 plan = build_plan(root, setup_install(root), include_models=True)
+        prepare_review(root, plan, state)
+        workspace, worker = state.workspace, state.worker
         extra = "\n以下自定义、外置或可能共享的位置仅列出，不会删除：\n" + "\n".join(plan["external"]) if plan["external"] else ""
         warning = (f"彻底卸载此份 ClassCue-AI？\n\n安装目录：{root}\n"
                    "会永久删除本目录内已识别的程序、课程数据库、已登记的视频、设置和密钥、"
@@ -410,30 +505,6 @@ def run_uninstall(lifecycle, ui, root):
         http_json(f"{services.origin}/api/updates/prepare-uninstall", method="POST", payload={},
                   token=services.update_token, timeout=15)
         sealed = True
-        # A durable per-user recovery location, not a sweeping %TEMP% cleanup.
-        recovery = clean_path(Path(os.environ["LOCALAPPDATA"]) / "ClassCue-AI-Uninstall")
-        recovery.mkdir(exist_ok=True)
-        workspace = clean_path(Path(tempfile.mkdtemp(prefix="ClassCue-Uninstall-", dir=recovery)))
-        if workspace.is_relative_to(root):
-            raise ValueError("卸载助手不能位于安装目录内；请恢复系统临时目录后重试。")
-        for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
-            shutil.copyfile(clean_path(root / "scripts" / name), workspace / name)
-            if digest(workspace / name) != plan["files"].get("scripts/" + name):
-                raise ValueError("卸载助手在准备期间被改动，已取消。")
-        # Keep the worker outside the installation, with no app interpreter/DLL,
-        # open log, current directory or launcher to hold the installation open.
-        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        worker = subprocess.Popen([str(powershell), "-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy",
-                                   "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid())],
-                                  stdin=subprocess.PIPE, cwd=workspace.parent,
-                                  creationflags=subprocess.CREATE_NO_WINDOW)
-        worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
-        worker.stdin.flush()
-        deadline = time.monotonic() + 300
-        while not (workspace / "ready").exists():
-            if worker.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("卸载助手未能就绪，没有开始卸载。")
-            time.sleep(.1)
         with marker.open("x", encoding="ascii") as f:
             marked = True
             f.write(workspace.name)
@@ -459,6 +530,7 @@ def run_uninstall(lifecycle, ui, root):
         return {"ok": True}
     finally:
         if not armed:
+            workspace, worker = state.workspace, state.worker
             if worker and worker.poll() is None:
                 if not worker.stdin.closed:
                     worker.stdin.close()

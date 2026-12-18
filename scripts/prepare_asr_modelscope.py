@@ -19,7 +19,7 @@ from urllib.parse import quote
 import httpx
 
 from classcue.video_transcription.models import (
-    HUB_ALLOW_PATTERNS, ROOT, _managed_path, component_paths, get_model,
+    HUB_ALLOW_PATTERNS, ROOT, _managed_path, checked_asset_name, component_paths, get_model,
     model_directory, model_operation,
 )
 from classcue.video_transcription.preparation_progress import DownloadProgress, stage, checkpoint
@@ -273,7 +273,7 @@ def download_components(model_id: str, progress=None) -> dict:
                           fnmatch.fnmatchcase(name, pattern) for pattern in HUB_ALLOW_PATTERNS)
             if item.get("Type") == "tree" or not wanted:
                 continue
-            file = _managed_path(paths[component] / name)
+            file = _managed_path(paths[component] / checked_asset_name(name))
             if not file.is_relative_to(paths[component]):
                 raise ValueError("ModelScope file escapes the component directory")
             if (not isinstance(item["Size"], int) or isinstance(item["Size"], bool) or item["Size"] < 0

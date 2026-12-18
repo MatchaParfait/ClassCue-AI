@@ -136,7 +136,7 @@ Add-Type -Path $env:CLASSCUE_HELPER
 $root=$env:CLASSCUE_FIXTURE
 $p=[ClassCueEntries]::PathIn($root,'owned.dat')
 $id=[ClassCueEntries]::FileId($p)
-[ClassCueEntries]::Verified($p,(Get-FileHash -LiteralPath $p).Hash,$id,$true)
+[ClassCueEntries]::Verified($p,([ClassCueEntries]::Hash($p)),$id,$true)
 [ClassCueEntries]::Verified($p,'',$id,$true)
 $refused=$false
 try { [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($root,'alias/keep.txt'),'',$false,$false,$true) }
@@ -144,12 +144,16 @@ catch { $refused=$true }
 if (!$refused) { throw 'Followed a junction' }
 $private = [IO.Directory]::CreateDirectory((Join-Path $root 'private')).FullName
 [IO.File]::WriteAllText((Join-Path $private 'cache'),'x')
+[IO.File]::WriteAllText((Join-Path $private 'rotated'),'old')
 $items=[ClassCueEntries]::Snapshot($private,[ClassCueEntries]::FileId($private))
+[IO.File]::Move((Join-Path $private 'rotated'),(Join-Path $private 'old-rotated'))
+[IO.File]::WriteAllText((Join-Path $private 'rotated'),'new owner')
 [IO.File]::WriteAllText((Join-Path $private 'placed-after-preview'),'keep')
 foreach($x in $items) {
     $p=if ($x.Name) { [ClassCueEntries]::PathIn($private,$x.Name) } else { $private }
     [ClassCueEntries]::MemberAt($p,$x.Id,$x.Directory,$true)
 }
+if ([IO.File]::ReadAllText((Join-Path $private 'rotated')) -ne 'new owner') { throw 'Removed a replacement' }
 if ([IO.File]::Exists((Join-Path $private 'cache')) -or ![IO.File]::Exists((Join-Path $private 'placed-after-preview'))) { throw "Inventory expanded or owned file not cleaned" }
 [ClassCueEntries]::Visit($root,'',$false,$true,$true)
 """
@@ -164,15 +168,25 @@ if ([IO.File]::Exists((Join-Path $private 'cache')) -or ![IO.File]::Exists((Join
                     or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
                     reason="isolated Windows GitHub-hosted runner only; never a user's desktop")
 @pytest.mark.parametrize("channel", ["zip", "setup"])
-def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path, install, channel):
-    import ctypes
+def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path, install, channel, capsys):
     import shutil
     import sys
     import time
-    from ctypes import wintypes
     root = install
     if channel == "setup":
         root = _install_windows_fixture(tmp_path, install)
+    else:
+        # Actual ZIP round trip with a signed synthetic payload, not the
+        # separate release-tag job's production build/signing secrets.
+        import zipfile
+        archive = tmp_path / "classcue-fixture.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for entry in install.rglob("*"):
+                if entry.is_file():
+                    bundle.write(entry, entry.relative_to(install).as_posix())
+        root = tmp_path / "便携版 解压"
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(root)
     from classcue.video_store import VideoStore
     library = root / "data/library/project.db"
     library.parent.mkdir(parents=True)
@@ -208,7 +222,7 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
     host = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
     try:
         helper = subprocess.Popen(["powershell.exe", "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy",
-                               "Bypass", "-File", str(stage / "uninstall_worker.ps1"), str(host.pid)],
+                               "Bypass", "-File", str(stage / "uninstall_worker.ps1"), str(host.pid), "-QuietResult"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   cwd=tmp_path)
     except BaseException:
@@ -220,11 +234,14 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
         while not check():
             if helper.poll() is not None:
                 pytest.fail(f"helper exited {helper.returncode}: {helper.stderr.read()[-1200:]!r}")
-            assert time.monotonic() < until, "timed out waiting for Windows uninstall helper"
+            if time.monotonic() >= until:
+                helper.terminate(); helper.wait(timeout=10)
+                pytest.fail(f"timed out waiting for Windows helper: {helper.stderr.read()[-1400:]!r}")
             time.sleep(.1)
     try:
         helper.stdin.write(encoded); helper.stdin.flush()
         wait((stage/"ready").exists)
+        at_confirmation = put(profile / "placed-at-native-confirmation.txt")
         marker.write_text(stage.name, encoding="ascii")
         helper.stdin.write(encoded + b"CONFIRM\n"); helper.stdin.close()
         wait((stage/"armed").exists)
@@ -233,28 +250,10 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
         host.stdin.close(); host.wait(timeout=5)
         wait(lambda: not marker.exists())
         assert not owned.exists() and personal.read_bytes() == b"test"
-        assert not library.exists() and not cache.exists() and late.is_file()
-        # Dismiss only the worker's own completion dialog on this disposable
-        # desktop, never a general confirmation, never any other process.
-        user32 = ctypes.windll.user32
-        callback_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        @callback_t
-        def close_success(hwnd, _):
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == helper.pid:
-                klass = ctypes.create_unicode_buffer(100)
-                user32.GetClassNameW(hwnd, klass, len(klass))
-                title = ctypes.create_unicode_buffer(300)
-                user32.GetWindowTextW(hwnd, title, len(title))
-                if klass.value == "#32770" and title.value == "ClassCue-AI":
-                    user32.PostMessageW(hwnd, 0x111, 1, 0)  # OK, only after postconditions
-            return True
-        until = time.monotonic() + 12
-        while helper.poll() is None and time.monotonic() < until:
-            user32.EnumWindows(close_success, 0)
-            time.sleep(.1)
-        assert helper.wait(timeout=2) == 0
+        assert not library.exists() and not cache.exists() and late.is_file() and at_confirmation.is_file()
+        # Hosted runners may be in a non-visible Windows desktop. Only the
+        # post-result notice is suppressed; no confirmation is auto-clicked.
+        assert helper.wait(timeout=12) == 0, helper.stderr.read()
         assert not stage.exists()
         if channel == "setup":
             import winreg
@@ -262,6 +261,8 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
             with pytest.raises(FileNotFoundError):
                 winreg.OpenKey(winreg.HKEY_CURRENT_USER, u.REGKEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
             assert not (root / "unins000.exe").exists() and not (root / u.SETUP_RECORD).exists()
+        with capsys.disabled():
+            print(f"ClassCue Windows uninstall verified: {channel} (database, profile, post-confirmation neighbor)")
     finally:
         for process in (host, helper):
             if process.poll() is None:
@@ -309,7 +310,7 @@ def test_missing_or_modified_marker_cannot_enable_uninstall(install):
         u.build_plan(install)
 
 
-def test_native_cancel_does_not_reserve_stop_or_spawn(tmp_path, monkeypatch):
+def test_native_cancel_only_previews_without_reserving_stopping_or_arming(tmp_path, monkeypatch):
     from types import SimpleNamespace as NS
     from threading import Lock
     root = tmp_path / "portable"
@@ -318,13 +319,14 @@ def test_native_cancel_does_not_reserve_stop_or_spawn(tmp_path, monkeypatch):
     # Replace just the module's OS capability object, never os.name globally.
     monkeypatch.setattr(u, "os", NS(name="nt"))
     monkeypatch.setattr(u, "setup_install", lambda _: None)
+    monkeypatch.setattr(u, "prepare_review", lambda *_: calls.append("read-only preview"))
     monkeypatch.setattr(u, "build_plan", lambda *args, **kwargs: {"external": []})
     monkeypatch.setattr(u.ctypes, "windll", NS(user32=NS(MessageBoxW=lambda *args: 7)), raising=False)
     life = NS(guard=Lock(),ready=True,starting=False,exiting=False,unsaved_changes=False,dialog=None,
               services=NS(status=lambda: calls.append("status")))
     ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
     assert u.run_uninstall(life,ui,root) == {"cancelled":True}
-    assert calls == ["status"] and not life.exiting and not (root/u.PENDING).exists()
+    assert calls == ["status", "read-only preview"] and not life.exiting and not (root/u.PENDING).exists()
 
 
 def _install_windows_fixture(tmp_path, payload):
@@ -398,3 +400,85 @@ def test_pending_migration_preserves_recovery_journal(install):
     with pytest.raises(ValueError, match="迁移或升级"):
         u.build_plan(install)
     assert journal.is_file()
+
+def test_explicit_model_cleanup_requires_content_receipts_and_preserves_changed_host(install):
+    from classcue.video_transcription.models import MODELS
+    model = next(iter(MODELS.values()))
+    component = model.repositories[0][0]
+    base = install / "models/asr" / model.id
+    weight = put(base / component / "official.bin")
+    foreign = put(base / component / "my-note.txt")
+    changed = put(base / component / "replaced.bin")
+    receipt = {"repositories": dict(model.repositories),
+               "files": {f"{component}/{p.name}":4 for p in (weight, foreign, changed)},
+               "sha256": {f"{component}/{weight.name}": digest(weight), f"{component}/{changed.name}":"0"*64}}
+    marker = put(base / "ready.json", json.dumps(receipt).encode())
+    host = put(install / ".runtime/desktop-host/ClassCue-AI.exe")
+    host_record = put(host.parent / "build.json", json.dumps({"inputs":"a"*64,"exe":"e"*64}).encode())
+    result = u.build_plan(install, include_models=True)
+    rel = lambda p: p.relative_to(install).as_posix()
+    assert result["files"][rel(weight)] == digest(weight)
+    assert not {rel(foreign),rel(changed),rel(marker),rel(host),rel(host_record)}.intersection(result["files"])
+    host_record.write_text(json.dumps({"inputs":"a"*64,"exe":digest(host)}))
+    assert u.build_plan(install)["files"][rel(host)] == digest(host)
+
+def test_recorded_update_artifacts_require_signed_bytes_and_preserve_foreign_neighbors(install):
+    from hashlib import sha256
+    tx = "f" * 32
+    updates = install / ".runtime/updates"
+    put(updates / "transaction.json", json.dumps({"id":tx,"status":"completed"}).encode())
+    stage = updates/"staging"/tx
+    put(stage/u.MARKER,(install/u.MARKER).read_bytes())
+    put(stage/"pyproject.toml",(install/"pyproject.toml").read_bytes())
+    foreign=put(stage/"uv.lock",b"modified by user")
+    owner=put(updates/"helper"/tx/"pyproject.toml",(install/"pyproject.toml").read_bytes())
+    neighbor=put(owner.parent/"personal.txt")
+    key=put(install/"data/ai_keys/local-note.dpapi")
+    archive=put(updates/("1.2.0-"+sha256(b"test").hexdigest()+".zip"))
+    fake=put(updates/("1.2.0-"+"c"*64+".zip"))
+    result=u.build_plan(install)
+    rel=lambda p:p.relative_to(install).as_posix()
+    assert {rel(stage/"pyproject.toml"),rel(stage/u.MARKER),rel(owner),rel(archive)} <= result["files"].keys()
+    assert not {rel(foreign),rel(neighbor),rel(key),rel(fake)}.intersection(result["files"])
+
+
+def test_native_acceptance_reviews_before_prompt_and_waits_for_durable_worker(tmp_path, monkeypatch):
+    """Positive native orchestration with a disposable helper stand-in, no real desktop."""
+    from threading import Lock
+    from types import SimpleNamespace as NS
+    from classcue.desktop import runtime
+    root = tmp_path / "portable"
+    root.mkdir()
+    stage = tmp_path / "ClassCue-Uninstall-fixture"
+    stage.mkdir()
+    events = []
+    def record_complete(payload):
+        assert (root/u.PENDING).read_text() == stage.name
+        assert payload.endswith(b"\nCONFIRM\n") and events[-1] == "final plan"
+        events.append("arm")
+        (stage/"armed").write_text("armed")
+    fake_worker = NS(stdin=NS(write=record_complete, close=lambda:None))
+    def review(_root, _plan, state):
+        events.append("frozen preview")
+        state.worker = fake_worker
+        state.workspace = stage
+    def plan(*args, **kwargs):
+        events.append("final plan" if "stop" in events else "initial plan")
+        return {"external":[], "marker":"sha","files":{}, "trees":[], "dirs":[]}
+    def confirm(*args):
+        assert events[-1] == "frozen preview"
+        events.append("native yes")
+        return 6
+    monkeypatch.setattr(u, "os", NS(name="nt"))
+    monkeypatch.setattr(u, "setup_install", lambda _:None)
+    monkeypatch.setattr(u, "build_plan", plan)
+    monkeypatch.setattr(u, "prepare_review", review)
+    monkeypatch.setattr(u.ctypes, "windll", NS(user32=NS(MessageBoxW=confirm)), raising=False)
+    monkeypatch.setattr(runtime, "http_json", lambda *args, **kwargs: events.append("seal"))
+    services = NS(status=lambda:None, origin="local", update_token="fixture",
+                  stop=lambda **kwargs: events.append("stop"))
+    life = NS(guard=Lock(), ready=True, starting=False, exiting=False, unsaved_changes=False,
+              dialog=None, services=services, destroy=lambda:events.append("exit"))
+    ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
+    assert u.run_uninstall(life,ui,root) == {"ok":True}
+    assert events == ["initial plan","frozen preview","native yes","seal","stop","final plan","arm","exit"]

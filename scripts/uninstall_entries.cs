@@ -30,19 +30,23 @@ public static class ClassCueEntries
         if (!GetFileInformationByHandle(h, out i)) throw new Win32Exception();
         return i;
     }
-    static SafeFileHandle Open(string p, uint access, uint sharing, bool optional) {
+    sealed class PreservedLink : IOException {
+        public PreservedLink(string p) : base("Link/junction preserved: " + p) {}
+    }
+    static SafeFileHandle Open(string p, uint access, uint sharing, bool optional, bool volatileEntry = false) {
         // Long Windows paths without changing process-wide configuration.
         var h = CreateFile(@"\\?\" + p, access, sharing, IntPtr.Zero, 3,
                            0x02000000 | 0x00200000, IntPtr.Zero);
         if (h.IsInvalid) {
             int e = Marshal.GetLastWin32Error();
             h.Dispose();
-            if (optional && (e == 2 || e == 3)) return null;
+            if ((optional && (e == 2 || e == 3)) || (volatileEntry && (e == 5 || e == 32 || e == 33 || e == 303))) return null;
             throw new IOException(p + ": " + new Win32Exception(e).Message);
         }
         if ((Inspect(h).Attr & Reparse) != 0) {
             h.Dispose();
-            throw new IOException("Link/junction preserved: " + p);
+            if (volatileEntry) return null;
+            throw new PreservedLink(p);
         }
         return h;
     }
@@ -112,7 +116,10 @@ public static class ClassCueEntries
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool FindClose(IntPtr h);
     static void Capture(string p, string rel, string expected, List<Member> result) {
-        using (var h = Open(p, Attr, 3, false)) {
+        // A live browser can unlink or exclusively lock a cache entry between
+        // enumeration and inspection. Never adopt such a file later.
+        using (var h = Open(p, Attr, 3, expected == null, expected == null)) {
+            if (h == null) return;
             var i = Inspect(h);
             string id = i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow;
             if (expected != null && id != expected) throw new IOException("Private directory changed: " + p);
@@ -139,12 +146,25 @@ public static class ClassCueEntries
         return members;
     }
     public static void MemberAt(string path, string id, bool directory, bool apply) {
-        Under(path, true, delegate { VisitPinned(path,"",false,directory,apply,id); });
+        try { Under(path, true, delegate { VisitPinned(path,"",false,directory,apply,id,true); }); }
+        catch (PreservedLink) { } // a browser directory or ancestor was replaced; never follow it
     }
     public static void Verified(string path, string sha, string fileId, bool apply) {
         Under(path, true, delegate {
             VisitPinned(path, sha, false, false, apply, fileId);
         });
+    }
+    public static string Hash(string path) {
+        string result = null;
+        Under(path, false, delegate {
+            using (var h = Open(path, Attr | Read, 1, false))
+            using (var borrow = new SafeFileHandle(h.DangerousGetHandle(), false))
+            using (var stream = new FileStream(borrow, FileAccess.Read))
+            using (var hash = SHA256.Create()) {
+                result = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "");
+            }
+        });
+        return result;
     }
     public static string PathIn(string root, string relative) {
         if (String.IsNullOrEmpty(relative) || Path.IsPathRooted(relative) ||
@@ -175,13 +195,15 @@ public static class ClassCueEntries
     public static void Visit(string path, string sha, bool tree, bool emptyOnly, bool apply) {
         Under(path, true, delegate { VisitPinned(path, sha, tree, emptyOnly, apply); });
     }
-    static void VisitPinned(string path, string sha, bool tree, bool emptyOnly, bool apply, string fileId = null) {
+    static void VisitPinned(string path, string sha, bool tree, bool emptyOnly, bool apply, string fileId = null, bool preserveReplacement = false) {
         using (var h = Open(path, Attr | (sha.Length == 0 ? 0 : Read) | (apply ? Delete : 0),
                             sha.Length == 0 ? 3u : 1u, true)) {
             if (h == null) return; // idempotent: Inno or a previous pass already removed it.
             var i = Inspect(h);
-            if (fileId != null && fileId != i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow)
+            if (fileId != null && fileId != i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow) {
+                if (preserveReplacement) return;
                 throw new IOException("Entry was replaced: " + path);
+            }
             bool isDir = (i.Attr & Dir) != 0;
             if (isDir && !(tree || emptyOnly)) throw new IOException("Unexpected directory: " + path);
             if (!isDir && (tree || emptyOnly)) throw new IOException("Expected directory: " + path);

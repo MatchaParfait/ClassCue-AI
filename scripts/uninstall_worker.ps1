@@ -1,4 +1,6 @@
-﻿param([Parameter(Mandatory=$true)][int]$DesktopPid)
+﻿param([Parameter(Mandatory=$true)][int]$DesktopPid, [switch]$QuietResult)
+# QuietResult suppresses status dialogs on a headless desktop. It can never
+# authorize an uninstall or resume: the native handshake remains mandatory.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Security
@@ -16,7 +18,7 @@ $Guard = $null
 $DbLease = $null
 $SetupDone = $false
 function Show($message, $buttons, $icon) {
-    if (![Environment]::UserInteractive) { [Console]::Error.WriteLine($message); return 'Cancel' }
+    if ($QuietResult -or ![Environment]::UserInteractive) { [Console]::Error.WriteLine($message); return 'Cancel' }
     try {
         return [Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', $buttons, $icon,
                    [Windows.Forms.MessageBoxDefaultButton]::Button2)
@@ -62,7 +64,7 @@ function Link-Arguments($Path) {
         return $null
     } finally { $r.Dispose() }
 }
-function Owned-Links([bool]$Apply) {
+function Owned-Links([bool]$Apply, [bool]$Capture=$false) {
     $Shell = New-Object -ComObject WScript.Shell
     $MenuRoot = $Shell.SpecialFolders.Item('Programs')
     $Desktop = $Shell.SpecialFolders.Item('Desktop')
@@ -74,11 +76,14 @@ function Owned-Links([bool]$Apply) {
             if (![IO.File]::Exists($p)) { continue }
             [ClassCueEntries]::Visit($p, '', $false, $false, $false)
             $linkId = [ClassCueEntries]::FileId($p)
-            $linkHash = (Get-FileHash -LiteralPath $p).Hash
+            $linkHash = [ClassCueEntries]::Hash($p)
             $link = $Shell.CreateShortcut($p)
             if ($link.TargetPath -ieq $SystemScript -and
                 (Link-Arguments $p) -ieq ('"' + (Join-Path $Root 'scripts\desktop_launcher.vbs') + '"')) {
-                if ($Apply) {
+                if ($Capture) { $Record.linkIds[$p] = $linkId + "/" + $linkHash }
+                elseif ($Apply) {
+                    $before = if ($Record.linkIds -is [Collections.IDictionary]) { $Record.linkIds[$p] } else { $Record.linkIds.PSObject.Properties[$p].Value }
+                    if ($before -ne ($linkId + "/" + $linkHash)) { continue }
                     # Replacing a link between inspection and deletion must not
                     # remove somebody else's shortcut.
                     [ClassCueEntries]::Verified($p,$linkHash,$linkId,$true)
@@ -131,10 +136,20 @@ try {
         $null = $DesktopProcess.Handle  # bind before acknowledging the *live* desktop
         $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
         $Root = [string]$Plan.root
-        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{} }
+        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{}; dirIds=@{}; linkIds=@{} }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
         Check-Setup
-        Owned-Links $false
+        Owned-Links $false $true
+        foreach ($p in $Plan.files.PSObject.Properties) {
+            $Record.ids[$p.Name] = [ClassCueEntries]::FileId([ClassCueEntries]::PathIn($Root,$p.Name))
+        }
+        foreach ($item in $Plan.trees) {
+            $base = [ClassCueEntries]::PathIn($Root,$item)
+            $Record.treeLists[$item] = [ClassCueEntries]::Snapshot($base,[ClassCueEntries]::FileId($base))
+        }
+        foreach ($dir in $Plan.dirs) {
+            $Record.dirIds[$dir] = [ClassCueEntries]::FileId([ClassCueEntries]::PathIn($Root,$dir))
+        }
         Save-Record
         [IO.File]::WriteAllText($Retry, '@"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0uninstall_worker.ps1" 0',[Text.Encoding]::ASCII)
         [IO.File]::WriteAllText($Ready,'ready')
@@ -144,13 +159,6 @@ try {
         $Plan = $final | ConvertFrom-Json
         if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker) { throw '最终发行身份发生变化。' }
         $Record.plan = $Plan
-        foreach ($p in $Plan.files.PSObject.Properties) {
-            $Record.ids[$p.Name] = [ClassCueEntries]::FileId([ClassCueEntries]::PathIn($Root,$p.Name))
-        }
-        foreach ($item in $Plan.trees) {
-            $base = [ClassCueEntries]::PathIn($Root,$item)
-            $Record.treeLists[$item] = [ClassCueEntries]::Snapshot($base,[ClassCueEntries]::FileId($base))
-        }
         $Record.armed=$true; Save-Record
         $Keep = $true
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'armed'),'armed')
@@ -192,6 +200,7 @@ try {
             if ($Plan.files.PSObject.Properties['data/library/project.db'] -and
                 [IO.File]::Exists([ClassCueEntries]::PathIn($Root,'data/library/project.db'))) {
                 $DbLease = [ClassCueEntries]::Lease($dbLeasePath)
+                $dbLeaseId = [ClassCueEntries]::FileId($dbLeasePath)
             }
             Check-Setup
             Owned-Links $false
@@ -214,10 +223,13 @@ try {
             }
             if ($DbLease) {
                 $DbLease.Dispose(); $DbLease=$null
-                [ClassCueEntries]::Visit($dbLeasePath,'',$false,$false,$true)
+                # When an existing lock was also listed as a managed file,
+                # closing the lease may already have removed it.
+                [ClassCueEntries]::Verified($dbLeasePath,'',$dbLeaseId,$true)
             }
             foreach ($dir in $Plan.dirs) {
-                [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($Root,$dir), '', $false, $true, $true)
+                $dirId = if ($Record.dirIds -is [Collections.IDictionary]) { $Record.dirIds[$dir] } else { $Record.dirIds.PSObject.Properties[$dir].Value }
+                if ($dirId) { [ClassCueEntries]::MemberAt([ClassCueEntries]::PathIn($Root,$dir),[string]$dirId,$true,$true) }
             }
             Assert-Transaction
             $Record.cleaned = $true; Save-Record
@@ -233,11 +245,12 @@ try {
             $specific = @($Plan.retained | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
             if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }
             if ($Plan.external) { $message += "`n保留的外置位置：`n" + ($Plan.external -join "`n") }
-            if ([Environment]::UserInteractive) {
+            if (!$QuietResult -and [Environment]::UserInteractive) {
                 try { [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information') }
                 catch { [Console]::Out.WriteLine($message) }
             } else { [Console]::Out.WriteLine($message) }
         } catch {
+            [Console]::Error.WriteLine($_.Exception.Message)
             if ($DbLease) { $DbLease.Dispose(); $DbLease=$null }
             if ($Pins) { foreach ($h in $Pins) { $h.Dispose() }; $Pins = $null }
             if ((Show ("卸载尚未完成。`n" + $_.Exception.Message + "`n解除占用后可重试；取消不会撤回已删除的文件。稍后继续：`n" + $Retry) RetryCancel Warning) -ne 'Retry') { break }
@@ -245,7 +258,8 @@ try {
     } until ($Complete)
     if (!$Complete) { exit 2 }
 } catch {
-    if ($Keep) {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    if ($Keep -and !$QuietResult -and [Environment]::UserInteractive) {
         [void][Windows.Forms.MessageBox]::Show(("卸载尚未完成。`n"+$_.Exception.Message+"`n请在关闭应用后运行：`n"+$Retry),'ClassCue-AI','OK','Warning')
     }
     exit 1
