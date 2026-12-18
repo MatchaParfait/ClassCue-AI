@@ -36,7 +36,7 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci_changes.py
+        run: python3 -m tests.ci_changes
 
   # 任务一：Python 业务、API、存储以及部分 Windows 进程与桌面宿主测试。
   # 每个任务使用独立 runner，其他任务安装的依赖不会共享到这里。

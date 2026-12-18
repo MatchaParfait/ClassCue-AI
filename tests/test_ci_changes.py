@@ -7,10 +7,10 @@ import sys
 
 import pytest
 
-from scripts.ci_changes import changed_docs
+from tests.ci_changes import changed_docs
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci_changes.py"
+SCRIPT = Path(__file__).resolve().with_name("ci_changes.py")
 GUIDE = "docs/engineering/guide.md"
 NESTED = "docs/engineering/review/notes.md"
 MANIFEST = 'schema = 1\nfiles = ["README.md", "docs/engineering/packaged.md"]\n'
