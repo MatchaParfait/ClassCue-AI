@@ -7,13 +7,19 @@ existing environment, source tree, custom model cache, or external directory.
 from __future__ import annotations
 
 import json
+import logging
+from contextlib import contextmanager
+from uuid import uuid4
 import os
 from pathlib import Path
 import stat
 from tempfile import NamedTemporaryFile
 
 NAME = ".runtime/uninstall-bootstrap.json"
-ROOTS = {".runtime/bin", ".runtime/python", ".runtime/venv", ".runtime/webview"}
+ASR_ENVS = {"qwen-asr", "firered-asr2", "paraformer-cpu", "paraformer-gpu", "dolphin-cpu",
+            "dolphin-gpu", "fun-asr-nano-cpu", "fun-asr-nano-gpu", "slides-gpu"}
+ROOTS = {".runtime/bin", ".runtime/python", ".runtime/venv", *(".runtime/" + n for n in ASR_ENVS)}
+PROFILE_RECORD = ".runtime/webview-ownership.json"
 
 
 def identity(path):
@@ -99,6 +105,63 @@ def owned(root):
             if [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns] == fingerprint and stat.S_ISREG(s.st_mode):
                 yield p
     yield target
+
+
+@contextmanager
+def record_provisioning(root):
+    root = Path(root)
+    if (root / ".git").exists() or not (root / ".release-install.json").is_file():
+        yield
+        return
+    absent = {name for name in ASR_ENVS if not os.path.lexists(root / ".runtime" / name)}
+    try:
+        yield
+    finally:
+        created = [".runtime/" + name for name in absent if (root / ".runtime" / name / "pyvenv.cfg").is_file()]
+        if created:
+            try:
+                # Serialize writers from independently prepared components.
+                from filelock import FileLock
+                with FileLock(str(root / (NAME + ".lock")), timeout=20):
+                    capture(root, created)
+            except (ValueError, OSError) as e:
+                logging.getLogger(__name__).warning("Ownership inventory not recorded: %s", e)
+
+
+def owned_profile(root):
+    name = root / PROFILE_RECORD
+    if not name.exists():
+        return None
+    obj = json.loads(under(root, PROFILE_RECORD).read_bytes())
+    token = obj.get("token", "")
+    if not isinstance(token, str) or len(token) != 32 or any(c not in "0123456789abcdef" for c in token):
+        return None
+    try:
+        path = under(root, ".runtime/webview/profile-" + token)
+    except FileNotFoundError:
+        return None
+    return path if obj.get("root") == identity(root) and obj.get("directory") == identity(path) else None
+
+
+def desktop_profile(root):
+    """Old WebView profiles stay at their existing location. Allocate a
+    separate, exclusively created user-data folder for NEW signed installs."""
+    base = root / ".runtime/webview"
+    if (root / ".git").exists() or not (root / ".release-install.json").is_file():
+        return base
+    existing = owned_profile(root)
+    if existing is not None:
+        return existing
+    if os.path.lexists(base) or os.path.lexists(root / PROFILE_RECORD):
+        return base
+    under(root, ".runtime")
+    base.mkdir()
+    token = uuid4().hex
+    path = base / ("profile-" + token)
+    path.mkdir()
+    with (root / PROFILE_RECORD).open("x", encoding="ascii") as out:
+        json.dump({"token": token, "root": identity(root), "directory": identity(path)}, out)
+    return path
 
 
 if __name__ == "__main__":

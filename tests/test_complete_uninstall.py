@@ -148,3 +148,135 @@ if (!$refused) { throw 'Followed a junction' }
     assert result.returncode == 0, result.stderr
     assert not (fixture/"owned.dat").exists()
     assert (fixture/"user.txt").read_bytes() == b"test" and other.read_bytes() == b"test"
+
+@pytest.mark.skipif(os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+                    or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
+                    reason="isolated Windows GitHub-hosted runner only; never a user's desktop")
+def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path):
+    import ctypes
+    import shutil
+    import sys
+    import time
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    root = tmp_path / "安装 样例"
+    owned = put(root / "scripts/owned.txt")
+    personal = put(root / "scripts/my export.txt")
+    stage = tmp_path / "ClassCue-Uninstall-fixture"
+    stage.mkdir()
+    for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / name, stage / name)
+    # This disposable stand-in models a desktop with files open until it exits.
+    host = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
+    helper = subprocess.Popen(["powershell.exe", "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy",
+                               "Bypass", "-File", str(stage / "uninstall_worker.ps1"), str(host.pid)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              cwd=tmp_path)
+    marker = root / u.PENDING
+    plan = {"root": str(root), "setup": None, "files": {"scripts/owned.txt": digest(owned)},
+            "dirs": ["scripts"], "trees": [], "external": [], "marker": "test"}
+    encoded = (json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii")
+
+    def wait(check, secs=45):
+        until = time.monotonic() + secs
+        while not check():
+            if helper.poll() is not None:
+                pytest.fail(f"helper exited {helper.returncode}: {helper.stderr.read()[-1200:]!r}")
+            assert time.monotonic() < until, "timed out waiting for Windows uninstall helper"
+            time.sleep(.1)
+    try:
+        helper.stdin.write(encoded); helper.stdin.flush()
+        wait((stage/"ready").exists)
+        marker.write_text(stage.name, encoding="ascii")
+        helper.stdin.write(encoded + b"CONFIRM\n"); helper.stdin.close()
+        wait((stage/"armed").exists)
+        assert owned.is_file() and personal.is_file()  # cannot run before host exits
+        host.stdin.close(); host.wait(timeout=5)
+        wait(lambda: not marker.exists())
+        assert not owned.exists() and personal.read_bytes() == b"test"
+        # Dismiss only the worker's own completion dialog on this disposable
+        # desktop, never a general confirmation, never any other process.
+        user32 = ctypes.windll.user32
+        callback_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @callback_t
+        def close_success(hwnd, _):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == helper.pid:
+                klass = ctypes.create_unicode_buffer(100)
+                user32.GetClassNameW(hwnd, klass, len(klass))
+                title = ctypes.create_unicode_buffer(300)
+                user32.GetWindowTextW(hwnd, title, len(title))
+                if klass.value == "#32770" and title.value == "ClassCue-AI":
+                    user32.PostMessageW(hwnd, 0x111, 1, 0)  # OK, only after postconditions
+            return True
+        until = time.monotonic() + 12
+        while helper.poll() is None and time.monotonic() < until:
+            user32.EnumWindows(close_success, 0)
+            time.sleep(.1)
+        assert helper.wait(timeout=2) == 0
+        assert not stage.exists()
+    finally:
+        for process in (host, helper):
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+
+
+def test_only_app_allocated_webview_profile_can_be_removed(install):
+    runtime = install / ".runtime"
+    runtime.mkdir()
+    profile = install_receipt.desktop_profile(install)
+    assert profile.parent == runtime / "webview" and "profile-" in profile.name
+    assert install_receipt.desktop_profile(install) == profile
+    put(profile / "browser-profile-data")
+    put(profile.parent / "foreign-note")
+    plan = u.build_plan(install)
+    assert profile.relative_to(install).as_posix() in plan["trees"]
+    assert ".runtime/webview" not in plan["trees"]
+    assert ".runtime/webview/foreign-note" not in plan["files"]
+
+
+def test_preexisting_webview_is_not_retroactively_claimed(install):
+    old = install / ".runtime/webview"
+    put(old / "unrelated")
+    assert install_receipt.desktop_profile(install) == old
+    plan = u.build_plan(install)
+    assert ".runtime/webview" in plan["retained"]
+    assert ".runtime/webview" not in plan["trees"]
+
+
+def test_custom_data_inside_install_directory_is_still_preserved(install):
+    custom = install / "my-library"
+    put(custom / "private")
+    put(install / "data/asr_storage.json", json.dumps({"application_data_root": str(custom)}).encode())
+    plan = u.build_plan(install)
+    assert str(custom) in plan["external"]
+    assert not any(name.startswith("my-library") for name in plan["files"])
+
+
+def test_missing_or_modified_marker_cannot_enable_uninstall(install):
+    raw = json.loads((install / u.MARKER).read_bytes())
+    raw["payload"]["version"] = "8.0.0"
+    (install / u.MARKER).write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="签名"):
+        u.build_plan(install)
+
+
+def test_native_cancel_does_not_reserve_stop_or_spawn(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+    from threading import Lock
+    root = tmp_path / "portable"
+    root.mkdir()
+    calls = []
+    # Replace just the module's OS capability object, never os.name globally.
+    monkeypatch.setattr(u, "os", NS(name="nt"))
+    monkeypatch.setattr(u, "setup_install", lambda _: None)
+    monkeypatch.setattr(u, "build_plan", lambda *args, **kwargs: {"external": []})
+    monkeypatch.setattr(u.ctypes, "windll", NS(user32=NS(MessageBoxW=lambda *args: 7)), raising=False)
+    life = NS(guard=Lock(),ready=True,starting=False,exiting=False,unsaved_changes=False,dialog=None,
+              services=NS(status=lambda: calls.append("status")))
+    ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
+    assert u.run_uninstall(life,ui,root) == {"cancelled":True}
+    assert calls == ["status"] and not life.exiting and not (root/u.PENDING).exists()

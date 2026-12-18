@@ -331,7 +331,8 @@ def install_runtime(progress=None):
     if (directory.resolve() != directory.absolute()
             or cache_directory().resolve() != cache_directory().absolute()):
         raise ValueError("PPT CUDA 环境不能位于目录联接中")
-    with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0):
+    from classcue.desktop.install_receipt import record_provisioning
+    with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0), record_provisioning(PROJECT_ROOT):
         close_workers()
         return _prepare_runtime(directory, progress)
 

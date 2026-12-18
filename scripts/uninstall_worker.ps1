@@ -13,6 +13,7 @@ $Keep = $false
 $Complete = $false
 $Pins = $null
 $Guard = $null
+$DbLease = $null
 $SetupDone = $false
 function Show($message, $buttons, $icon) {
     return [Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', $buttons, $icon,
@@ -174,6 +175,11 @@ try {
                 $p = [ClassCueEntries]::PathIn($Root,$lease)
                 if ([IO.File]::Exists($p)) { $f=[IO.File]::Open($p,'Open','ReadWrite','None'); $f.Dispose() }
             }
+            $dbLeasePath = [ClassCueEntries]::PathIn($Root,'data/library/.project.db.backend.lock')
+            if ($Plan.files.PSObject.Properties['data/library/project.db'] -and
+                [IO.File]::Exists([ClassCueEntries]::PathIn($Root,'data/library/project.db'))) {
+                $DbLease = [ClassCueEntries]::Lease($dbLeasePath)
+            }
             Check-Setup
             Owned-Links $false
             # Preflight identity, links, content and foreign shortcut ownership *before* Inno.
@@ -193,6 +199,10 @@ try {
                 } finally { $reg.Dispose() }
                 $Record.innoDone = $true; Save-Record
             }
+            if ($DbLease) {
+                $DbLease.Dispose(); $DbLease=$null
+                [ClassCueEntries]::Visit($dbLeasePath,'',$false,$false,$true)
+            }
             foreach ($dir in $Plan.dirs) {
                 [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($Root,$dir), '', $false, $true, $true)
             }
@@ -207,9 +217,12 @@ try {
             $Complete=$true; $Keep=$false
             $message = '此安装已经卸载。'
             if ($left.Count) { $message += "`n以下未能证明独占归属的内容已保留：`n" + (($left | Select-Object -First 15) -join "`n") }
+            $specific = @($Plan.retained | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
+            if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }
             if ($Plan.external) { $message += "`n保留的外置位置：`n" + ($Plan.external -join "`n") }
             [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information')
         } catch {
+            if ($DbLease) { $DbLease.Dispose(); $DbLease=$null }
             if ($Pins) { foreach ($h in $Pins) { $h.Dispose() }; $Pins = $null }
             if ((Show ("卸载尚未完成。`n" + $_.Exception.Message + "`n解除占用后可重试；取消不会撤回已删除的文件。稍后继续：`n" + $Retry) RetryCancel Warning) -ne 'Retry') { break }
         }
@@ -221,6 +234,7 @@ try {
     }
     exit 1
 } finally {
+    if ($DbLease) { $DbLease.Dispose() }
     if ($Pins) { foreach ($h in $Pins) { $h.Dispose() } }
     if ($Guard) { $Guard.Dispose() }
     if (!$Keep) {

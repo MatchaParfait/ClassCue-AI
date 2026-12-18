@@ -200,9 +200,16 @@ def build_plan(root, installed_version=None, *, include_models=False):
     ext = sorted(set(external_paths(root, settings)) | {str(p) for p in custom})
     for name in STATE:
         add(runtime / name)
-    from classcue.desktop.install_receipt import owned
+    from classcue.desktop.install_receipt import NAME, PROFILE_RECORD, owned, owned_profile
+    profile = owned_profile(root)
+    if profile is not None:
+        tree(profile)  # uniquely created per-install WebView2 user-data folder only
+        add(root / PROFILE_RECORD)
+    add(root / (NAME + ".lock"))
     for item in owned(root):
-        add(item)
+        # Model environments are separately confirmable (other copies could share them).
+        if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
+            add(item)
     for name in ("ClassCue-AI.exe", "python-runtime.txt", "build.json", "host-error.log"):
         add(runtime / "desktop-host" / name)
     for name in ("desktop-prepare.log", "desktop-prepare-error.log"):
@@ -253,6 +260,12 @@ def build_plan(root, installed_version=None, *, include_models=False):
                 for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):
                     if re.fullmatch(r"[a-f0-9]{32}", str(cid)) and HEXDIGEST.fullmatch(sha or ""):
                         add(library / "question-captures" / (cid + ".image"), sha)
+            if "material_documents" in tables and Path(locations.library_scope(root, db)) == library:
+                for resource, sha in cn.execute("SELECT resource,sha256 FROM material_documents"):
+                    if (isinstance(resource, str) and re.fullmatch(
+                            r"[0-9a-f]{32}/original\.(?:pdf|jpe?g|png|webp|md|docx)", resource, re.I)
+                            and HEXDIGEST.fullmatch(sha or "")):
+                        add(library / "materials" / resource, sha)
             if "video_slides" in tables:
                 for name, sha in cn.execute("SELECT image_path,image_hash FROM video_slides"):
                     parts = PurePosixPath(name).parts if isinstance(name, str) else ()
@@ -312,11 +325,37 @@ def build_plan(root, installed_version=None, *, include_models=False):
             continue
         add(marker, digest(marker))
         add(root / "models/asr/.locks" / (model.id + ".lock"))
+    if include_models:
+        from classcue.storage import torch_packages as torch
+        candidates = [root / n for n in files if n.startswith(".runtime/") and "/site-packages/" in n]
+        for package, variant in torch.WHEEL_HASHES:
+            wheel = runtime / "wheels" / torch.wheel_name(package, variant)
+            if clean_path(wheel).is_file():
+                add(wheel, torch.WHEEL_HASHES[package, variant])
+        for image in torch.unused_images(runtime, candidates, include_orphans=True):
+            for (package, variant), expected in torch.WHEEL_HASHES.items():
+                if image.name != f"{package}-{torch.VERSION}+{variant}":
+                    continue
+                recorded = torch._package_files(image, package, variant, expected)
+                if recorded:
+                    for item in recorded.values():
+                        add(item)
+                    add(image / "verified.json")
+    # Known nonexclusive resources are reported as concrete locations, not as
+    # an assertion that a generic runtime directory was completely removed.
+    attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",
+                 runtime / "cache", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
+                 runtime / "webview", runtime / "venv", runtime / "python", runtime / "updates/backups",
+                 runtime / "updates/staging", data / "qwen_jobs", data / "firered_jobs",
+                 library / "temporary_audio", library / "materials", library / "device-transfers"]
+    for env in (*ASR_ENV, "semantic-search", "semantic-search-cpu", "semantic-search-cuda"):
+        attention.extend(runtime / (env + suff) for suff in ("", ".previous", ".incomplete"))
+    retained = [p.relative_to(root).as_posix() for p in attention if os.path.lexists(p)]
     # Never use link targets or globally scan the home directory. Empty owned
     # parent directories may be removed; arbitrary files in them must survive.
     return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
                 dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
-                marker=files[MARKER])
+                marker=files[MARKER], retained=retained)
 
 
 def run_uninstall(lifecycle, ui, root):
@@ -338,9 +377,9 @@ def run_uninstall(lifecycle, ui, root):
         owner = ctypes.c_void_p(ui.window.native.Handle.ToInt64())
         plan = build_plan(root, setup_install(root))
         include_models = False
-        if clean_path(root / "models/asr").is_dir():
+        if (clean_path(root / "models/asr").is_dir() or any((root / ".runtime" / n).is_dir() for n in ASR_ENV)):
             text = (f"此安装目录有本地语音模型：{root / 'models/asr'}\n"
-                    "其他 ClassCue 副本可能会共用它们。只有确认没有其他副本使用，且其中没有自行添加的文件时，"
+                    "其他 ClassCue 副本可能会共用模型及其运行环境。只有确认没有其他副本使用，且其中没有自行添加的文件时，"
                     "才选择“是”以清除模型清单中的文件。选择“否”会保留模型并继续卸载。")
             include_models = ctypes.windll.user32.MessageBoxW(owner, text, "是否清除本地模型？", 0x134) == 6
             if include_models:
@@ -348,7 +387,7 @@ def run_uninstall(lifecycle, ui, root):
         extra = "\n以下自定义、外置或可能共享的位置仅列出，不会删除：\n" + "\n".join(plan["external"]) if plan["external"] else ""
         warning = (f"彻底卸载此份 ClassCue-AI？\n\n安装目录：{root}\n"
                    "会永久删除本目录内已识别的程序、课程数据库、已登记的视频、设置和密钥、"
-                   "有归属记录的私有运行环境、缓存、日志与更新备份。若曾启用导入后删除原件，这可能是唯一副本。"
+                   "有归属记录的私有运行环境、缓存、日志与更新备份。若曾启用导入后删除原件，这可能是唯一副本；请确认其他安装不共用本库。"
                    "\n请先备份；如果其他副本共用此处的模型，请先迁出。外部原片、导出、共享组件和无法确认归属的内容保留。"
                    + extra + "\n\n确定已备份并退出卸载？")
         if ctypes.windll.user32.MessageBoxW(owner, warning, "ClassCue-AI · 不可撤销", 0x134) != 6:

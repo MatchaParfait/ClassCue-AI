@@ -68,6 +68,16 @@ public static class ClassCueEntries
             return pins;
         } catch { foreach (var h in pins) h.Dispose(); throw; }
     }
+    public static SafeFileHandle Lease(string p) {
+        SafeFileHandle handle = null;
+        Under(p, false, delegate {
+            var h = CreateFile(@"\\?\" + p, Read | 0x40000000, 4, IntPtr.Zero, 4, 0x00200000, IntPtr.Zero);
+            if (h.IsInvalid) { h.Dispose(); throw new IOException("Database in use: " + p); }
+            if ((Inspect(h).Attr & (Reparse | Dir)) != 0) { h.Dispose(); throw new IOException("Unsafe database lease"); }
+            handle = h;
+        });
+        return handle;
+    }
     public static string FileId(string path) {
         string result = null;
         Under(path, true, delegate {

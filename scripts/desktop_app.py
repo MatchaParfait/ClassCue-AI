@@ -452,9 +452,10 @@ def main(action="activate"):
 
         # Prepare the API while WebView2 itself is initializing, not after its first load.
         background(lifecycle.start, "restart" if action == "restart" else "start")
+        from classcue.desktop.install_receipt import desktop_profile
         webview.start(
             run, gui="edgechromium", private_mode=False,
-            storage_path=str(PROJECT / ".runtime" / "webview"),
+            storage_path=str(desktop_profile(PROJECT)),
             icon=str(PROJECT / "assets" / "desktop.ico"),
         )
         return 0
