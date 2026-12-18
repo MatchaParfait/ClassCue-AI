@@ -1,12 +1,13 @@
-# ClassCue-AI 0.3.3
+# ClassCue-AI 0.4.0
 
-本版优化了 PPT 提取和多视频批处理，减少重复启动进程和加载模型的开销。
+这版统一了视频库、搜索、处理、复习和设置页的界面。字幕处理页重新编排了转写和 AI 分析的进度与证据；首页仍可在 2D 和 3D 奶蛙之间切换。
 
-- **PPT 提取**统一为每秒采样一次，可设置画面至少稳定多久才提取为一页。现在可以在视频库选中多个视频，一次提交 PPT 提取。
-- **批处理队列**先完成同一批视频的字幕和 AI 分析，再连续提取 PPT。批次内复用转写和 PPT 提取进程，并改进中断恢复和单个视频失败后的处理。
-- **课程 MCP**支持在同一请求中提交多个课程、视频集合或目录，为每组分别选择转写、PPT 提取或分析。重叠的视频会合并操作，可逐个查看处理状态并重试失败步骤。
-- **复习与播放**方面，网页版支持发起片段讲解。播放器记住音量，最高可调到 200%，并改进了进度条的自动隐藏行为。
+## 课程检索和升级
 
-Windows 10/11 x64 用户推荐下载 `ClassCue-AI-0.3.3-Windows-x64-Setup.exe`。便携版用户可下载 `ClassroomVideoStudy-0.3.3-windows-x64.zip`，完整解压到独立目录后启动。首次启动需要联网准备运行依赖，字幕模型按需下载。
+- **新版不再使用向量检索。** 网页和桌面仍可查找字幕原文并按时间戳回看。课程 MCP 仍支持关键词、组合词和同音候选检索，也能回读上下文核对原文。
+- **旧 MCP 调用需要迁移。** `semantic_query` 参数和 `get_semantic_status`、`start_semantic_prepare`、`start_semantic_setup`、`start_semantic_index` 已移除。请更新旧脚本；升级后重新连接 ClassCue MCP，或重启客户端来加载新版工具列表。
+- **升级不会自动删除旧资源。** 如需检查残留，请打开「设置 → 存储与导入 → 旧课程检索缓存」。旧模型和运行环境只显示路径，不会移动或删除；只有你明确确认后，应用才会移除当前课程库内可识别的旧向量索引。视频、字幕、考点、书签和进度都不在清理范围。见[旧向量检索缓存说明](https://github.com/MatchaParfait/ClassCue-AI/blob/a6deec6c8855aff0147b3da1dc2be9146d58d9b1/docs/retired-vector-search.md)。
 
-**课程和片段 MCP 随应用一起更新。** 已连接的 Codex 或 DeepSeek Harness 如果仍指向当前安装目录，更新应用后重启客户端即可，无需另行下载。如果换了安装目录，请先启动新版应用，再从新目录运行 `integrations/agent/connect.ps1` 重新生成配置。课程 MCP 使用 `-Scope Courses`，DeepSeek Harness 另加 `-Client DeepSeek`。
+## 下载
+
+Windows 10/11 x64 用户推荐下载 `ClassCue-AI-0.4.0-Windows-x64-Setup.exe`。便携版用户可下载 `ClassroomVideoStudy-0.4.0-windows-x64.zip`，完整解压到独立目录后启动。首次启动需要联网准备运行依赖，字幕模型按需下载。
