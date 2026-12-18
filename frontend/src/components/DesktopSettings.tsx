@@ -51,6 +51,12 @@ export function DesktopSettings({ active = true }: { active?: boolean }) {
         </fieldset>
         <p className="settings-hint">可在这里修改“下次不再询问”记住的选择。有处理任务时，退出仍需确认停止任务。{!tray && "当前托盘不可用，无法隐藏窗口。"}</p>
       </fieldset>
+      {api.uninstall_application && <div>
+        <h3>卸载此份 ClassCue-AI</h3>
+        <p className="settings-hint">完整卸载会永久清除此安装内已确认属于应用的数据。若要保留课程、密钥和已下载模型，请先备份，或使用安装版的 Windows 常规卸载。</p>
+        <button type="button" disabled={!active || !ready || saving}
+          onClick={() => void save(() => api.uninstall_application!(), "")}>退出并彻底卸载…</button>
+      </div>}
     </>}
     {error && <p className="field-error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

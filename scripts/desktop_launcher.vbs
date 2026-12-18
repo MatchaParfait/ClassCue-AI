@@ -8,6 +8,7 @@ shell.CurrentDirectory = project
 action = "activate"
 If WScript.Arguments.Count > 0 Then action = WScript.Arguments(0)
 If action <> "activate" And action <> "exit" And action <> "restart" Then WScript.Quit 1
+If action <> "exit" And fs.FileExists(project & "\.classcue-uninstall-pending") Then WScript.Quit 1
 pythonw = ""
 windowStyle = 0
 host = project & "\.runtime\desktop-host\ClassCue-AI.exe"

@@ -1,0 +1,235 @@
+﻿param([Parameter(Mandatory=$true)][int]$DesktopPid)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Security
+Add-Type -Path (Join-Path $PSScriptRoot 'uninstall_entries.cs')
+$Utf8 = [Text.Encoding]::UTF8
+$Scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
+$Entropy = $Utf8.GetBytes('ClassCue-AI/uninstall/v1')
+$Receipt = Join-Path $PSScriptRoot 'pending.bin'
+$Ready = Join-Path $PSScriptRoot 'ready'
+$Retry = Join-Path $PSScriptRoot 'Retry.cmd'
+$Keep = $false
+$Complete = $false
+$Pins = $null
+$Guard = $null
+$SetupDone = $false
+function Show($message, $buttons, $icon) {
+    return [Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', $buttons, $icon,
+               [Windows.Forms.MessageBoxDefaultButton]::Button2)
+}
+function Assert-Transaction {
+    if ([ClassCueEntries]::Identity($Root) -ne $Record.identity -or
+        [IO.File]::ReadAllText($Marker) -ne (Split-Path -Leaf $PSScriptRoot)) {
+        throw '安装目录或卸载事务已变化，未继续。'
+    }
+}
+function Save-Record {
+    $bytes = $Utf8.GetBytes((ConvertTo-Json -InputObject $Record -Depth 8 -Compress))
+    $protected = [Security.Cryptography.ProtectedData]::Protect($bytes, $Entropy, $Scope)
+    [IO.File]::WriteAllBytes($Receipt + '.tmp', $protected)
+    if ([IO.File]::Exists($Receipt)) {
+        $old = $Receipt + '.old'
+        [IO.File]::Replace($Receipt + '.tmp', $Receipt, $old)
+        [IO.File]::Delete($old)
+    } else { [IO.File]::Move($Receipt + '.tmp', $Receipt) }
+}
+# MS-SHLLINK Unicode StringData. WScript.Shell.Arguments loses Chinese path
+# characters on some Windows system code pages (see existing installer QA).
+function Link-Arguments($Path) {
+    $r = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        $size = $r.ReadUInt32()
+        if ($size -ne 76) { return $null }
+        $r.BaseStream.Position = 20
+        $flags = $r.ReadUInt32()
+        if (!($flags -band 128) -or !($flags -band 32)) { return $null }
+        $r.BaseStream.Position = $size
+        if ($flags -band 1) { $null = $r.ReadBytes($r.ReadUInt16()) }
+        if ($flags -band 2) { $pos = $r.BaseStream.Position; $n=$r.ReadUInt32(); $r.BaseStream.Position=$pos+$n }
+        foreach ($bit in @(4,8,16,32)) {
+            if ($flags -band $bit) {
+                $n=$r.ReadUInt16()
+                $bytes=$r.ReadBytes(2*$n)
+                if ($bit -eq 32) { return [Text.Encoding]::Unicode.GetString($bytes) }
+            }
+        }
+        return $null
+    } finally { $r.Dispose() }
+}
+function Owned-Links([bool]$Apply) {
+    $Shell = New-Object -ComObject WScript.Shell
+    $MenuRoot = $Shell.SpecialFolders.Item('Programs')
+    $Desktop = $Shell.SpecialFolders.Item('Desktop')
+    $SystemScript = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
+    foreach ($Name in @('ClassCue-AI','课堂重点复习')) {
+        $Menu = Join-Path $MenuRoot $Name
+        $RemovedMenuLink = $false
+        foreach ($p in @((Join-Path $Desktop ($Name + '.lnk')),(Join-Path $Menu ($Name + '.lnk')))) {
+            if (![IO.File]::Exists($p)) { continue }
+            [ClassCueEntries]::Visit($p, '', $false, $false, $false)
+            $linkId = [ClassCueEntries]::FileId($p)
+            $linkHash = (Get-FileHash -LiteralPath $p).Hash
+            $link = $Shell.CreateShortcut($p)
+            if ($link.TargetPath -ieq $SystemScript -and
+                (Link-Arguments $p) -ieq ('"' + (Join-Path $Root 'scripts\desktop_launcher.vbs') + '"')) {
+                if ($Apply) {
+                    # Replacing a link between inspection and deletion must not
+                    # remove somebody else's shortcut.
+                    [ClassCueEntries]::Verified($p,$linkHash,$linkId,$true)
+                    if ((Split-Path -Parent $p) -ieq $Menu) { $RemovedMenuLink=$true }
+                }
+            }
+        }
+        if ($Apply -and $RemovedMenuLink) { [ClassCueEntries]::Visit($Menu, '', $false, $true, $true) }
+    }
+}
+function Check-Setup {
+    if (!$Plan.setup -or $Record.innoDone) { return }
+    $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser','Registry64')
+    try { $entry = $key.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1')
+        try {
+            if ($null -eq $entry) {
+                if ($Record.innoStarted -and ![IO.File]::Exists((Join-Path $Root 'unins000.exe'))) {
+                    $Record.innoDone = $true; Save-Record; return
+                }
+                throw 'Windows 安装登记已变化，未运行卸载器。'
+            }
+            $exe = Join-Path $Root 'unins000.exe'
+            if ($entry.GetValue('InstallLocation','').TrimEnd('\') -ine $Root -or
+                $entry.GetValue('DisplayVersion','') -ne $Plan.setup -or
+                $entry.GetValue('UninstallString','') -notin @($exe,('"' + $exe + '"'))) {
+                throw 'Windows 安装登记与此副本不匹配。'
+            }
+        } finally { if ($null -ne $entry) { $entry.Dispose() } }
+    } finally { $key.Dispose() }
+
+}
+function Entries([bool]$Apply) {
+    foreach ($p in $Plan.files.PSObject.Properties) {
+        $id = if ($Record.ids -is [Collections.IDictionary]) { $Record.ids[$p.Name] } else { $Record.ids.PSObject.Properties[$p.Name].Value }
+        if (!$id) { continue }
+        [ClassCueEntries]::Verified([ClassCueEntries]::PathIn($Root,$p.Name), [string]$p.Value, [string]$id, $Apply)
+    }
+    foreach ($p in $Plan.trees) {
+        [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($Root,$p), '', $true, $false, $Apply)
+    }
+}
+try {
+    if ($DesktopPid -gt 0) {
+        $DesktopProcess = [Diagnostics.Process]::GetProcessById($DesktopPid)
+        $null = $DesktopProcess.Handle  # bind before acknowledging the *live* desktop
+        $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
+        $Root = [string]$Plan.root
+        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{} }
+        $Marker = Join-Path $Root '.classcue-uninstall-pending'
+        Check-Setup
+        Owned-Links $false
+        Save-Record
+        [IO.File]::WriteAllText($Retry, '@"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0uninstall_worker.ps1" 0',[Text.Encoding]::ASCII)
+        [IO.File]::WriteAllText($Ready,'ready')
+        $final = [Console]::In.ReadLine()
+        if (!$final -or [Console]::In.ReadLine() -ne 'CONFIRM') { return }
+        Assert-Transaction
+        $Plan = $final | ConvertFrom-Json
+        if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker) { throw '最终发行身份发生变化。' }
+        $Record.plan = $Plan
+        foreach ($p in $Plan.files.PSObject.Properties) {
+            $Record.ids[$p.Name] = [ClassCueEntries]::FileId([ClassCueEntries]::PathIn($Root,$p.Name))
+        }
+        $Record.armed=$true; Save-Record
+        $Keep = $true
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'armed'),'armed')
+        if (!$DesktopProcess.WaitForExit(120000)) { throw '桌面尚未退出；没有开始卸载。' }
+        $DesktopProcess.Dispose()
+    } else {
+        $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Receipt), $Entropy,$Scope)
+        $Record = ConvertFrom-Json ($Utf8.GetString($raw))
+        $Plan = $Record.plan; $Root = [string]$Plan.root
+        $Marker = Join-Path $Root '.classcue-uninstall-pending'
+        $Keep = $true
+        if (!$Record.cleaned) { Assert-Transaction }
+        if (!$Record.armed) {
+            if ((Show "上次卸载未获准执行，没有删除文件。要取消待处理事务并恢复正常启动吗？" YesNo Warning) -eq 'Yes') {
+                Assert-Transaction
+                [ClassCueEntries]::Visit($Marker,'',$false,$false,$true); $Keep=$false
+            }
+            return
+        }
+        if ((Show "是否继续先前确认的彻底卸载？`n$Root" YesNo Warning) -ne 'Yes') { return }
+    }
+    $Guard = [IO.File]::Open((Join-Path $PSScriptRoot 'in-use'), 'OpenOrCreate', 'ReadWrite', 'None')
+    if ($Record.cleaned -and ![IO.File]::Exists($Marker)) {
+        # Files were already committed. Never touch a recreated installation.
+        if ([IO.Directory]::Exists($Root) -and [ClassCueEntries]::Identity($Root) -eq $Record.identity) {
+            [ClassCueEntries]::Visit($Root,'',$false,$true,$true)
+        }
+        $Keep = $false; return
+    }
+    do {
+        try {
+            $Pins = [ClassCueEntries]::Pin($Root,$Record.identity)
+            Assert-Transaction
+            foreach ($lease in @('.runtime/desktop_instance.lock','.runtime/frontend_start.lock','data/library/.project.db.backend.lock')) {
+                $p = [ClassCueEntries]::PathIn($Root,$lease)
+                if ([IO.File]::Exists($p)) { $f=[IO.File]::Open($p,'Open','ReadWrite','None'); $f.Dispose() }
+            }
+            Check-Setup
+            Owned-Links $false
+            # Preflight identity, links, content and foreign shortcut ownership *before* Inno.
+            Entries $false
+            Entries $true
+            Owned-Links $true
+            if ($Plan.setup -and !$Record.innoDone) {
+                # Our Setup creates exactly one current-user key. Recheck its
+                # target before removing it, never recurse or affect other apps.
+                Check-Setup
+                $Record.innoStarted = $true; Save-Record
+                $reg = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser','Registry64')
+                try {
+                    $parentKey = $reg.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall',$true)
+                    try { $parentKey.DeleteSubKey('ClassCue-AI_is1',$false) }
+                    finally { $parentKey.Dispose() }
+                } finally { $reg.Dispose() }
+                $Record.innoDone = $true; Save-Record
+            }
+            foreach ($dir in $Plan.dirs) {
+                [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($Root,$dir), '', $false, $true, $true)
+            }
+            Assert-Transaction
+            $Record.cleaned = $true; Save-Record
+            [ClassCueEntries]::Visit($Marker, '', $false, $false, $true)
+            $left = @([IO.Directory]::EnumerateFileSystemEntries($Root))
+            foreach ($h in $Pins) { $h.Dispose() }; $Pins = $null
+            if (!$left.Count -and [ClassCueEntries]::Identity($Root) -eq $Record.identity) {
+                [ClassCueEntries]::Visit($Root,'',$false,$true,$true)
+            }
+            $Complete=$true; $Keep=$false
+            $message = '此安装已经卸载。'
+            if ($left.Count) { $message += "`n以下未能证明独占归属的内容已保留：`n" + (($left | Select-Object -First 15) -join "`n") }
+            if ($Plan.external) { $message += "`n保留的外置位置：`n" + ($Plan.external -join "`n") }
+            [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information')
+        } catch {
+            if ($Pins) { foreach ($h in $Pins) { $h.Dispose() }; $Pins = $null }
+            if ((Show ("卸载尚未完成。`n" + $_.Exception.Message + "`n解除占用后可重试；取消不会撤回已删除的文件。稍后继续：`n" + $Retry) RetryCancel Warning) -ne 'Retry') { break }
+        }
+    } until ($Complete)
+    if (!$Complete) { exit 2 }
+} catch {
+    if ($Keep) {
+        [void][Windows.Forms.MessageBox]::Show(("卸载尚未完成。`n"+$_.Exception.Message+"`n请在关闭应用后运行：`n"+$Retry),'ClassCue-AI','OK','Warning')
+    }
+    exit 1
+} finally {
+    if ($Pins) { foreach ($h in $Pins) { $h.Dispose() } }
+    if ($Guard) { $Guard.Dispose() }
+    if (!$Keep) {
+        foreach ($f in @($Ready,(Join-Path $PSScriptRoot 'armed'),(Join-Path $PSScriptRoot 'in-use'),$Receipt,($Receipt+'.tmp'),($Receipt+'.old'),$Retry,(Join-Path $PSScriptRoot 'uninstall_entries.cs'),$PSCommandPath)) {
+            if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
+        }
+        if (![IO.Directory]::EnumerateFileSystemEntries($PSScriptRoot).GetEnumerator().MoveNext()) {
+            [IO.Directory]::Delete($PSScriptRoot)
+            try { [IO.Directory]::Delete((Split-Path -Parent $PSScriptRoot)) } catch [IO.IOException] { }
+        }
+    }
+}

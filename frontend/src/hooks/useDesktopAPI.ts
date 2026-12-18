@@ -15,6 +15,7 @@ export interface DesktopAPI {
   hide_to_tray(): Promise<unknown>;
   exit_application(): Promise<unknown>;
   open_logs(): Promise<unknown>;
+  uninstall_application?(): Promise<{ cancelled?: boolean }>;
   install_update?(): Promise<unknown>;
   bind_video_drop?(): Promise<string>;
   unbind_video_drop?(token: string): Promise<void>;

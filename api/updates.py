@@ -30,7 +30,7 @@ def local_request(request: Request):
         raise HTTPException(403, "不允许跨站更新请求")
 
 
-def router(center, jobs, provider, migrating, updating):
+def router(center, jobs, provider, migrating, updating, *, imports_busy=lambda: False):
     routes = APIRouter(prefix="/api/updates", dependencies=[Depends(local_request)])
     update_token = native_update_token(center.root, proposed=os.getenv("CLASSROOM_UPDATE_TOKEN"))
 
@@ -90,6 +90,24 @@ def router(center, jobs, provider, migrating, updating):
             write_json(center.directory / "install-plan.json", plan)
             updating.set()
         return {"id": plan["id"]}
+
+    @routes.post("/prepare-uninstall")
+    def reserve_uninstall(request: Request):
+        # This endpoint can only seal work; it cannot start a process or delete
+        # anything. The destructive choice is made in a native OS confirmation.
+        native(request)
+        from contextlib import nullcontext
+        transfers = getattr(request.app.state, "device_transfers", None)
+        # Device sync takes the transfer lock before the shared job lock.
+        with (transfers.lock if transfers else nullcontext()), jobs._lock, center.guard:
+            active = transfers.status() if transfers else {}
+            tasks = [*active.get("tasks", []), *active.get("sync_tasks", [])]
+            if (migrating.is_set() or updating.is_set() or jobs.is_running()
+                    or provider.get().list_paused_jobs() or imports_busy() or center.downloading or center.working
+                    or any(t.get("state") not in {"completed", "cancelled", "rejected", "failed"} for t in tasks)):
+                raise HTTPException(409, "请先结束导入、下载、迁移、传输和正在处理或暂停的任务，再卸载。")
+            updating.set()
+        return {"ok": True}
 
     @routes.post("/cancel-install")
     def cancel(request: Request):

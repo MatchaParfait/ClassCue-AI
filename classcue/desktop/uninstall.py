@@ -1,0 +1,435 @@
+"""Native-only Windows uninstall. The renderer never supplies a path or command."""
+from __future__ import annotations
+
+from contextlib import closing
+import ctypes
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import tempfile
+import time
+
+from classcue.storage import directories as locations
+from classcue.storage.application_data_migration import CONFIG_FILES
+from classcue.updates.security import MARKER, config, digest
+
+PENDING = ".classcue-uninstall-pending"
+SETUP_RECORD = ".classcue-inno-registration"
+REPOSITORY = "MatchaParfait/ClassCue-AI"
+OFFICIAL_KEY = "rtT1NS05rBMqW4f8kOVDozJhQQsgBoAjtPMDYSNHTgw="
+REGKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1"
+HEXDIGEST = re.compile(r"[0-9a-f]{64}")
+# Only private components under THIS release. Never walk data/, models/, .runtime/
+# or the install root as a whole. Obsolete shared semantic-search assets stay put.
+PRIVATE_RUNTIME = ()
+ASR_ENV = ("qwen-asr", "firered-asr2", "paraformer-cpu", "paraformer-gpu", "dolphin-cpu",
+           "dolphin-gpu", "fun-asr-nano-cpu", "fun-asr-nano-gpu", "slides-gpu")
+STATE = ("frontend_state.json", "frontend_start.lock", "desktop_instance.json", "desktop_instance.lock",
+         "native_update_auth.json", "native_update_auth.lock", "startup-scene.json",
+         "course_tools_auth.json", "course_tools_auth.lock", "desktop_navigation.lock", "desktop_recovery.lock",
+         "asr_status_cache.json", "asr_status_cache.lock", "desktop_ready.json")
+UPDATES = ("state.json", "state.lock", "feed.json", "transaction.json", "install-plan.json",
+           "helper-ready.json", "worker-error.json", "install.lock")
+DATA = (*CONFIG_FILES, "asr_storage.json", "asr_storage.lock", "application_data_migration.json",
+        "application-data.lock", "storage_migration.json", "ai_providers.json.lock")
+LIBRARY = ("project.db", "project.db-wal", "project.db-shm", "project.db-journal",
+           ".project.db.backend.lock", "video-library.lock", "video-library-rename.json",
+           "video-library-recycle.lock", "video-library-recycle.json")
+
+
+def clean_path(path):
+    path = Path(path).absolute()
+    if ".." in path.parts:
+        raise ValueError("路径含有上级目录。")
+    for component in (*reversed(path.parents), path):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError(f"检测到链接或目录联接，未继续：{component}")
+    return path
+
+
+def names(path):
+    return sorted(path.iterdir()) if clean_path(path).is_dir() else ()
+
+
+def setup_install(root):
+    """Never execute an UninstallString from the registry. Match this exact Inno install."""
+    import winreg
+    try:
+        handle = winreg.OpenKey(winreg.HKEY_CURRENT_USER, REGKEY, 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+    except FileNotFoundError:
+        handle = None
+    if handle is not None:
+        with handle:
+            location = Path(winreg.QueryValueEx(handle, "InstallLocation")[0])
+            if location.is_absolute() and location == root:
+                exe = root / "unins000.exe"
+                command = winreg.QueryValueEx(handle, "UninstallString")[0]
+                if command.casefold() not in (str(exe).casefold(), f'"{exe}"'.casefold()) or not all(
+                    clean_path(root / name).is_file() for name in ("unins000.exe", "unins000.dat")
+                ):
+                    raise ValueError("Windows 卸载记录与此安装不一致，未运行任何卸载程序。")
+                return str(winreg.QueryValueEx(handle, "DisplayVersion")[0])
+    if (root / SETUP_RECORD).exists() or any(p.name.lower().startswith("unins")
+            and p.suffix.lower() in {".exe", ".dat"} for p in names(root)):
+        raise ValueError("这个安装有 Setup 文件，但 Windows 未登记此位置。请先核对安装位置。")
+    return None
+
+
+def read_record(root, record, cfg):
+    from classcue.updates.security import MAX_METADATA, validate_inventory, verify
+    path = clean_path(root / record)
+    if path.stat().st_size > MAX_METADATA:
+        raise ValueError("发行清单过大。")
+    payload = verify(json.loads(path.read_bytes()), cfg["public_key"])
+    validate_inventory(payload)
+    if payload.get("repository") != REPOSITORY:
+        raise ValueError("不是此产品的签名清单。")
+    return payload
+
+
+def external_paths(root, settings):
+    values = [settings.get(key) for key in (
+        "application_data_root", "library_data_dir", "video_library_dir", "media_storage_root",
+        "log_dir", "storage_root", "audio_cache_dir",
+    )]
+    identity = settings.get("library_identity") or {}
+    if isinstance(identity, dict):
+        values.extend(identity.get(key) for key in ("database", "slides_dir"))
+        transfer = identity.get("device_transfers") or {}
+        if isinstance(transfer, dict):
+            values.append(transfer.get("directory"))
+            values.extend(transfer.get("previous_databases") or [])
+    if os.environ.get("CLASSROOM_DATA_ROOT"):
+        values.append(os.environ["CLASSROOM_DATA_ROOT"])
+    for record in ("application_data_migration.json", "storage_migration.json"):
+        journal = clean_path(root / "data" / record)
+        if journal.is_file():
+            data = json.loads(journal.read_bytes())
+            if isinstance(data, dict):
+                values.extend(data.get(key) for key in ("source_database", "source_config", "destination"))
+                for side in ("old_settings", "settings"):
+                    previous = data.get(side)
+                    if isinstance(previous, dict):
+                        values.extend(previous.get(key) for key in (
+                            "storage_root", "log_dir", "audio_cache_dir", "video_library_dir", "media_storage_root"))
+    return sorted({str(Path(item)) for item in values if isinstance(item, str) and Path(item).is_absolute()
+                   and not Path(item).is_relative_to(root)})
+
+
+def build_plan(root, installed_version=None, *, include_models=False):
+    root = clean_path(root)
+    if root == Path(root.anchor) or any((p / ".git").exists() for p in (root, *root.parents)):
+        raise ValueError("源码工作区或磁盘根目录不允许卸载。")
+    clean_path(root / "release_config.json")
+    clean_path(root / "data/asr_storage.json")
+    cfg = config(root)
+    if cfg["repository"] != REPOSITORY or cfg["public_key"] != OFFICIAL_KEY:
+        raise ValueError("不是 ClassCue-AI 的正式发行。")
+    current = read_record(root, MARKER, cfg)
+    files, trees, dirs = {}, set(), set()
+    settings = locations.read_configuration(root)
+    privileged = {
+        "storage_root": root, "library_data_dir": root / "data/library", "log_dir": root / ".runtime/logs",
+        "video_library_dir": root / "data/library/videos", "audio_cache_dir": root / "data/library/temporary_audio",
+    }
+    custom = [Path(settings[k]) for k in (*privileged, "application_data_root", "media_storage_root")
+              if isinstance(settings.get(k), str) and Path(settings[k]).is_absolute()
+              and Path(settings[k]).is_relative_to(root) and Path(settings[k]) != privileged.get(k)]
+    if root in custom:
+        raise ValueError("安装根被用作自定义数据目录，无法安全确认清理范围。")
+
+    def add(path, checksum=""):
+        path = clean_path(path)
+        if any(path.is_relative_to(other) for other in custom):
+            return
+        rel = path.relative_to(root).as_posix()
+        if path.is_file():
+            files[rel] = checksum
+            for parent in path.relative_to(root).parents:
+                if parent != Path("."):
+                    dirs.add(parent.as_posix())
+        elif path.exists():
+            raise ValueError(f"预期文件的位置是目录，未删除：{rel}")
+
+    def tree(path):
+        if not any(path.is_relative_to(other) or other.is_relative_to(path) for other in custom) and clean_path(path).is_dir():
+            rel = path.relative_to(root)
+            trees.add(rel.as_posix())
+            dirs.update(p.as_posix() for p in rel.parents if p != Path("."))
+
+    for name, checksum in current["files"].items():
+        path = clean_path(root / name)
+        if not path.is_file() or digest(path) != checksum:
+            raise ValueError(f"发行文件缺失或已改动，未卸载：{name}")
+        add(path, checksum)
+        if path.suffix == ".py":
+            for cache in names(path.parent / "__pycache__"):
+                if re.fullmatch(re.escape(path.stem) + r"\.cpython-\d+(?:\.opt-[12])?\.pyc", cache.name):
+                    add(cache)
+    if set(current["files"]) - set(files):
+        raise ValueError("自定义数据目录与发行程序重叠，不能安全卸载。")
+    add(root / MARKER, digest(root / MARKER))
+    if installed_version is not None:
+        # Never run unins*.exe or replay an externally editable uninstall log.
+        # Inno deploys files, two per-user shortcuts and one uninstall entry.
+        # Its application files are already covered by the CURRENT signed list.
+        receipt = clean_path(root / SETUP_RECORD)
+        if not receipt.is_file():
+            raise ValueError("这是旧版 Setup 安装，缺少卸载器身份回执。为避免误删，请使用 Windows 设置中的常规卸载。")
+        hashes = receipt.read_text(encoding="ascii").lower().splitlines()
+        if len(hashes) != 2 or not all(HEXDIGEST.fullmatch(h) for h in hashes):
+            raise ValueError("Windows 安装回执无效。")
+        for name, sha in zip(("unins000.exe", "unins000.dat"), hashes):
+            obj = clean_path(root / name)
+            if not obj.is_file() or digest(obj) != sha:
+                raise ValueError("Windows 卸载组件已改变，未继续。")
+            add(obj, sha)
+        add(receipt, digest(receipt))
+
+    runtime, data = root / ".runtime", root / "data"
+    ext = sorted(set(external_paths(root, settings)) | {str(p) for p in custom})
+    for name in STATE:
+        add(runtime / name)
+    from classcue.desktop.install_receipt import owned
+    for item in owned(root):
+        add(item)
+    for name in ("ClassCue-AI.exe", "python-runtime.txt", "build.json", "host-error.log"):
+        add(runtime / "desktop-host" / name)
+    for name in ("desktop-prepare.log", "desktop-prepare-error.log"):
+        add(runtime / "logs" / name)
+    for p in names(runtime / "pickers"):
+        if re.fullmatch(r"picker-[a-z0-9_]{8}\.json", p.name):
+            add(p)
+    for p in names(runtime / "logs"):
+        if re.fullmatch(r"(?:api|launcher|desktop|backend-\d+|[\w-]+-(?:worker|install|bootstrap))\.log(?:\.\d+)?", p.name):
+            add(p)
+    for p in names(runtime / "install-cache"):
+        if p.suffix == ".owner" and not p.stem.startswith("semantic-search") and clean_path(p).is_file():
+            if p.read_text(encoding="utf-8-sig").strip() == "ClassCue installer cache v1":
+                tree(p.with_suffix(""))
+                add(p)
+                add(p.with_suffix(".verified"))
+    for name in UPDATES:
+        add(runtime / "updates" / name)
+    for p in names(runtime / "updates"):
+        if re.fullmatch(r"[\w.+-]+-[a-f0-9]{64}\.(?:zip|part)", p.name):
+            add(p)
+    for backup in names(runtime / "updates/backups"):
+        if re.fullmatch(r"[0-9a-f]{32}", backup.name) and clean_path(backup / MARKER).is_file():
+            previous = read_record(backup, MARKER, cfg)
+            for name, checksum in previous["files"].items():
+                add(backup / name, checksum)
+            for name in (MARKER, "library-backup.sqlite3", "backup-state.json"):
+                add(backup / name)
+    for name in DATA:
+        add(data / name)
+    for p in names(data / "ai_keys"):
+        if p.suffix in {".dpapi", ".disabled"}:
+            add(p)
+    library = data / "library"
+    for name in LIBRARY:
+        add(library / name)
+    # Imported videos may be the user's last copies. Only database-registered,
+    # byte-identical files under the default local managed video directory qualify.
+    db = clean_path(library / "project.db")
+    if db.is_file():
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as cn:
+            for path, checksum in cn.execute("SELECT video_path, content_hash FROM videos"):
+                video = Path(path)
+                if video.is_absolute() and video.is_relative_to(library / "videos") and HEXDIGEST.fullmatch(checksum or ""):
+                    add(video, checksum)
+            tables = {row[0] for row in cn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "question_captures" in tables:
+                for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):
+                    if re.fullmatch(r"[a-f0-9]{32}", str(cid)) and HEXDIGEST.fullmatch(sha or ""):
+                        add(library / "question-captures" / (cid + ".image"), sha)
+            if "video_slides" in tables:
+                for name, sha in cn.execute("SELECT image_path,image_hash FROM video_slides"):
+                    parts = PurePosixPath(name).parts if isinstance(name, str) else ()
+                    if (len(parts) >= 2 and HEXDIGEST.fullmatch(parts[0]) and HEXDIGEST.fullmatch(sha or "")
+                            and all(re.fullmatch(r"[\w.-]+", part) and part not in {".",".."} for part in parts)):
+                        add(library / "slides" / name, sha)
+    audio = library / "temporary_audio"
+    for item in names(audio):
+        if re.fullmatch(r"[a-f0-9]{64}\.(?:wav|lock)", item.name):
+            add(item)
+        elif item.name in {"thumbnails", "search-previews"}:
+            for preview in names(item):
+                if re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|lock)", preview.name):
+                    add(preview)
+    for name in ("journal.sqlite", "journal.sqlite-shm", "journal.sqlite-wal", "journal.sqlite-journal", "identity.dpapi"):
+        add(library / "device-transfers" / name)
+    transfer_db = clean_path(library / "device-transfers/journal.sqlite")
+    if transfer_db.is_file():
+        with closing(sqlite3.connect(transfer_db.as_uri() + "?mode=ro", uri=True)) as cn:
+            for tid, raw in cn.execute("SELECT id, body FROM tasks"):
+                if not re.fullmatch(r"[a-f0-9]{32}", tid):
+                    continue
+                record = json.loads(raw)
+                for item in record.get("offer", {}).get("items", []):
+                    item_id = item.get("id", "")
+                    sha = item.get("study", {}).get("sha256", "")
+                    if HEXDIGEST.fullmatch(item_id) and HEXDIGEST.fullmatch(sha):
+                        add(library / "device-transfers/tasks" / tid / (item_id + ".studyshare"), sha)
+    # A read-only SQLite connection can create WAL sidecars; enumerate after
+    # releasing our reads. The default library is the only database we delete.
+    for name in LIBRARY:
+        add(library / name)
+    for suffix in ("-wal", "-shm", "-journal"):
+        add(transfer_db.with_name(transfer_db.name + suffix))
+    # Individual model files (not models/asr as a whole); keep foreign files,
+    # external roots and old embedding/semantic-search state without ownership.
+    from classcue.video_transcription.models import MODELS, RETIRED_MODELS
+    for model in {**MODELS, **RETIRED_MODELS}.values():
+        directory = root / "models/asr" / model.id
+        marker = clean_path(directory / "ready.json")
+        if not marker.is_file():
+            continue
+        record = json.loads(marker.read_bytes())
+        comps = dict(model.repositories)
+        if record.get("repositories") != comps or not isinstance(record.get("files"), dict):
+            continue
+        for name, size in record["files"].items():
+            parts = PurePosixPath(name).parts
+            if (len(parts) < 2 or parts[0] not in comps or ".." in parts or "\\" in name
+                    or any(":" in p for p in parts) or "/".join(parts) != name):
+                raise ValueError("模型清单中的路径无效。")
+            f = clean_path(directory / name)
+            if include_models and f.is_file() and f.stat().st_size == size:
+                add(f)
+        if not include_models:
+            ext.append(str(directory))
+            continue
+        add(marker, digest(marker))
+        add(root / "models/asr/.locks" / (model.id + ".lock"))
+    # Never use link targets or globally scan the home directory. Empty owned
+    # parent directories may be removed; arbitrary files in them must survive.
+    return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
+                dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
+                marker=files[MARKER])
+
+
+def run_uninstall(lifecycle, ui, root):
+    if os.name != "nt":
+        raise RuntimeError("完整卸载只在 Windows 正式桌面版提供。")
+    from classcue.desktop.runtime import http_json
+    with lifecycle.guard:
+        if (not lifecycle.ready or lifecycle.starting or lifecycle.exiting or lifecycle.unsaved_changes
+                or lifecycle.dialog):
+            raise RuntimeError("请先保存编辑、关闭弹窗，等待服务就绪。")
+        lifecycle.exiting = True
+    services = lifecycle.services
+    workspace = worker = None
+    sealed = stopped = armed = False
+    marker = root / PENDING
+    marked = False
+    try:
+        services.status()
+        owner = ctypes.c_void_p(ui.window.native.Handle.ToInt64())
+        plan = build_plan(root, setup_install(root))
+        include_models = False
+        if clean_path(root / "models/asr").is_dir():
+            text = (f"此安装目录有本地语音模型：{root / 'models/asr'}\n"
+                    "其他 ClassCue 副本可能会共用它们。只有确认没有其他副本使用，且其中没有自行添加的文件时，"
+                    "才选择“是”以清除模型清单中的文件。选择“否”会保留模型并继续卸载。")
+            include_models = ctypes.windll.user32.MessageBoxW(owner, text, "是否清除本地模型？", 0x134) == 6
+            if include_models:
+                plan = build_plan(root, setup_install(root), include_models=True)
+        extra = "\n以下自定义、外置或可能共享的位置仅列出，不会删除：\n" + "\n".join(plan["external"]) if plan["external"] else ""
+        warning = (f"彻底卸载此份 ClassCue-AI？\n\n安装目录：{root}\n"
+                   "会永久删除本目录内已识别的程序、课程数据库、已登记的视频、设置和密钥、"
+                   "有归属记录的私有运行环境、缓存、日志与更新备份。若曾启用导入后删除原件，这可能是唯一副本。"
+                   "\n请先备份；如果其他副本共用此处的模型，请先迁出。外部原片、导出、共享组件和无法确认归属的内容保留。"
+                   + extra + "\n\n确定已备份并退出卸载？")
+        if ctypes.windll.user32.MessageBoxW(owner, warning, "ClassCue-AI · 不可撤销", 0x134) != 6:
+            return {"cancelled": True}
+        if lifecycle.unsaved_changes or lifecycle.starting or not lifecycle.ready or lifecycle.dialog:
+            raise RuntimeError("确认期间桌面状态发生变化，请保存未完成的编辑。")
+        http_json(f"{services.origin}/api/updates/prepare-uninstall", method="POST", payload={},
+                  token=services.update_token, timeout=15)
+        sealed = True
+        # A durable per-user recovery location, not a sweeping %TEMP% cleanup.
+        recovery = clean_path(Path(os.environ["LOCALAPPDATA"]) / "ClassCue-AI-Uninstall")
+        recovery.mkdir(exist_ok=True)
+        workspace = clean_path(Path(tempfile.mkdtemp(prefix="ClassCue-Uninstall-", dir=recovery)))
+        if workspace.is_relative_to(root):
+            raise ValueError("卸载助手不能位于安装目录内；请恢复系统临时目录后重试。")
+        for name in ("uninstall_worker.ps1", "uninstall_entries.cs"):
+            shutil.copyfile(root / "scripts" / name, workspace / name)
+        # Keep the worker outside the installation, with no app interpreter/DLL,
+        # open log, current directory or launcher to hold the installation open.
+        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        worker = subprocess.Popen([str(powershell), "-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy",
+                                   "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid())],
+                                  stdin=subprocess.PIPE, cwd=workspace.parent,
+                                  creationflags=subprocess.CREATE_NO_WINDOW)
+        worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
+        worker.stdin.flush()
+        deadline = time.monotonic() + 45
+        while not (workspace / "ready").exists():
+            if worker.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("卸载助手未能就绪，没有开始卸载。")
+            time.sleep(.1)
+        with marker.open("x", encoding="ascii") as f:
+            marked = True
+            f.write(workspace.name)
+        services.stop(cancel=False)
+        stopped = True
+        final_plan = build_plan(root, setup_install(root), include_models=include_models)
+        if (final_plan["marker"] != plan["marker"] or final_plan["external"] != plan["external"] or
+                (set(final_plan["files"]) - set(plan["files"]) - {
+                    "data/library/project.db-wal", "data/library/project.db-shm",
+                    "data/library/device-transfers/journal.sqlite-wal",
+                    "data/library/device-transfers/journal.sqlite-shm",
+                    "data/library/device-transfers/journal.sqlite-journal"})):
+            raise RuntimeError("确认后数据或发行版本发生变化，请重新检查卸载范围。")
+        worker.stdin.write((json.dumps(final_plan, ensure_ascii=True) + "\nCONFIRM\n").encode("ascii"))
+        worker.stdin.close()
+        deadline = time.monotonic() + 120
+        while not (workspace / "armed").exists():
+            if worker.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("卸载事务未保存，未退出应用。")
+            time.sleep(.1)
+        armed = True
+        lifecycle.destroy()
+        return {"ok": True}
+    finally:
+        if not armed:
+            if worker and worker.poll() is None:
+                if not worker.stdin.closed:
+                    worker.stdin.close()
+                try:
+                    worker.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    worker.terminate()
+                    worker.wait(timeout=10)
+            if marked:
+                marker.unlink(missing_ok=True)
+            if workspace:
+                for name in ("uninstall_worker.ps1", "uninstall_entries.cs", "ready", "armed", "pending.bin", "pending.bin.tmp", "pending.bin.old", "in-use", "Retry.cmd"):
+                    (workspace / name).unlink(missing_ok=True)
+                if workspace.is_dir():
+                    workspace.rmdir()
+                try:
+                    workspace.parent.rmdir()
+                except OSError:
+                    pass  # another installation has a pending transaction
+            if sealed and not stopped:
+                try:
+                    http_json(f"{services.origin}/api/updates/cancel-install", method="POST", payload={},
+                              token=services.update_token)
+                except OSError:
+                    pass
+            lifecycle.exiting = False
+            if stopped:
+                lifecycle.start()

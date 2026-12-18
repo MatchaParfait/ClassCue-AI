@@ -275,6 +275,14 @@ class NativeAPI:
         os.startfile(str(log_directory(PROJECT)))
         return {"ok": True}
 
+    def uninstall_application(self):
+        self._check_origin()
+        # Unlike startup recovery, deletion is never available on boot/about:blank.
+        if not self._lifecycle.ready or not self._lifecycle.services.origin:
+            raise RuntimeError("请在已启动的桌面应用中打开设置。")
+        from classcue.desktop.uninstall import run_uninstall
+        return run_uninstall(self._lifecycle, self._ui, PROJECT)
+
     def install_update(self):
         self._check_origin()
         lifecycle = self._lifecycle
@@ -328,6 +336,8 @@ class NativeAPI:
 
 
 def main(action="activate"):
+    if action != "exit" and (PROJECT / ".classcue-uninstall-pending").exists():
+        return 1
     if os.name != "nt":
         raise RuntimeError("当前桌面入口面向 Windows；其他平台请使用网页入口。")
     from classcue.storage.directories import log_directory
