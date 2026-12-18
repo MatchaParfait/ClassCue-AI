@@ -3,7 +3,6 @@ import type { Job, JobStatus } from "../types";
 
 export function hasActivePreparation(job?: JobStatus & { job_type?: string }) {
   return Boolean(job && ["queued", "running"].includes(job.status)
-    && !(job.job_type === "semantic_setup" && job.stage === "indexing")
     && (["asr_prepare", "slide_prepare"].includes(job.job_type ?? "") || job.preparation?.active === true));
 }
 

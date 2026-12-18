@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { MATERIALS_ENABLED } from "../featureFlags";
 import { createPortal } from "react-dom";
 import { getRecentJobs } from "../api/client";
-import { isTaskTerminal, taskLabel, taskTypeLabel, useTaskStatus } from "../hooks/useTaskStatus";
+import { isRetiredSearchJob, isTaskTerminal, taskLabel, taskTypeLabel, useTaskStatus } from "../hooks/useTaskStatus";
 import type { Job } from "../types";
 import { cleanupSummary, isCleanupJob } from "./ModelCleanupProgress";
 import { hasActivePreparation, preparationSummary } from "./ModelPreparationProgress";
@@ -25,7 +25,7 @@ export function useRecentTasks(active = true, poll = true) {
 export function taskDestination(job: Job) {
   return job.job_type === "storage_migration" ? "/settings?section=storage"
     : ["slide_prepare", "slide_cache_cleanup"].includes(job.job_type ?? "") ? "/settings?section=slides"
-    : ["semantic_prepare", "semantic_index", "semantic_setup", "semantic_cleanup"].includes(job.job_type ?? "") ? "/settings?section=semantic"
+    : isRetiredSearchJob(job) ? "/settings?section=storage"
     : ["course_transcribe", "course_sequence"].includes(job.job_type ?? "") ? "/"
     : job.job_type === "material_preprocess" ? MATERIALS_ENABLED ? "/materials" : "/"
     : job.job_type === "batch_video_process" ? "/batch-process"

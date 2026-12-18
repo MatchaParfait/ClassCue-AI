@@ -6,11 +6,12 @@ import { safeExternal, updateRequest, updatesKey, useUpdates, type UpdatePrefere
 import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { useModalFocus } from "../hooks/useModalFocus";
 import { useUnsavedLeave } from "./UnsavedChanges";
+import { useRetiredSearchAvailable } from "./RetiredSearchStorage";
 import { Announcements } from "./Announcements";
 import "../updates.css";
 
 const size = (value: number) => `${(value / 1024 / 1024).toFixed(1)} MB`;
-export function UpdateSettings({ active }: { active: boolean }) {
+export function UpdateSettings({ active, onLegacyStorage }: { active: boolean; onLegacyStorage?: () => void }) {
   const query = useUpdates(active), client = useQueryClient(), api = useDesktopAPI(), leave = useUnsavedLeave();
   const [confirm, setConfirm] = useState(false), [installing, setInstalling] = useState(false), [failure, setFailure] = useState("");
   const dialog = useRef<HTMLDivElement>(null), cancel = useRef<HTMLButtonElement>(null);
@@ -20,6 +21,8 @@ export function UpdateSettings({ active }: { active: boolean }) {
   });
   useModalFocus(confirm && active, dialog, cancel, () => { if (!installing) setConfirm(false); });
   const data = query.data, release = data?.release;
+  const legacyStorage = useRetiredSearchAvailable(active && Boolean(onLegacyStorage && data?.install?.status === "completed"));
+
   const preference = (name: keyof UpdatePreferences, value: boolean) =>
     action.mutate({ path: "/preferences", body: { [name]: value }, method: "PUT" });
   const install = async () => {
@@ -72,6 +75,10 @@ export function UpdateSettings({ active }: { active: boolean }) {
         {data.busy && data.ready && <p className="settings-hint">请先完成或停止运行及暂停中的任务。</p>}
       </div> : data.last_checked && !data.error ? <p role="status" className="update-current">当前已是最新稳定版。</p> : null}
       {data.install?.message && <p className="settings-hint">{data.install.message}</p>}
+      {data.install?.status === "completed" && legacyStorage.data?.available && onLegacyStorage &&
+        <p className="settings-hint">旧课程检索缓存仍在原处。
+          <button type="button" className="text-button" onClick={onLegacyStorage}>查看可清理的资源</button></p>}
+
       <p className="settings-hint update-license">MIT License · 更新检查仅访问公开 GitHub 发行源，不上传视频、字幕或密钥。</p>
     </>}
     {action.error && <p role="alert" className="field-error">{action.error.message}</p>}

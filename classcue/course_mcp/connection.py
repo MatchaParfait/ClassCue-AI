@@ -22,7 +22,6 @@ from classcue.desktop.runtime import atomic_json, http_json, read_json, SingleIn
 from classcue.playback.links import desktop_review_url
 
 
-SEMANTIC_SEARCH_TIMEOUT_SECONDS = 150
 
 
 def connection_token(project=PROJECT_ROOT):
@@ -126,8 +125,7 @@ def call_tool(name, arguments):
     result = http_json(origin + path, method="POST",
                        payload={"library_id": library, "arguments": arguments},
                        token=connection_token(),
-                       timeout=SEMANTIC_SEARCH_TIMEOUT_SECONDS
-                       if name == "search_library" and arguments.get("semantic_query") else 45)
+                       timeout=45)
     if name == "open_video":
         result.update(navigate_desktop(result["play_url"]))
     return result

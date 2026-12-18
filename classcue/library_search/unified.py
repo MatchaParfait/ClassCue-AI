@@ -31,7 +31,6 @@ class LibrarySearch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: Term | None = None
-    semantic_query: str | None = Field(default=None, min_length=1, max_length=1000)
     queries: list[Term] | None = Field(default=None, min_length=1, max_length=8)
     term_groups: list[Annotated[list[Term], Field(min_length=1, max_length=8)]] | None = Field(
         default=None, min_length=1, max_length=6)
@@ -53,14 +52,8 @@ class LibrarySearch(BaseModel):
     @model_validator(mode="after")
     def validate_search(self):
         literal_count = sum(v is not None for v in (self.query, self.queries, self.term_groups))
-        if literal_count > 1 or (literal_count == 0 and self.semantic_query is None):
+        if literal_count != 1:
             raise ValueError("请只提供 query、queries 或 term_groups 中的一项")
-        if self.semantic_query is not None:
-            self.semantic_query = self.semantic_query.strip()
-            if not self.semantic_query or "\x00" in self.semantic_query:
-                raise ValueError("语义查询不能为空或包含空字符")
-            if "subtitles" not in self.sources:
-                raise ValueError("语义检索需要包含 subtitles 来源")
         if self.term_groups is not None and self.match_mode != "any":
             raise ValueError("term_groups 已规定组内任一、组间全部，不同时设置 match_mode=all")
         if self.query is not None:
@@ -85,8 +78,6 @@ class LibrarySearch(BaseModel):
         return self
 
     def groups(self):
-        if self.query is None and self.queries is None and self.term_groups is None:
-            return []
         if self.term_groups is not None:
             return self.term_groups
         terms = self.queries or [self.query]
@@ -373,8 +364,7 @@ class _Search:
                 while remaining and len(evidence) < MAX_EVIDENCE:
                     best = max(range(len(remaining)), key=lambda i: (
                         len(self._evidence_groups(remaining[i]) - covered),
-                        len(remaining[i]["matched_terms"]),
-                        len(remaining[i]["text"]) if "semantic_similarity" in remaining[i] else 0))
+                        len(remaining[i]["matched_terms"])))
                     item = remaining.pop(best)
                     evidence.append(item)
                     covered.update(self._evidence_groups(item))
@@ -402,9 +392,6 @@ class _Search:
                     "evidence": evidence, "evidence_count": len(hit["evidence"]),
                     "evidence_truncated": bool(remaining),
                     "play_url": self.url(video_id, position / 1000 if position is not None else 0),
-                    **({"semantic_similarity": max(e["semantic_similarity"] for e in hit["evidence"]
-                                                   if "semantic_similarity" in e)}
-                       if any("semantic_similarity" in e for e in hit["evidence"]) else {}),
                 })
         merged.sort(key=lambda item: (item["match_type"] != "literal", -item["score"], item["video_id"],
                                      item["position_seconds"] if item["position_seconds"] is not None else -1,
@@ -430,8 +417,7 @@ class _Search:
         return next(iter(kinds)) if len(kinds) == 1 else "mixed"
 
 
-def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
-                   semantic_vector=None, semantic_version=None, encode_semantic_query=None):
+def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True):
     """Read one final snapshot; only a requested fallback warms a derived cache."""
     predicates, parameters = ["v.is_secondary=0"], []
     if root_only:
@@ -469,42 +455,12 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
                 prepare_phonetic_index(db, scope, parameters, time_filter)
                 db.execute("BEGIN")
                 return search_library(db, args, folder_id=folder_id, root_only=root_only,
-                                      url=url, _prepare_index=False, semantic_vector=semantic_vector,
-                                      semantic_version=semantic_version, encode_semantic_query=encode_semantic_query)
+                                      url=url, _prepare_index=False)
             hits = [hit for hit in hits if not any(e["source"] == "subtitles" for e in hit["evidence"])]
             search.counts["subtitles"] = 0
             search.truncated = [s for s in search.truncated if s != "subtitles"]
             hits.extend(search.subtitles())
     items = search.finish(hits)
-    semantic_meta = {}
-    semantic_pending = 0
-    semantic_truncated = False
-    if args.semantic_query is not None:
-        from classcue.library_search.semantic import fuse, retrieve
-        from classcue.library_search.semantic_index import coverage as index_coverage_for, model_version
-
-        # Inspect the scoped index before requesting inference on the same read snapshot.
-        # 先在同一个读取快照中核对范围内的索引，再按需运行推理。
-        semantic_version = semantic_version or model_version()
-        index_coverage = index_coverage_for(db, search.videos, semantic_version)
-        if index_coverage["chunk_count"]:
-            if semantic_vector is None:
-                if encode_semantic_query is None:
-                    raise RuntimeError("语义查询缺少本地模型结果")
-                semantic_vector = encode_semantic_query(args.semantic_query, semantic_version)
-            candidates, semantic_truncated = retrieve(search, semantic_vector, semantic_version)
-        else:
-            candidates = []
-        semantic_pending = index_coverage["pending_videos"]
-        semantic_meta = {
-            "retrieval_mode": "hybrid" if search.terms else "semantic",
-            "semantic_model": "Qwen/Qwen3-Embedding-0.6B",
-            "semantic_model_version": semantic_version,
-            "semantic_coverage": index_coverage,
-            "semantic_candidates_truncated": semantic_truncated,
-            "semantic_candidate_limit": 100,
-        }
-        items = fuse(items, candidates, diverse=args.diverse)
     coverage = {
         "video_count": len(search.videos),
         "with_subtitles": sum(bool(video["has_subtitles"]) for video in search.videos.values()),
@@ -512,7 +468,7 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
     }
     query = args.model_dump(exclude={"limit", "offset", "snapshot_id"})
     snapshot = hashlib.sha256(json.dumps(
-        [query, items, coverage, search.truncated, search.counts, phonetic_used, index_pending, semantic_meta],
+        [query, items, coverage, search.truncated, search.counts, phonetic_used, index_pending],
         ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if args.snapshot_id and args.snapshot_id != snapshot:
         raise ValueError("搜索资料或参数已变化，请从 offset=0 重新搜索，不沿用旧 snapshot_id")
@@ -523,19 +479,17 @@ def search_library(db, args, *, folder_id, root_only, url, _prepare_index=True,
         "has_more": has_more, "next_offset": args.offset + len(page) if has_more else None,
         "snapshot_id": snapshot, "searched_sources": args.sources, "source_counts": search.counts,
         "coverage": coverage,
-        "match_type": (("hybrid_passage" if search.terms else "semantic_passage") if args.semantic_query
-                       else "phonetic_passage" if phonetic_used else "literal_passage"),
+        "match_type": "phonetic_passage" if phonetic_used else "literal_passage",
         "phonetic_mode": args.phonetic_mode, "phonetic_search_used": phonetic_used,
         "phonetic_index_pending": index_pending,
         "phonetic_terms": list(search.phonetic_keys),
         "term_groups": args.groups(),
         "exclude_terms": args.exclude_terms, "window_seconds": args.window_seconds,
-        "search_complete": not search.truncated and not index_pending and not semantic_pending and not semantic_truncated,
-        "total_is_exact": not args.semantic_query and not search.truncated and not index_pending,
+        "search_complete": not search.truncated and not index_pending,
+        "total_is_exact": not search.truncated and not index_pending,
         "candidate_truncated_sources": search.truncated, "candidate_limit_per_source": CANDIDATE_LIMIT,
         "empty_reason": (None if items else "no_videos" if not search.videos else
                          "no_subtitles" if args.sources == ["subtitles"] and not coverage["with_subtitles"] else
-                         "incomplete_search" if search.truncated or index_pending or semantic_pending or semantic_truncated
+                         "incomplete_search" if search.truncated or index_pending
                          else "no_matching_content"),
-        **semantic_meta,
     }

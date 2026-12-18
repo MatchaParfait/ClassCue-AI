@@ -385,6 +385,10 @@
 .settings-content { min-width: 0; max-width: 960px; padding-left: 32px; border-left: 1px solid var(--ui-border); }
 .settings-section { margin-top: 18px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .settings-section-heading { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 28px; align-items: flex-start; }
+/* In-section cleanup controls are not the hidden workbench header actions. */
+.retired-search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.retired-search-actions > button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.retired-search-confirm { min-width: 0; margin: 14px 0 0; }
 .settings-section-title .eyebrow { display: none; }
 .settings-section-title h2 { margin-top: 3px; font-size: 18px; }
 .settings-section-icon { place-items: center; width: 34px; height: 34px; border-radius: 6px; color: var(--ui-accent-strong); background: var(--ui-accent-soft); display: none; }

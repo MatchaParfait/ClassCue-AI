@@ -15,6 +15,9 @@ try {
   const listing = await client.listTools();
   assert.ok(listing.tools.some(item => item.name === "search_library"));
   assert.ok(!listing.tools.some(item => ["search_subtitles", "search_bookmarks"].includes(item.name)));
+  const unified = listing.tools.find(item => item.name === "search_library");
+  evidence.retiredToolsAbsent = listing.tools.length === 19 && !/semantic_query|semantic_passage|start_semantic|get_semantic_status/.test(JSON.stringify(listing));
+  assert.deepEqual(unified.inputSchema.anyOf.map(x => x.required[0]), ["query", "queries", "term_groups"]);
   const tool = listing.tools.find(item => item.name === "start_batch_processing");
   assert.equal(tool.annotations.openWorldHint, true);
   assert.equal(tool.annotations.idempotentHint, true);
@@ -134,25 +137,13 @@ try {
   const around = await call("read_transcript", { video_id: bookmark.video_id, ...bookmark.context_range });
   evidence.bookmarks = around.isError === undefined && around.structuredContent.items.length === 1
     && bookmark.play_url.includes("start_ms=200");
-  const beforeSemantic = await call("get_semantic_status", { video_id: Number(videoId) });
-  assert.equal(beforeSemantic.structuredContent.ready, false);
-  const semanticRequest = { video_id: Number(videoId), request_id: "stdio-semantic-setup-001" };
-  const semantic = await call("start_semantic_setup", semanticRequest);
-  assert.equal(semantic.isError, undefined);
-  let semanticState = semantic.structuredContent;
-  for (let attempt = 0; attempt < 60 && ["queued", "running"].includes(semanticState.status); attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 100));
-    semanticState = (await call("get_job", { job_id: semanticState.job_id })).structuredContent;
-  }
-  evidence.semanticSetup = semanticState.status === "completed" && semanticState.summary.completed === 1;
-  const semanticReplay = await call("start_semantic_setup", semanticRequest);
-  evidence.semanticReused = semanticReplay.structuredContent.reused
-    && semanticReplay.structuredContent.job_id === semanticState.job_id;
-  const semanticSearch = await call("search_library", { video_id: Number(videoId),
-    semantic_query: "哪些内容需要学会", sources: ["subtitles"] });
-  assert.equal(semanticSearch.isError, undefined);
-  evidence.semanticRetrieval = semanticSearch.structuredContent.items[0].evidence[0].text === "会考，必须掌握"
-    && semanticSearch.structuredContent.semantic_coverage.indexed_videos === 1;
+  const retiredTool = await call("start_semantic_setup", { video_id: Number(videoId), request_id: "retired" });
+  const retiredQuery = await call("search_library", { video_id: Number(videoId), semantic_query: "只用旧检索" });
+  const retiredHybrid = await call("search_library", { video_id: Number(videoId), query: "会考", semantic_query: "旧混合" });
+  assert.match(retiredTool.content[0].text, /没有请求的课程工具/);
+  assert.match(retiredQuery.content[0].text, /向量检索已退役/);
+  assert.match(retiredHybrid.content[0].text, /向量检索已退役/);
+  evidence.retiredCallsRejected = retiredTool.isError === true && retiredQuery.isError === true && retiredHybrid.isError === true;
   const bulkTranscript = await call("read_transcript", { video_id: Number(bulkVideoIds[0]) });
   assert.equal(bulkTranscript.isError, undefined);
   assert.deepEqual(JSON.parse(bulkTranscript.content[0].text), bulkTranscript.structuredContent);

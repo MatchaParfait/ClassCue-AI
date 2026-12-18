@@ -45,20 +45,9 @@ module.exports = async ({ page, origin, output, requests, base }) => {
   await input().focus();
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "搜索文件夹范围");
-  // The browser has two mode buttons between Close and the folder prefix;
-  // the desktop bridge intentionally exposes only literal search.
-  const modeButtons = await page.locator(".global-search-mode button").allTextContents();
-  assert.deepEqual(modeButtons, await page.evaluate(() => Boolean(window.pywebview?.api)) ? [] : ["原文", "语义"]);
-  for (const label of [...modeButtons].reverse()) {
-    await page.keyboard.press("Shift+Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), label);
-  }
+  assert.equal(await page.getByRole("button", { name: "语义", exact: true }).count(), 0);
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "关闭全局搜索");
-  for (const label of modeButtons) {
-    await page.keyboard.press("Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), label);
-  }
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   assert.equal(await input().evaluate((node) => document.activeElement === node), true);
@@ -219,6 +208,7 @@ module.exports = async ({ page, origin, output, requests, base }) => {
   assert.equal(await input().inputValue(), "");
   assert.equal(await rows().count(), 0);
   await close();
+  assert.ok(requests.every(request => !request.includes("/api/semantic/")), "No retired vector-model requests");
   fs.writeFileSync(`${output}/search-qa.json`, JSON.stringify({ passed: true, widths: [390, 856, 1316, 1440, 1540, 1920],
     checks: ["real backend search", "pagination across video groups", "keyboard and focus", "search over saved progress",
       "repeat same-video seek without remount", "query/results retained", "no marker writes", "nested folder focus", "settings draft", "reduced motion",
