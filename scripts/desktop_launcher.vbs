@@ -8,7 +8,10 @@ shell.CurrentDirectory = project
 action = "activate"
 If WScript.Arguments.Count > 0 Then action = WScript.Arguments(0)
 If action <> "activate" And action <> "exit" And action <> "restart" Then WScript.Quit 1
-If action <> "exit" And fs.FileExists(project & "\.classcue-uninstall-pending") Then WScript.Quit 1
+If action <> "exit" And fs.FileExists(project & "\.classcue-uninstall-pending") Then
+  MsgBox "ClassCue-AI uninstall is pending. Open the recovery folder and run Retry.cmd:" & vbCrLf & shell.ExpandEnvironmentStrings("%LOCALAPPDATA%\ClassCue-AI-Uninstall"), 48, "ClassCue-AI"
+  WScript.Quit 1
+End If
 pythonw = ""
 windowStyle = 0
 host = project & "\.runtime\desktop-host\ClassCue-AI.exe"

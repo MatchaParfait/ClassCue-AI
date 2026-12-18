@@ -97,7 +97,7 @@ function Check-Setup {
                 throw 'Windows 安装登记已变化，未运行卸载器。'
             }
             $exe = Join-Path $Root 'unins000.exe'
-            if ($entry.GetValue('InstallLocation','').TrimEnd('\') -ine $Root -or
+            if ($entry.SubKeyCount -ne 0 -or $entry.GetValue('InstallLocation','').TrimEnd('\') -ine $Root -or
                 $entry.GetValue('DisplayVersion','') -ne $Plan.setup -or
                 $entry.GetValue('UninstallString','') -notin @($exe,('"' + $exe + '"'))) {
                 throw 'Windows 安装登记与此副本不匹配。'

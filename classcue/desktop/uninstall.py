@@ -26,7 +26,6 @@ REGKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1"
 HEXDIGEST = re.compile(r"[0-9a-f]{64}")
 # Only private components under THIS release. Never walk data/, models/, .runtime/
 # or the install root as a whole. Obsolete shared semantic-search assets stay put.
-PRIVATE_RUNTIME = ()
 ASR_ENV = ("qwen-asr", "firered-asr2", "paraformer-cpu", "paraformer-gpu", "dolphin-cpu",
            "dolphin-gpu", "fun-asr-nano-cpu", "fun-asr-nano-gpu", "slides-gpu")
 STATE = ("frontend_state.json", "frontend_start.lock", "desktop_instance.json", "desktop_instance.lock",
@@ -414,7 +413,7 @@ def run_uninstall(lifecycle, ui, root):
                                   creationflags=subprocess.CREATE_NO_WINDOW)
         worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
         worker.stdin.flush()
-        deadline = time.monotonic() + 45
+        deadline = time.monotonic() + 300
         while not (workspace / "ready").exists():
             if worker.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("卸载助手未能就绪，没有开始卸载。")
@@ -434,7 +433,7 @@ def run_uninstall(lifecycle, ui, root):
             raise RuntimeError("确认后数据或发行版本发生变化，请重新检查卸载范围。")
         worker.stdin.write((json.dumps(final_plan, ensure_ascii=True) + "\nCONFIRM\n").encode("ascii"))
         worker.stdin.close()
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 600
         while not (workspace / "armed").exists():
             if worker.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("卸载事务未保存，未退出应用。")

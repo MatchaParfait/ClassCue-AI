@@ -33,6 +33,8 @@ def install(tmp_path, monkeypatch):
                "frontend/dist/index.html"]
     for name in shipped[1:]:
         put(root / name)
+    icon = Path(__file__).resolve().parents[1] / "assets/desktop.ico"
+    put(root / "assets/desktop.ico", icon.read_bytes()); shipped.append("assets/desktop.ico")
     hashes = {name: digest(root / name) for name in shipped}
     marker = sign({"schema": 1, "version": "1.2.0", "repository": u.REPOSITORY,
                    "data_schema": 1, "files": hashes}, private)
@@ -152,16 +154,17 @@ if (!$refused) { throw 'Followed a junction' }
 @pytest.mark.skipif(os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
                     or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
                     reason="isolated Windows GitHub-hosted runner only; never a user's desktop")
-def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path):
+@pytest.mark.parametrize("channel", ["zip", "setup"])
+def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path, install, channel):
     import ctypes
     import shutil
     import sys
     import time
     from ctypes import wintypes
-    from types import SimpleNamespace
-
-    root = tmp_path / "安装 样例"
-    owned = put(root / "scripts/owned.txt")
+    root = install
+    if channel == "setup":
+        root = _install_windows_fixture(tmp_path, install)
+    owned = root / "scripts/desktop_launcher.vbs"
     personal = put(root / "scripts/my export.txt")
     stage = tmp_path / "ClassCue-Uninstall-fixture"
     stage.mkdir()
@@ -174,8 +177,9 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path)
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               cwd=tmp_path)
     marker = root / u.PENDING
-    plan = {"root": str(root), "setup": None, "files": {"scripts/owned.txt": digest(owned)},
-            "dirs": ["scripts"], "trees": [], "external": [], "marker": "test"}
+    version = u.setup_install(root)
+    assert version == ("1.2.0" if channel == "setup" else None)
+    plan = u.build_plan(root, version)
     encoded = (json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii")
 
     def wait(check, secs=45):
@@ -217,6 +221,11 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path)
             time.sleep(.1)
         assert helper.wait(timeout=2) == 0
         assert not stage.exists()
+        if channel == "setup":
+            import winreg
+            with pytest.raises(FileNotFoundError):
+                winreg.OpenKey(winreg.HKEY_CURRENT_USER, u.REGKEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+            assert not (root / "unins000.exe").exists() and not (root / u.SETUP_RECORD).exists()
     finally:
         for process in (host, helper):
             if process.poll() is None:
@@ -280,3 +289,69 @@ def test_native_cancel_does_not_reserve_stop_or_spawn(tmp_path, monkeypatch):
     ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
     assert u.run_uninstall(life,ui,root) == {"cancelled":True}
     assert calls == ["status"] and not life.exiting and not (root/u.PENDING).exists()
+
+
+def _install_windows_fixture(tmp_path, payload):
+    """Build the actual .iss on a disposable GitHub-hosted Windows user; no
+    production signing keys, publisher action, tag or Release is involved."""
+    import hashlib
+    from urllib.request import urlopen
+    import shutil
+    import winreg
+
+    try:
+        h = winreg.OpenKey(winreg.HKEY_CURRENT_USER, u.REGKEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+    except FileNotFoundError:
+        pass
+    else:
+        winreg.CloseKey(h)
+        pytest.skip("not a clean disposable Windows user")
+    compiler = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Inno Setup 6/ISCC.exe"
+    if not compiler.is_file():
+        compiler = tmp_path / "compiler/ISCC.exe"
+        installer = tmp_path / "innosetup-6.7.4.exe"
+        with urlopen("https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe",
+                     timeout=40) as response, installer.open("xb") as target:
+            shutil.copyfileobj(response, target)
+        # Same compiler digest as release.yml; never execute unverified code.
+        assert hashlib.sha256(installer.read_bytes()).hexdigest() == (
+            "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c")
+        subprocess.run([str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER",
+                        "/DIR=" + str(compiler.parent)], check=True, timeout=75)
+    script = tmp_path / "test-setup.iss"
+    source = Path(__file__).resolve().parents[1] / "release/windows-setup.iss"
+    script.write_text(source.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    out = tmp_path / "setup-output"; out.mkdir()
+    args = [str(compiler), "/DAppVersion=1.2.0", "/DPayload=" + str(payload),
+            "/DOutput=" + str(out), "/DMessages=" + str(compiler.parent / "Default.isl"), str(script)]
+    subprocess.run(args, check=True, timeout=60)
+    root = tmp_path / "安装后 清理"
+    subprocess.run([str(out / "ClassCue-AI-1.2.0-Windows-x64-Setup.exe"), "/VERYSILENT",
+                    "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + str(root)], check=True, timeout=60)
+    return root
+
+
+def test_only_native_can_seal_and_busy_work_remains_intact(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace as NS
+    from threading import RLock, Event
+    from api.updates import router
+    from classcue.desktop.runtime import native_update_token
+    app = FastAPI()
+    service = NS(root=tmp_path, guard=RLock(), working=False, downloading=False)
+    jobs = NS(_lock=RLock(), is_running=lambda: False)
+    provider = NS(get=lambda: NS(list_paused_jobs=lambda: []))
+    migrating, updating = Event(), Event()
+    import_busy = [True]
+    app.include_router(router(service, jobs, provider, migrating, updating, imports_busy=lambda: import_busy[0]))
+    client = TestClient(app, base_url="http://127.0.0.1")
+    path = "/api/updates/prepare-uninstall"
+    assert client.post(path).status_code == 403
+    auth = {"Authorization": "Bearer " + native_update_token(tmp_path)}
+    assert client.post(path, headers={**auth,"Origin":"http://127.0.0.1"}).status_code == 403
+    assert client.post(path, headers=auth).status_code == 409 and not updating.is_set()
+    import_busy[0] = False
+    assert client.post(path, headers=auth).status_code == 200 and updating.is_set()
+    assert client.post("/api/updates/cancel-install", headers=auth).status_code == 200 and not updating.is_set()
+    assert not (tmp_path / u.PENDING).exists()  # a reservation alone never schedules deletion

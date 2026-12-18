@@ -48,7 +48,7 @@ def capture(root, fresh):
     if any(key not in ROOTS for key in fresh):
         raise ValueError("非应用私有的环境目录。")
     target = root / NAME
-    saved = json.loads(target.read_bytes()) if target.exists() else {}
+    saved = json.loads(under(root, NAME).read_bytes()) if os.path.lexists(target) else {}
     if saved and saved.get("installation") != identity(root):
         return
     for key in fresh:
@@ -108,22 +108,20 @@ def owned(root):
 
 
 @contextmanager
-def record_provisioning(root):
-    root = Path(root)
-    if (root / ".git").exists() or not (root / ".release-install.json").is_file():
-        yield
-        return
-    absent = {name for name in ASR_ENVS if not os.path.lexists(root / ".runtime" / name)}
+def record_provisioning(root, component):
+    root, component = Path(root), Path(component)
+    allowed = {root / ".runtime" / name for name in ASR_ENVS}
+    fresh = (component in allowed and not os.path.lexists(component)
+             and not (root / ".git").exists() and (root / ".release-install.json").is_file())
     try:
         yield
     finally:
-        created = [".runtime/" + name for name in absent if (root / ".runtime" / name / "pyvenv.cfg").is_file()]
-        if created:
+        if fresh and (component / "pyvenv.cfg").is_file():
             try:
                 # Serialize writers from independently prepared components.
                 from filelock import FileLock
                 with FileLock(str(root / (NAME + ".lock")), timeout=20):
-                    capture(root, created)
+                    capture(root, [component.relative_to(root).as_posix()])
             except (ValueError, OSError) as e:
                 logging.getLogger(__name__).warning("Ownership inventory not recorded: %s", e)
 
