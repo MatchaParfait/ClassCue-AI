@@ -1,11 +1,13 @@
 # 日常集成检查：运行源码测试与前端构建；正式版本打包由 release.yml 负责。
 name: Tests
 
-# 分支推送和 PR 都会触发；这里没有配置标签推送。
+# 开发分支只由 PR 触发，避免同一次推送运行两套检查；主干和发行分支推送仍全量检查。
 on:
   push:
-    branches: ["**"]
+    branches: [main, product]
   pull_request:
+    # Retargeting a PR (for example main -> product) must re-evaluate the CI mode.
+    types: [opened, synchronize, reopened, edited]
 
 # 日常检查只需要读取仓库内容。
 permissions:
@@ -17,9 +19,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 仅开发 PR 支持文档快路径，且无法确定范围时照常跑全量。
+  classify:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check whether the tested merge only changes documentation
+        id: changes
+        env:
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -m tests.ci_changes
+
   # 任务一：Python 业务、API、存储以及部分 Windows 进程与桌面宿主测试。
   # 每个任务使用独立 runner，其他任务安装的依赖不会共享到这里。
   python:
+    needs: classify
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     name: Python (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-latest
     strategy:
@@ -85,26 +108,39 @@ jobs:
           overwrite: true
           retention-days: 30
 
-  # 保留分支保护所需的 test 检查，任何分组失败都无法通过。
+  # 始终给出 test 结果：全量需四组通过并覆盖每一个用例；文档快路径也必须通过卫生检查。
   test:
-    needs: python
+    needs: [classify, python]
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    env:
+      DOCS_ONLY: ${{ needs.classify.result == 'success' && needs.classify.outputs.docs_only == 'true' }}
+      PYTHON_RESULT: ${{ needs.python.result }}
     steps:
-      - name: Require all Python jobs to pass
-        env:
-          PYTHON_RESULT: ${{ needs.python.result }}
-        run: test "$PYTHON_RESULT" = success
+      - name: Verify expected Python result
+        run: |
+          if [ "$DOCS_ONLY" = true ]; then
+            test "$PYTHON_RESULT" = skipped
+          else
+            test "$PYTHON_RESULT" = success
+          fi
       - uses: actions/checkout@v4
+      - name: Check repository hygiene for documentation
+        if: env.DOCS_ONLY == 'true'
+        run: python3 scripts/check_repository_hygiene.py
       - uses: actions/download-artifact@v4
+        if: env.DOCS_ONLY != 'true'
         with:
           pattern: python-shard-*
           path: shard-reports
       - name: Verify complete test coverage
+        if: env.DOCS_ONLY != 'true'
         run: python3 -m tests.ci_shards shard-reports 4
 
   # 独立 Agent MCP：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
   agent-mcp:
+    needs: classify
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -126,6 +162,8 @@ jobs:
         run: npm test
 
   bilibili-plugin:
+    needs: classify
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -150,6 +188,8 @@ jobs:
 
   # 前端：运行 jsdom 环境中的测试；构建时先检查 TypeScript，再由 Vite 打包。
   frontend:
+    needs: classify
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
