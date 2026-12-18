@@ -143,7 +143,7 @@ it("starts panel choreography with the first scene frame and does not restart on
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('running');
   await render({ stage: "transcribing", progress: 30 });
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('running');
-  const event = new Event('animationend', { bubbles: true }); Object.defineProperty(event, 'animationName', { value: 'space-unroll-up' });
+  const event = new Event('animationend', { bubbles: true }); Object.defineProperty(event, 'animationName', { value: 'asr-caption-arrive' });
   act(() => host.querySelector('.task-space-transcript')!.dispatchEvent(event));
   expect(host.querySelector('.task-space')?.getAttribute('data-entrance')).toBe('done');
   act(() => callbacks.onReady?.(true));
@@ -268,4 +268,30 @@ it("routes auto by model metadata, pins it during polling and resolves a new tas
   expect(vi.mocked(createTaskSpace).mock.lastCall![1].analysisVariant).toBe("gpt");
   act(() => { saveAnalysisVariant("gravity"); }); await settle();
   expect(vi.mocked(createTaskSpace).mock.lastCall![1].analysisVariant).toBe("gravity");
+});
+
+it("anchors a returned question to its own subtitle range without changing the extraction scope", async () => {
+  const question = { ...previewResult, analysis_mode: 'question_extraction' as const, title: '如何定义递归？' };
+  vi.mocked(api.getAnalysisPreview).mockResolvedValue({ video_id: 23, revision: 2, active_mode: 'question_extraction',
+    modes: { question_extraction: { ...previewState().modes.medium_recall, markers: [question] } } });
+  await render({ stage: 'analyzing', analysis_modes: ['question_extraction'] });
+  await settle();
+  expect(update.mock.lastCall?.[0].resultScope).toBe("question_extraction");
+  const card = host.querySelector<HTMLButtonElement>('[aria-label="查看新题目：如何定义递归？"]')!;
+  expect(card.querySelector('time')?.textContent).toBe('00:04 – 00:06');
+  expect(host.querySelector('.task-space-chunks')?.textContent).toContain('1 个已校验题目');
+  expect(host.querySelector('[aria-label="本次题目预览"]')).not.toBeNull();
+  act(() => card.click());
+  expect(host.querySelector('.task-space-detail blockquote')?.textContent).toBe(question.source_quote);
+});
+
+it("distinguishes the active question chunk from evidence in the selected recall scheme", async () => {
+  const state = previewState();
+  vi.mocked(api.getAnalysisPreview).mockResolvedValue({ ...state, active_mode: "question_extraction",
+    modes: { ...state.modes, question_extraction: { ...state.modes.medium_recall, markers: [], candidate_count: 0 } } });
+  await render({ stage: "analyzing", analysis_modes: ["medium_recall", "question_extraction"] });
+  await settle();
+  expect(host.querySelector('.task-space-chunks')?.textContent).toContain('0 个已校验题目');
+  expect(host.querySelector('.task-space-evidence-label')?.textContent).toContain('发现考点');
+  expect(update.mock.lastCall?.[0].resultScope).toBe("medium_recall");
 });

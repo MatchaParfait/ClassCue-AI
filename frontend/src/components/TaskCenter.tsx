@@ -5,13 +5,14 @@ import { useNavigate } from "react-router-dom";
 import { MATERIALS_ENABLED } from "../featureFlags";
 import { createPortal } from "react-dom";
 import { getRecentJobs } from "../api/client";
-import { isTaskTerminal, taskLabel, taskTypeLabel, useTaskStatus } from "../hooks/useTaskStatus";
+import { isRetiredSearchJob, isTaskTerminal, taskLabel, taskTypeLabel, useTaskStatus } from "../hooks/useTaskStatus";
 import type { Job } from "../types";
 import { cleanupSummary, isCleanupJob } from "./ModelCleanupProgress";
 import { hasActivePreparation, preparationSummary } from "./ModelPreparationProgress";
 import { TaskDetails } from "./TaskDetails";
 import { WorkbenchPanel } from "./WorkbenchPanel";
 import "./TaskCenter.css";
+import "./TaskCenter.cream.css";
 
 export function useRecentTasks(active = true, poll = true) {
   return useQuery({
@@ -24,7 +25,7 @@ export function useRecentTasks(active = true, poll = true) {
 export function taskDestination(job: Job) {
   return job.job_type === "storage_migration" ? "/settings?section=storage"
     : ["slide_prepare", "slide_cache_cleanup"].includes(job.job_type ?? "") ? "/settings?section=slides"
-    : ["semantic_prepare", "semantic_index", "semantic_setup", "semantic_cleanup"].includes(job.job_type ?? "") ? "/settings?section=semantic"
+    : isRetiredSearchJob(job) ? "/settings?section=storage"
     : ["course_transcribe", "course_sequence"].includes(job.job_type ?? "") ? "/"
     : job.job_type === "material_preprocess" ? MATERIALS_ENABLED ? "/materials" : "/"
     : job.job_type === "batch_video_process" ? "/batch-process"
@@ -42,6 +43,7 @@ export function TaskIndicator({ job, error, expanded, onClick }: {
       ? cleanupSummary(job) : job && hasActivePreparation(job) ? preparationSummary(job)
         : job ? `${taskLabel(job.status)}${running ? ` · ${Math.round(job.progress ?? 0)}%` : ""}` : "暂无任务";
   return <button type="button" className={`task-indicator ${job ? `task-${job.status}` : ""}`} onClick={onClick}
+    data-read-error={error || undefined} data-stage={job?.stage}
     title="查看任务详情" aria-label="查看任务详情" aria-haspopup="dialog" aria-expanded={expanded}>
     <Icon className={running && !error ? "spin" : undefined} size={20} aria-hidden="true" />
     <span className="task-indicator-label">任务</span>
@@ -69,7 +71,7 @@ export function TaskHistory({ jobs, current, loading, error, onRetryLoad, onOpen
         const date = timestamp ? new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : `${timestamp}Z`) : null;
         const running = !isTaskTerminal(job);
         return <li key={String(job.id)}><button type="button"
-          className={`task-history-row task-${job.status}`} aria-pressed={String(visibleJob?.id) === String(job.id)}
+          className={`task-history-row task-${job.status}`} data-stage={job.stage} aria-pressed={String(visibleJob?.id) === String(job.id)}
           onClick={() => setSelectedId(job.id)}>
           <span className="task-history-icon">{running ? <LoaderCircle className="spin" size={16} />
             : job.status === "completed" ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}</span>

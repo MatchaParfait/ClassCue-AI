@@ -10,7 +10,7 @@ export class TaskAurora {
         ? [[.035, .045, .052], [.10, .19, .24], [.10, .15, .17]]
         : [[.045, .046, .044], [.24, .20, .13], [.14, .15, .15]];
     this.material = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uAspect: { value: 1 }, uStrength: { value: 1 }, uAnalysis: { value: 0 }, uParticleStyle: { value: 0 }, uBase: { value: new THREE.Vector3(...palette[0]) }, uGlow: { value: new THREE.Vector3(...palette[1]) }, uFill: { value: new THREE.Vector3(...palette[2]) } },
+      uniforms: { uTime: { value: 0 }, uUnfold: { value: 0 }, uAspect: { value: 1 }, uStrength: { value: 1 }, uAnalysis: { value: 0 }, uParticleStyle: { value: 0 }, uBase: { value: new THREE.Vector3(...palette[0]) }, uGlow: { value: new THREE.Vector3(...palette[1]) }, uFill: { value: new THREE.Vector3(...palette[2]) } },
       vertexShader: `
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = vec4(position.xy, 0.999, 1.0); }
@@ -19,6 +19,7 @@ export class TaskAurora {
         precision mediump float;
         varying vec2 vUv;
         uniform float uTime;
+        uniform float uUnfold;
         uniform float uAspect;
         uniform float uStrength;
         uniform float uAnalysis;
@@ -33,6 +34,20 @@ export class TaskAurora {
         void main() {
           vec2 p = vUv;
           float x = p.x * min(uAspect, 2.6);
+          // Keep ASR dark around the edges and spend the available contrast
+          // on the print and optical edges. Skip the legacy wall scan here.
+          if (uAnalysis < .0001 && uParticleStyle > .5) {
+            vec2 d = (p-.5)*vec2(min(uAspect,2.4),1.);
+            d.y -= .025;
+            float glow = exp2(-4.7*dot(d,d));
+            float line = exp2(-46.*d.y*d.y - 2.*d.x*d.x);
+            float haze = exp2(-12.*dot(d-vec2(.47,.15),d-vec2(.47,.15)));
+            float eclipse = exp2(-139.*pow(abs(length(d)-.385),2.)) * (1. - uUnfold);
+            vec3 color = vec3(.006,.010,.025) + uGlow*(glow*.43 + line*.23 + haze*.21)
+              + uFill*.22*glow + uGlow*eclipse*.39;
+            gl_FragColor = vec4(color,uStrength);
+            return;
+          }
           // Broad 20/24-second clouds sit behind the live infinity ribbon.
           float t = uTime * 0.314159;
           vec2 q = (p - .5) * vec2(min(uAspect, 2.0), 1.0);
@@ -86,10 +101,11 @@ export class TaskAurora {
     scene.add(this.mesh);
   }
 
-  update(time, aspect, reduced, analysis, degraded, particleStyle = false) {
+  update(time, aspect, reduced, analysis, degraded, particleStyle = false, unfold = 0) {
     const uniforms = this.material.uniforms;
     if (!reduced && !degraded) uniforms.uTime.value = time;
     uniforms.uAspect.value = aspect;
+    uniforms.uUnfold.value = unfold;
     uniforms.uAnalysis.value = analysis;
     uniforms.uParticleStyle.value = particleStyle && !degraded ? 1 : 0;
   }

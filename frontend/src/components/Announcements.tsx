@@ -37,7 +37,7 @@ export function Announcements({ active = true }: { active?: boolean }) {
     {open && active && createPortal(<div className="modal-backdrop" onClick={() => setOpen(false)}>
       <div className="announcements-dialog" role="dialog" aria-modal="true" aria-labelledby="announcements-title"
         tabIndex={-1} ref={dialog} onClick={event => event.stopPropagation()}>
-        <header><h2 id="announcements-title">项目公告</h2><button ref={closeButton} className="icon-button" title="关闭公告" aria-label="关闭公告" onClick={() => setOpen(false)}><X size={19} /></button></header>
+        <header><h2 id="announcements-title"><span className="announcement-title-mark" aria-hidden="true"><Bell size={21} /></span>项目公告</h2><button ref={closeButton} className="icon-button" title="关闭公告" aria-label="关闭公告" onClick={() => setOpen(false)}><X size={19} /></button></header>
         <div className="announcement-toolbar">
           <button className="secondary-button" disabled={check.isPending || query.data?.checking} onClick={() => check.mutate()}>
             <RefreshCw size={15} className={query.data?.checking ? "spin" : ""} />{query.data?.checking ? "正在检查" : "检查公告"}</button>

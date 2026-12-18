@@ -11,15 +11,10 @@ from classcue.desktop.runtime import SingleInstance, http_json
 
 
 @pytest.mark.parametrize("tool,arguments,timeout", [
-    ("search_library", {"semantic_query": "事务调度"}, 150),
-    ("search_library", {"query": "事务", "semantic_query": "操作能否依次执行"}, 150),
     ("search_library", {"query": "事务"}, 45),
-    ("search_library", {"query": "事务", "semantic_query": ""}, 45),
     ("list_courses", {}, 45),
-    ("get_semantic_status", {}, 45),
 ])
-def test_bridge_timeout_preserves_semantic_inference_budget(monkeypatch, tool, arguments, timeout):
-    from classcue.library_search.embedding_runtime import INFERENCE_TIMEOUT_SECONDS
+def test_bridge_timeout_keeps_the_local_course_deadline(monkeypatch, tool, arguments, timeout):
     calls = []
     monkeypatch.setattr(connection, "ensure_service", lambda: ("http://127.0.0.1:9988", "synthetic"))
     monkeypatch.setattr(connection, "connection_token", lambda: "synthetic-token")
@@ -34,8 +29,6 @@ def test_bridge_timeout_preserves_semantic_inference_budget(monkeypatch, tool, a
         "method": "POST", "payload": {"library_id": "synthetic", "arguments": arguments},
         "token": "synthetic-token", "timeout": timeout,
     })]
-    if arguments.get("semantic_query"):
-        assert timeout > INFERENCE_TIMEOUT_SECONDS
 
 
 def test_navigation_ipc_rejects_nonlocal_and_unexpected_paths(tmp_path):

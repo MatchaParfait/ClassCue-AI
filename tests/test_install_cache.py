@@ -11,19 +11,19 @@ def test_finish_installation_only_removes_its_cache_and_keeps_installed_hardlink
     legacy = root / "cache" / "legacy.whl"
     legacy.parent.mkdir(parents=True)
     legacy.write_bytes(b"pre-upgrade download")
-    preparing = install_environment(root, "semantic-search-cpu")
-    other = Path(install_environment(root, "semantic-search-cuda")["UV_CACHE_DIR"]) / "partial"
+    preparing = install_environment(root, "firered-asr2")
+    other = Path(install_environment(root, "qwen-asr")["UV_CACHE_DIR"]) / "partial"
     other.write_bytes(b"unfinished download")
     source = Path(preparing["UV_CACHE_DIR"]) / "installed.dll"
     source.write_bytes(b"installed file")
-    installed = root / "semantic-search-cpu" / "installed.dll"
+    installed = root / "firered-asr2" / "installed.dll"
     installed.parent.mkdir()
     os.link(source, installed)
     temp_file = Path(preparing["TMP"]) / "unpacking"
     temp_file.write_bytes(b"temporary extraction")
 
-    finish_installation(root, "semantic-search-cpu")
-    finish_installation(root, "semantic-search-cpu")
+    finish_installation(root, "firered-asr2")
+    finish_installation(root, "firered-asr2")
 
     assert not source.parent.parent.exists()
     assert installed.read_bytes() == b"installed file"

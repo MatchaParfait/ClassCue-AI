@@ -99,15 +99,35 @@ def test_hidden_shortcut_displays_preparation_window(installation):
     shutil.copy2(ROOT / "scripts/desktop_launcher.vbs", installation / "scripts/desktop_launcher.vbs")
     bootstrap = (ROOT / "scripts/desktop_bootstrap.ps1").read_text(encoding="utf-8-sig")
     parameters, body = bootstrap.split("\n", 1)
+    # Observe the real failure UI in the fixture copy, without changing application behavior.
+    run_form = "    [Windows.Forms.Application]::Run($Form)"
+    assert body.count(run_form) == 1
+    body = body.replace(
+        run_form,
+        '''
+    $Retry.Add_VisibleChanged({
+        if ($script:StartupFailed -and $Retry.Visible) {
+            [IO.File]::WriteAllText((Join-Path $PSScriptRoot "../close-ready.txt"),
+                "$($Form.Handle.ToInt64())" + [Environment]::NewLine)
+        }
+    })
+    $Form.Add_FormClosing({
+        param($Sender, $CloseEvent)
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot "../close-canceled.txt"), "$($CloseEvent.Cancel)")
+    })
+''' + run_form,
+    )
     (installation / "scripts/desktop_bootstrap.ps1").write_text(
-        parameters + '\n[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../bootstrap.pid"), "$PID")\n' + body,
+        parameters + '\n[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../bootstrap.pid"), '
+        '"$PID" + [Environment]::NewLine)\n' + body,
         encoding="utf-8-sig",
     )
     (installation / "scripts/prepare_desktop.ps1").write_text(
         '''
 $Parent = [int][IO.File]::ReadAllText((Join-Path $PSScriptRoot "../bootstrap.pid"))
-$Window = [Diagnostics.Process]::GetProcessById($Parent).MainWindowHandle.ToInt64()
-[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../first-window.txt"), "$Window")
+$Bootstrap = [Diagnostics.Process]::GetProcessById($Parent)
+$Window = if ($Bootstrap.MainWindowTitle -ceq "ClassCue-AI") { $Bootstrap.MainWindowHandle.ToInt64() } else { 0 }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot "../first-window.txt"), "$Window" + [Environment]::NewLine)
 exit 1
 ''', encoding="ascii",
     )
@@ -115,38 +135,58 @@ exit 1
         ["wscript.exe", str(installation / "scripts/desktop_launcher.vbs")],
         check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    def wait_for_number(name):
-        record = installation / name
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if record.exists() and (value := record.read_text(encoding="utf-8")).isdigit():
-                return int(value)
-            time.sleep(.05)
-        raise AssertionError(f"Startup did not write {name}")
 
-    pid = wait_for_number("bootstrap.pid")
-    user = ctypes.windll.user32
+    def wait_for_number(name, deadline):
+        record = installation / name
+        while time.monotonic() < deadline:
+            if record.exists():
+                value = record.read_text(encoding="utf-8")
+                if value.endswith("\n") and value[:-1].isdigit():
+                    return int(value)
+            time.sleep(.05)
+        raise AssertionError(f"Startup did not write a complete {name}")
+
+    pid = wait_for_number("bootstrap.pid", time.monotonic() + 15)
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsWindowVisible.restype = wintypes.BOOL
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    kernel = ctypes.windll.kernel32
+    user.PostMessageW.restype = wintypes.BOOL
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel.OpenProcess(0x00100001, False, pid)
-    assert handle
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
     try:
-        window = wait_for_number("first-window.txt")
-        assert window, "The hidden launcher must show feedback before preparing the desktop"
-        # Close can be rejected until the stub exits.
-        for _ in range(20):
-            user.PostMessageW(window, 0x10, 0, 0)
-            if kernel.WaitForSingleObject(handle, 250) == 0:
-                break
-        else:
-            pytest.fail("The preparation window did not close")
+        startup_deadline = time.monotonic() + 15
+        first_window = wait_for_number("first-window.txt", startup_deadline)
+        assert first_window, "The hidden launcher must show its preparation window before running preparation"
+
+        # Preparation may still be running when the stub publishes the first handle.
+        # Use the handle reported by the real failure UI, within the same startup budget.
+        window = wait_for_number("close-ready.txt", startup_deadline)
+        owner = wintypes.DWORD()
+        if not user.GetWindowThreadProcessId(window, ctypes.byref(owner)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        assert owner.value == pid and user.IsWindowVisible(window), "The preparation failure window is not visible"
+        if not user.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE
+            raise AssertionError(f"Could not post WM_CLOSE: {ctypes.WinError(ctypes.get_last_error())}")
+        result = kernel.WaitForSingleObject(handle, 5000)
+        if result == 0xFFFFFFFF:  # WAIT_FAILED
+            raise ctypes.WinError(ctypes.get_last_error())
+        if result != 0:  # WAIT_OBJECT_0
+            record = installation / "close-canceled.txt"
+            canceled = record.read_text(encoding="utf-8") if record.exists() else "no FormClosing event"
+            pytest.fail(f"The preparation window did not close after WM_CLOSE (close canceled: {canceled})")
     finally:
-        if kernel.WaitForSingleObject(handle, 0) == 0x102:
+        if kernel.WaitForSingleObject(handle, 0) == 0x102:  # WAIT_TIMEOUT
             kernel.TerminateProcess(handle, 1)
             kernel.WaitForSingleObject(handle, 5000)
         kernel.CloseHandle(handle)

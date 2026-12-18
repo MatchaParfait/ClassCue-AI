@@ -144,3 +144,15 @@ it("keeps close and retry available when the renderer fails", async () => {
   expect(button('关闭演示').disabled).toBe(false);
   expect(button('暂停演示').disabled).toBe(true);
 });
+
+it("keeps the excerpt and its actual time range tied to a manual selection during newer automatic cues", async () => {
+  await open();
+  act(() => document.querySelectorAll<HTMLButtonElement>('[aria-label="演示阶段"] button')[3].click());
+  await act(async () => { await vi.dynamicImportSettled(); });
+  act(() => document.querySelector<HTMLButtonElement>('.subtitle-demo-results > button')!.click());
+  const onEvidence = vi.mocked(createTaskSpace).mock.lastCall![1].onEvidence!;
+  act(() => onEvidence({ id: 2, serial: 2, phase: "arrival" }));
+  const excerpt = document.querySelector('.demo-excerpt')!;
+  expect(excerpt.querySelector('blockquote')?.textContent).toBe(document.querySelector('.subtitle-demo-detail blockquote')?.textContent);
+  expect(excerpt.querySelector('time')?.textContent).toBe('07:34 – 07:45');
+});

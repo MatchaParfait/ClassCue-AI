@@ -38,6 +38,8 @@ const vertexShader = /* glsl */`
   uniform float uLiveClock;
   uniform float uLiveImmediate;
   uniform float uLiveRibbon;
+  uniform float uUnfold;
+  uniform vec3 uRibbonTint;
   uniform float uAnalysisLayers;
   uniform float uAnalysisScan;
   uniform float uScanTime;
@@ -106,13 +108,10 @@ const vertexShader = /* glsl */`
     corner += vec3(-0.5, -0.18, -0.866025404) * reliefDepth * size * 1.05 * volume;
     float fragmentSeed = fract(sin(dot(tileCenter + seed, vec2(17.13, 51.78))) * 43758.5);
     if (uLiveRibbon > 0.5 && morph < 0.001) {
-      // Keep the glyph's scale and dense stroke layers. Only sparse outer
-      // fragments travel a short distance along the local ribbon tangent.
+      // Move the complete glyph, never detached fragments, along the fabric.
       vec3 tangent = vec3(normal.y * 0.866025404, -normal.x, -normal.y * 0.5);
-      float edge = step(0.28, max(abs(tileCenter.x - 0.5), abs(tileCenter.y - 0.5))) * step(0.35, fragmentSeed);
       float motion = (1.0 - uReduced) * (1.0 - uLiveImmediate);
-      corner += tangent * size * (dissolve * (0.035 + edge * 0.28) - gather * (0.10 + edge * 0.08)) * motion;
-      corner += axis * size * sin(fragmentSeed * 27.0) * max(dissolve, gather) * edge * 0.035 * motion;
+      corner += tangent * size * (dissolve * .24 - gather * .54) * motion;
     } else {
       corner *= 1.0 - disruption * 0.28;
       float radius = disruption * mix(0.55, 0.8, gather);
@@ -184,6 +183,15 @@ const vertexShader = /* glsl */`
       vAlpha = sin(dustPhase * 3.14159265) * sparse * uAnalysisScan * (1.0 - aHit * 0.8) * 0.72;
       vColor = mix(vec3(0.72, 0.83, 0.88), vec3(1.0, 0.83, 0.43), fragmentSeed);
     }
+    if (uLiveRibbon > .5 && uTime < ${TIMES.build.toFixed(1)}) {
+      // A luminous stroke follows the real letter's reveal; no scan cursor
+      // implies ASR is currently reading a particular syllable.
+      float illuminated = (1. - smoothstep(.20, .89, uLiveClock-aLive.x)) * (1.-uReduced) * (1.-uLiveImmediate);
+      float nearness = smoothstep(-18.,-4.,aStair.z);
+      vColor = mix(vec3(.84,.91,1.), vec3(1.,.98,.92), nearness*.43);
+      vColor = mix(vColor, uRibbonTint, illuminated*.80);
+      vAlpha = born * (.62+.38*nearness) * smoothstep(.62,.99,uUnfold);
+    }
     if (uTrailLag > 0.0) vAlpha *= (uTrailLag < 1.0 ? 0.19 : 0.08) * (1.0 - morph);
     vAlpha *= 1.0 - uParticleBlend;
   }
@@ -214,14 +222,17 @@ const fragmentShader = /* glsl */`
   }
 `;
 
-function createGlyphQuad() {
+function createGlyphQuad(compact = false) {
   const quad = new THREE.BufferGeometry();
   const positions = [], uvs = [], centers = [], depths = [];
-  for (let layer = 0; layer < 4; layer++) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+  // The loom shades the whole strip; one front quad suffices per glyph.
+  // Retain a second layer for the lightweight analysis fallback.
+  const cells = compact ? 1 : 4;
+  for (let layer = 0; layer < (compact ? 2 : 4); layer++) for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) {
     for (const [dx, dy] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
-      positions.push((x + dx) / 4 - 0.5, (y + dy) / 4 - 0.5, 0);
-      uvs.push((x + dx) / 4, (y + dy) / 4);
-      centers.push((x + 0.5) / 4, (y + 0.5) / 4);
+      positions.push((x + dx) / cells - 0.5, (y + dy) / cells - 0.5, 0);
+      uvs.push((x + dx) / cells, (y + dy) / cells);
+      centers.push((x + 0.5) / cells, (y + 0.5) / cells);
       depths.push([0, 1, 1 / 3, 2 / 3][layer]);
     }
   }
@@ -334,7 +345,7 @@ export class SubtitleScene {
   async load(data, mappings, focus = null) {
     this.gravityData = data;
     if (this.options.streaming) {
-      if (!this.live) this.live = new LiveSubtitleField(this, vertexShader, fragmentShader, createGlyphQuad());
+      if (!this.live) this.live = new LiveSubtitleField(this, vertexShader, fragmentShader, createGlyphQuad(this.options.asrRibbon));
       this.live.update(data, mappings, focus);
       return;
     }
@@ -531,7 +542,10 @@ export class SubtitleScene {
     this.analysisParticlesActive = Boolean(this.options.analysisLayers && this.analysisScanning && !reduced && !this.degraded && time >= TIMES.build + TIMES.morph);
     for (const { mesh, records } of this.meshes) {
       mesh.visible = time >= TIMES.recognize;
-      mesh.geometry.setDrawRange(0, time < TIMES.build + TIMES.morph ? (this.degraded ? 192 : 384) : this.analysisParticlesActive && !high ? 192 : 96);
+      const count = this.options.asrRibbon && time < TIMES.build ? 6
+        : time < TIMES.build + TIMES.morph ? (this.degraded ? 192 : 384)
+        : this.analysisParticlesActive && !high ? 192 : 96;
+      mesh.geometry.setDrawRange(0, count);
       const uniforms = mesh.material.uniforms;
       uniforms.uTime.value = time;
       uniforms.uMotionTime.value = this.motionTime;

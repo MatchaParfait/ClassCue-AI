@@ -98,3 +98,7 @@ before submitting. Database and encrypted configuration copies go under
 `library/` and `config/`; originals remain as backups. The library ID and
 navigation scope remain stable. Read `application_data.migration` from
 `GET /api/settings/directories` after reconnecting to inspect the result.
+
+## 旧向量检索升级
+
+旧的 /api/semantic 功能已撤下。课程 MCP 关键词／同音检索、字幕原文与回看接口继续使用原路径。GET /api/maintenance/retired-search 查询是否存在旧资源，POST /preview 查看当前课程库的旧派生索引及保留的旧模型／环境路径。POST /clean 只接受检查后的 plan_id、显式确认及 release 操作来移除当前库的已知旧索引。模型、环境和暂存文件不移动也不删除。详见[旧向量检索缓存说明](../docs/retired-vector-search.md)。

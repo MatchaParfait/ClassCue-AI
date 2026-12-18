@@ -25,6 +25,10 @@ def router(provider, jobs, ensure_changes, *, batch=None, setup=None):
             raise HTTPException(403, "ClassCue 插件连接未授权，请检查安装和连接设置")
         if payload.library_id != provider.library_id():
             raise HTTPException(409, "视频库身份已变化，请重新连接")
+        if tool == "search_library" and "semantic_query" in payload.arguments:
+            raise HTTPException(422, "向量检索已退役；请提取关键词后使用 query、queries 或 term_groups，可配合 phonetic_mode")
+        if tool in {"get_semantic_status", "start_semantic_prepare", "start_semantic_setup", "start_semantic_index"}:
+            raise HTTPException(410, "向量检索已退役；请重新连接最新版 ClassCue 插件")
         try:
             service = CourseTools(provider, jobs, ensure_changes=ensure_changes,
                                   origin=str(request.base_url), batch=batch, setup=setup)

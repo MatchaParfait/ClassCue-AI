@@ -1,6 +1,20 @@
 const ease = value => { const x = Math.max(0, Math.min(1, value)); return x * x * (3 - 2 * x); };
 const SVG = 'http://www.w3.org/2000/svg';
 
+// Orbits occupies a small, off-centre aperture. Read its layout on stage
+// updates only, not on animation frames. The incoming analysis canvas can
+// itself have a CSS zoom and translation independent of its WebGL camera.
+function frameIn(canvas, host) {
+  if (!host) return null;
+  const view = host.getBoundingClientRect(), rect = canvas.getBoundingClientRect();
+  if (!view.width || !view.height || !rect.width || !rect.height) return null;
+  return {
+    x: (rect.left - view.left + rect.width / 2) / view.width,
+    y: (rect.top - view.top + rect.height / 2) / view.height,
+    width: rect.width / view.width, height: rect.height / view.height,
+  };
+}
+
 // One frozen ASR frame and a short SVG trace; never a second WebGL loop.
 export class StageHandoff {
   constructor(canvas, { high = false, variant = 'gravity', seen = false } = {}) {
@@ -11,6 +25,9 @@ export class StageHandoff {
 
   observe(snapshot, presentedPhase, capture) {
     if (snapshot.reduced || document.hidden || !['analyzing', 'paused'].includes(snapshot.phase)) this.finish();
+    if (snapshot.phase === 'transcribing' && !this.seen && this.high && !document.hidden && !snapshot.reduced) {
+      this.source = frameIn(this.canvas, this.canvas.closest('.task-space-body, .subtitle-demo-scene'));
+    }
     if (snapshot.phase !== 'analyzing' || this.seen) return;
     this.seen = true;
     if (snapshot.reduced || document.hidden || presentedPhase !== 'transcribing' || !this.canvas.parentElement) return;
@@ -30,7 +47,21 @@ export class StageHandoff {
       overlay.className = 'subtitle-stage-handoff'; overlay.setAttribute('aria-hidden', 'true');
       Object.assign(overlay.style, { position: 'absolute', inset: '0', pointerEvents: 'none', overflow: 'hidden' });
       const still = document.createElement('div');
-      Object.assign(still.style, { position: 'absolute', inset: '0', backgroundImage: `url("${copy.toDataURL('image/png')}")`, backgroundSize: '100% 100%' });
+      Object.assign(still.style, { position: 'absolute', inset: '0', background: '#101112' });
+      const photo = document.createElement('div');
+      Object.assign(photo.style, { position: 'absolute', inset: '0', backgroundImage: `url("${copy.toDataURL('image/png')}")`, backgroundSize: '100% 100%' });
+      const start = this.source;
+      if (start) {
+        this.destination = frameIn(this.canvas, this.canvas.parentElement);
+        Object.assign(photo.style, {
+          left: start.x * 100 + '%', top: start.y * 100 + '%',
+          width: start.width * 100 + '%', height: start.height * 100 + '%',
+          transform: 'translate(-50%, -50%)',
+          maskImage: 'radial-gradient(ellipse 50% 50% at center,#000 75%,transparent 100%)',
+        });
+        this.photo = photo;
+      }
+      still.append(photo);
       overlay.append(still);
       if (this.high) {
         const glow = document.createElement('div');
@@ -71,15 +102,25 @@ export class StageHandoff {
     const reveal = this.high ? ease((p - .15) / .85) : ease(p);
     this.still.style.opacity = String(1 - reveal);
     if (this.trace) {
-      const turn = ease((p - .08) / .57), end = anchor ?? { x: .5, y: .52, radius: .12 };
+      const turn = ease((p - .04) / .68);
+      const start = this.source ?? { x: .5, y: .52, width: .67, height: .5 };
+      const view = this.destination;
+      const end = anchor && view ? {
+        x: view.x + (anchor.x - .5) * view.width, y: view.y + (anchor.y - .5) * view.height,
+        radius: anchor.radius * view.width,
+      } : anchor ?? { x: .5, y: .52, radius: .12 };
+      const dx = (end.x - start.x) * turn, dy = (end.y - start.y) * turn;
+      if (this.photo) {
+        this.photo.style.transform = `translate(${dx / start.width * 100 - 50}%, ${dy / start.height * 100 - 50}%) scale(${1 - .32 * turn})`;
+      }
       if (this.glow) {
         const scale = 1 - turn * .65;
         this.glow.style.transform = `translate(${(end.x - .5) * 100 * turn}%, ${(end.y - .78) * 100 * turn}%) scale(${scale})`;
         this.glow.style.opacity = String(ease(p / .18) * (1 - ease((p - .38) / .62)));
       }
-      const x = 500 + (end.x * 1000 - 500) * turn, y = 520 + (end.y * 1000 - 520) * turn;
-      const rx = 235 + (end.radius * 1000 - 235) * turn;
-      const ry = 150 + (end.radius * 650 - 150) * turn;
+      const x = (start.x + dx) * 1000, y = (start.y + dy) * 1000;
+      const rx = start.width * 350 * (1 - turn) + end.radius * 1000 * turn;
+      const ry = start.height * 300 * (1 - turn) + end.radius * 650 * turn;
       const points = [];
       for (let i = 0; i <= 96; i++) {
         const t = i / 96 * Math.PI * 2;
@@ -96,7 +137,7 @@ export class StageHandoff {
   }
 
   finish() {
-    this.overlay?.remove(); this.overlay = this.still = this.trace = this.glow = null; this.active = false;
+    this.overlay?.remove(); this.overlay = this.still = this.photo = this.trace = this.glow = this.destination = null; this.active = false;
     this.canvas.dataset.stageTransition = 'idle';
   }
   dispose() { this.finish(); }

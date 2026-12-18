@@ -118,22 +118,9 @@ def plan_migration(project: Path, store, values: dict) -> dict:
         settings["media_storage_root"] = str(media)
     if values.get("delete_source_after_import") is not None:
         settings["delete_source_after_import"] = values["delete_source_after_import"]
-    selection = assets / ".runtime" / "semantic-search-selection.json"
-    selection_source = selection
-    legacy_selection = assets / ".runtime" / "semantic-search" / "ready.json"
-    for candidate in ((selection, legacy_selection) if assets != new_assets else (selection,)):
-        try:
-            saved = json.loads(_safe(candidate).read_text(encoding="utf-8"))
-            if isinstance(saved, dict) and saved.get("device") in {"cpu", "cuda"}:
-                selection_source = candidate
-                break
-        except (OSError, ValueError):
-            continue
     pairs = [
         ("临时音频与转写缓存", audio, new_audio),
         ("模型权重", assets / "models" / "asr", new_assets / "models" / "asr"),
-        ("检索模型权重", assets / "models" / "embeddings", new_assets / "models" / "embeddings"),
-        ("检索设备选择", selection_source, new_assets / ".runtime" / selection.name),
         ("环境下载缓存", assets / ".runtime" / "cache", new_assets / ".runtime" / "cache"),
         ("视频库", videos, new_videos),
         ("PPT 截图", slides, media / "slides" if media is not None else slides),
@@ -142,6 +129,8 @@ def plan_migration(project: Path, store, values: dict) -> dict:
                  project / "data" / "storage_migration.json", project / ".git",
                  project / "frontend", project / "scripts", project / ".venv"]
     for base in {assets, new_assets, project}:
+        # Leave old embedding files where they are for the optional retirement flow.
+        protected.append(base / "models" / "embeddings")
         protected.extend(base / ".runtime" / name for name in (
             "qwen-asr", "firered-asr2", "paraformer-cpu", "paraformer-gpu",
             "dolphin-cpu", "dolphin-gpu", "fun-asr-nano-cpu", "fun-asr-nano-gpu",
@@ -152,9 +141,7 @@ def plan_migration(project: Path, store, values: dict) -> dict:
     for label, source, target in pairs:
         for path in (source, target):
             _safe(path)
-            legacy_source = label == "检索设备选择" and path == source == legacy_selection
-            if any(_overlaps(path, item) for item in protected
-                   if not (legacy_source and item == legacy_selection.parent)):
+            if any(_overlaps(path, item) for item in protected):
                 raise ValueError("迁移目录不能包含数据库、配置或应用程序文件")
             if _overlaps(path, new_logs):
                 raise ValueError("日志目录必须与视频、缓存及模型目录分开")
@@ -184,9 +171,6 @@ def plan_migration(project: Path, store, values: dict) -> dict:
                 raise ValueError(f"目标位置已有同名目录：{destination}")
             entries.append(dict(source=str(path), target=str(destination), size=info[0],
                                 identity=info, source_root=str(source), target_root=str(target)))
-            if label == "检索设备选择" and source == legacy_selection:
-                # Only its device is used at the new selection path; the old venv stays intact.
-                entries[-1]["retain_source"] = True
         sections.append(dict(label=label, source=str(source), target=str(target),
                              files=len(entries) - start, bytes=sum(e["size"] for e in entries[start:])))
     mapping = {entry["source"]: entry["target"] for entry in entries}
@@ -216,6 +200,8 @@ def plan_migration(project: Path, store, values: dict) -> dict:
     if assets != new_assets:
         settings["migration_requires_restart"] = True
         warnings.append(f"模型权重和下载缓存会迁移；旧运行环境保留在 {assets / '.runtime'}。重启后在模型页按需重新准备运行环境。")
+    if assets != new_assets and (assets / "models" / "embeddings").is_dir():
+        warnings.append("退役的向量检索模型保留在旧模型根目录；更换前可在当前存储设置中检查路径，新版不会移动或删除这些文件。")
     if asr_storage.log_directory(project) != new_logs:
         warnings.append("历史日志保留在原目录；新日志目录重启后生效。")
     if videos != new_videos and any(not Path(row["video_path"]).absolute().is_relative_to(videos)

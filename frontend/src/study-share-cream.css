@@ -1,0 +1,261 @@
+/* The share modal is a body-level portal, not a child of .library-page.
+   Opt into the cream theme only for this feature. Keep square + native states. */
+.study-share-purpose, .study-share-stages { display: none; }
+
+:root[data-ui-theme="character"][data-trial="cream"] {
+  .study-share-backdrop {
+    --share-rim: #fffef2;
+    --share-ink: var(--character-ink);
+    --share-glass: linear-gradient(140deg, #ffffffb8 0%, #ffffff1c 44%, #ffffff50), #c5e8ae9c;
+    background: radial-gradient(ellipse at 50% 40%, #473d172c, #292d1b58);
+    align-items: center;
+    padding: 12px;
+  }
+  .study-share-dialog {
+    --share-pad: clamp(14px, 3vw, 26px);
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    width: min(620px, calc(100vw - 24px));
+    max-height: min(830px, calc(100vh - 24px));
+    max-height: min(830px, calc(100dvh - 24px));
+    padding: 0;
+    border: 1px solid var(--share-rim);
+    border-radius: 30px;
+    background: linear-gradient(152deg, #fffdf4 20%, #fffdf7 68%, #faf5e4);
+    box-shadow: 0 22px 66px #3b321f40, 0 3px 12px #493d281e;
+    color: var(--share-ink);
+  }
+  .study-share-heading {
+    position: relative;
+    gap: 13px;
+    padding: 17px var(--share-pad) 14px;
+    isolation: isolate;
+    border-bottom: 1px solid #eacf5bee;
+    background:
+      linear-gradient(122deg, #ffffe8bb, transparent 53%),
+      radial-gradient(ellipse at 80% 3%, #ffffff79, transparent 52%),
+      linear-gradient(110deg, #fff4a9, var(--ui-primary) 68%, #ffe56c);
+  }
+  .study-share-heading::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    z-index: -1;
+    inset: 0 58px 0 auto;
+    width: 174px;
+    background: center / contain no-repeat url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22170%22%20height%3D%2268%22%20viewBox%3D%220%200%20170%2068%22%3E%3Cpath%20d%3D%22M0%2051C29%2060%2052%2034%2076%2036c19%202%2024%2013%2041%204%2010-5%2017-12%2024-24%22%20fill%3D%22none%22%20stroke%3D%22%23ad8b34%22%20stroke-opacity%3D%22.58%22%20stroke-dasharray%3D%223.5%204.6%22%20stroke-linecap%3D%22round%22%2F%3E%3Cg%20transform%3D%22rotate(-12%20106%2027)%22%3E%3Cpath%20d%3D%22M92%2012h28a4%204%200%200%201%204%204v20a4%204%200%200%201-4%204H92a4%204%200%200%201-4-4V16a4%204%200%200%201%204-4Z%22%20fill%3D%22%23fffdf4%22%20fill-opacity%3D%22.64%22%20stroke%3D%22%23fffdf4%22%20stroke-width%3D%221.4%22%2F%3E%3Cpath%20d%3D%22m91%2016%2015%2011%2015-11%22%20fill%3D%22none%22%20stroke%3D%22%2386b46d%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23fffdf1%22%3E%3Cpath%20d%3D%22M68%2010c0%205%204%208%208%208-4%200-8%203-8%208%200-5-4-8-8-8%204%200%208-3%208-8Z%22%2F%3E%3Cpath%20d%3D%22M146%2034c0%204%203%207%207%207-4%200-7%203-7%207%200-4-3-7-7-7%204%200%207-3%207-7Z%22%2F%3E%3Ccircle%20cx%3D%22154%22%20cy%3D%2210%22%20r%3D%222.1%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+  }
+  .study-share-heading > svg {
+    box-sizing: border-box;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    color: #285c35;
+    border: 1px solid #fffdf3;
+    border-radius: 15px;
+    background: linear-gradient(140deg, #ffffffde, #fff9d348);
+  }
+  .study-share-heading h2 {
+    font-size: clamp(19px, 4.6vw, 25px);
+    line-height: 1.22;
+    letter-spacing: -.035em;
+    font-weight: 780;
+  }
+  .study-share-heading .icon-button {
+    width: 39px;
+    min-width: 39px;
+    height: 39px;
+    border-radius: 50%;
+    border: 1px solid #fffef0d9;
+    background: #fffdf373;
+  }
+  .study-share-purpose {
+    display: block;
+    padding: 15px var(--share-pad) 4px;
+    margin: 0;
+    color: #40533a;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .study-share-stages {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 8px var(--share-pad) 11px;
+    padding: 0;
+    list-style: none;
+  }
+  .study-share-stages li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid #eae5cb;
+    border-radius: 12px;
+    background: #f9f6e9cf;
+    color: #53634b;
+    font-size: 12px;
+    font-weight: 570;
+  }
+  .study-share-stages [aria-current="step"] {
+    color: #1d4828;
+    background: #e8f4db;
+    border-color: #b1ce9a;
+  }
+  .study-share-stages span {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: #fffdf4f0;
+    border: 1px solid #f1ead5;
+    color: var(--share-ink);
+    font-weight: 710;
+  }
+  .study-share-stages [aria-current="step"] span {
+    background: #fee865bc;
+    border-color: #ffec9399;
+  }
+  .study-share-file {
+    gap: 12px;
+    margin: 0 var(--share-pad) 12px;
+    padding: 10px 12px;
+    border: 1px solid #e5dab0;
+    border-radius: 18px;
+    background: linear-gradient(120deg, #fff7d88f, #fffdf6de 74%);
+  }
+  .study-share-file > span {
+    min-width: 0;
+    color: var(--share-ink);
+    font-size: 13px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .study-share-file .secondary-button, .study-share-actions > button {
+    min-height: 40px;
+    border-radius: 999px;
+    border-color: #d9dfc7;
+    background: #fffdf4ec;
+    color: var(--share-ink);
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .study-share-file .secondary-button:enabled {
+    background: var(--share-glass);
+    color: #163d24;
+    border-color: #9fc28e;
+  }
+  .study-share-preview {
+    margin: 0 var(--share-pad) 12px;
+    padding: 13px;
+    border: 1px solid #e2dfbc;
+    border-radius: 20px;
+    background: linear-gradient(135deg, #fffdf3, #f8f9e7b8);
+  }
+  .study-share-target { gap: 10px; margin-bottom: 12px; }
+  .study-share-target > svg {
+    box-sizing: border-box;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    padding: 8px;
+    border: 1px solid #b5d3a2;
+    border-radius: 13px;
+    background: var(--share-glass);
+    color: #285c35;
+  }
+  .study-share-target > div > span:first-child { color: #285c35; font-weight: 650; }
+  .study-share-target strong { font-size: 18px; line-height: 1.27; }
+  .study-share-duration {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    border: 1px solid #e3dfc2;
+    border-radius: 999px;
+    background: #fffdf4ed;
+    color: #465645;
+    font-weight: 650;
+  }
+  .study-share-counts { gap: 6px; margin-bottom: 10px; }
+  .study-share-counts > div {
+    padding: 9px 10px;
+    border: 1px solid #e8dec0;
+    border-radius: 13px;
+    background: #fffdf4e3;
+  }
+  .study-share-counts > div:nth-child(2) { background: #ffef9aa1; border-color: #ebd56f; }
+  .study-share-counts > div:nth-child(3) { background: #e8f4dba8; border-color: #c0d9ae; }
+  .study-share-counts dt { color: #41533c; font-weight: 570; }
+  .study-share-counts dd { margin-top: 3px; font-size: 18px; font-weight: 720; }
+  .study-share-modes { gap: 5px; }
+  .study-share-modes li {
+    padding: 3px 7px;
+    border: 1px solid #dce6cf;
+    border-radius: 999px;
+    background: #f3f8ec;
+    color: #285c35;
+  }
+  .study-share-modes svg { color: #477c47; }
+  .study-share-progress, .study-share-block, .study-share-matched {
+    margin: 0 var(--share-pad) 12px;
+    padding: 9px 11px;
+    border: 1px solid #d1e2c5;
+    border-radius: 13px;
+    background: #edf6e6;
+    color: #285c35;
+  }
+  .study-share-block {
+    border-color: #edc7b0;
+    background: #fff4eb;
+    color: #8b311e;
+  }
+  .study-share-preview :is(.study-share-block, .study-share-matched) { margin: 9px 0 0; }
+  .study-share-actions {
+    margin: 0;
+    padding: 12px var(--share-pad) 15px;
+    border-top-color: #e9dfbe;
+    background: linear-gradient(106deg, #fbf7e7, #fffdf4);
+  }
+  .study-share-actions .primary-button:enabled {
+    border-color: #9ac08a;
+    background: var(--share-glass);
+    color: #153d24;
+    box-shadow: inset 0 1px 0 #ffffff9c;
+  }
+  .study-share-actions button:disabled {
+    border-color: #e1ddc7;
+    background: #f3f0e3;
+    color: #636758;
+    opacity: .8;
+    cursor: not-allowed;
+  }
+  .study-share-export-action:enabled:hover { color: #285c35; }
+  .share-menu-feedback { color: #285c35; }
+  .share-menu-feedback.field-error { color: #8b311e; }
+  @media (hover: hover) and (pointer: fine) {
+    :is(.study-share-file, .study-share-actions) button:enabled:hover {
+      border-color: #7aa469;
+      background: #e8f4db;
+      color: #1d4828;
+    }
+  }
+  .study-share-dialog button:focus-visible { outline: 2px solid #285c35; outline-offset: 2px; }
+  @media (max-width: 425px) {
+    .study-share-heading { padding-block: 13px; }
+    .study-share-heading > svg { flex-basis: 38px; width: 38px; height: 38px; padding: 8px; }
+    .study-share-heading h2 { letter-spacing: 0; }
+    .study-share-heading::after { display: none; }
+    .study-share-preview { padding: 10px; }
+    .study-share-counts > div { padding-inline: 8px; }
+  }
+  @media (forced-colors: active) {
+    .study-share-dialog, .study-share-heading, .study-share-stages li,
+    .study-share-file, .study-share-preview, .study-share-counts > div {
+      border-color: CanvasText;
+    }
+    .study-share-stages [aria-current="step"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  }
+}

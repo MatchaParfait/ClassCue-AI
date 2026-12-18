@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { Download, FileInput, LoaderCircle } from "lucide-react";
 import { downloadStudyShare } from "../api/client";
 import type { Video } from "../types";
+import "../study-share-cream.css";
 
 const StudyShareDialog = lazy(() => import("./StudyShareDialog").then(module => ({ default: module.StudyShareDialog })));
 
@@ -33,7 +34,7 @@ export function StudyShareExportMenuItem({ video, blockReason }: { video: Video;
     finally { submitting.current = false; setBusy(false); }
   };
   return <>
-    <button type="button" role="menuitem" data-menu-keep-open
+    <button className="study-share-export-action" type="button" role="menuitem" data-menu-keep-open
       disabled={busy || video.status !== "review_ready" || Boolean(blockReason)}
       title={blockReason || (video.status !== "review_ready" ? "视频处理完成后可导出" : "导出字幕和考点")}
       onClick={() => void exportFile()}>

@@ -8,6 +8,7 @@ import { useModalFocus } from "../hooks/useModalFocus";
 import { AnimatedOverlay, AnimatedPopup } from "./Motion";
 import { DeviceStudySyncTask } from "./DeviceStudySync";
 import "../device-transfers.css";
+import "../device-transfer-cream.css";
 
 const stateLabels: Record<string, string> = {
   preparing: "正在准备", awaiting_confirmation: "等待接收确认", sending: "正在发送", paused: "已暂停",
@@ -154,15 +155,18 @@ export default function DeviceTransferDialog({ libraryId, selection, returnFocus
             const terminal = ["completed", "partial", "cancelled", "failed"].includes(task.state);
             const progress = Math.min(100, task.transferred_bytes / Math.max(1, task.total_bytes) * 100);
             const failedCount = task.results.filter(result => result.state === "failed").length;
-            return <article className="device-task" key={task.id}>
+            const displayState = task.state === "completed" && failedCount ? "partial" : task.state;
+            return <article className="device-task" key={task.id} data-transfer-state={displayState}>
               <div className="device-task-heading"><div><ArrowUpFromLine size={16} />
-                <strong>{task.title}</strong></div><span>{task.state === "completed" && failedCount ? "部分完成" : stateLabels[task.state] ?? task.state}</span></div>
+                <strong>{task.title}</strong></div><span>{stateLabels[displayState] ?? displayState}</span></div>
               <p className="device-task-meta">{task.peer_name} · {task.video_count} 个视频 · {terminal
                 ? `已传送 ${bytes(task.transferred_bytes)} 视频`
                 : `${bytes(task.transferred_bytes)} / ${bytes(task.total_bytes)}`}</p>
               {!terminal && <progress max={100} value={progress} aria-label={`${task.title}传输进度`} />}
               {task.error && <p className="device-note">{task.error}</p>}
-              {!!task.results.length && <details className="device-results"><summary>{task.results.length} 项结果{failedCount ? ` · ${failedCount} 项失败` : ""}</summary>
+              {!!task.results.length && <details className="device-results">
+                {/* Register the native disclosure with useModalFocus, including when it is the last control. */}
+                <summary tabIndex={0}>{task.results.length} 项结果{failedCount ? ` · ${failedCount} 项失败` : ""}</summary>
                 {task.results.map(result => <p key={result.id} className={result.state === "failed" ? "field-error" : ""}>
                   {result.state === "failed" ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}{result.name}：{result.message}
                 </p>)}</details>}

@@ -196,7 +196,7 @@ export function SlideSettings({ active, onJob }: {
           {gpuDetail && <p className="settings-hint">{gpuDetail}</p>}
           {resources.data?.exclusive_bytes !== undefined
             ? <p className="settings-hint">独占 {bytes(resources.data.exclusive_bytes)} · 共享 {bytes(resources.data.shared_bytes)} · 可释放 {bytes(resources.data.reclaimable_bytes)}</p>
-            : <p className="settings-hint">与已准备的 ASR 和 RAG 共用兼容的 PyTorch。</p>}
+            : <p className="settings-hint">与已准备的 ASR 共用兼容的 PyTorch。</p>}
         </div></div>
         <span className="ppt-resource-size" aria-label="PPT GPU 环境占用">{bytes(resources.data?.runtime_size_bytes)}</span>
         <div className="ppt-resource-actions">

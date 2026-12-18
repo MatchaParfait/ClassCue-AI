@@ -25,8 +25,19 @@ Pop-Location
 后端修改用 `python -m pytest` 指定相关测试，前端修改用 `npm --prefix frontend test -- <测试文件>`
 运行相关用例。涉及构建配置、共享依赖或跨模块行为时，按影响扩大验证范围。
 
-PR 合并前须通过 GitHub Actions 的必需检查。需要在本机重现整套后端测试、
-前端测试和生产构建时，可运行 `node tests/run_validation.cjs --full`。
+PR 合并前须通过 GitHub Actions 的必需检查。开发分支由 PR 触发 CI，
+不另跑一次推送检查。推送到 `main` 和 `product`、以及面向 `product` 的
+PR 始终跑全量。面向 `main` 的 PR 若仅新增或修改 `CONTRIBUTING.md`
+或 `docs/engineering/` 的普通 Markdown 文件，且没有改动发行包内的文件，
+可走只跑仓库卫生检查的文档快路径。根 README、删除、改名、混合改动和
+无法可靠判定的变更仍跑全量。
+
+全量 CI 按测试文件把后端 pytest 分配给多台 Windows Runner。`test` 检查要求所有分组通过，并核对
+每个收集到的测试用例恰好分配一次。排查分组不均时，可用 Windows 全量
+pytest 的 JUnit 报告更新 `tests/ci_shards.py` 中的文件耗时。
+
+需要在本机重现整套后端测试、前端测试和生产构建时，可运行
+`node tests/run_validation.cjs --full`。
 如果使用独立测试环境，先将 `CLASSROOM_TEST_PYTHON` 设为该环境的解释器。
 
 运行时依赖在 `pyproject.toml` 中声明。依赖发生变化时，请运行 `uv lock` 并提交

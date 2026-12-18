@@ -1,0 +1,21 @@
+.mascot-style-settings .settings-section-heading { justify-content: flex-start; align-items: center; gap: 12px; }
+:root[data-ui-theme="character"] .mascot-style-settings .settings-section-heading > svg {
+  flex: none; width: 39px; height: 39px; padding: 9px; border-radius: 14px;
+  background: var(--sg-yellow, var(--ui-primary)); color: var(--character-ink);
+}
+.mascot-style-settings fieldset { min-width: 0; padding: 0; margin: 12px 0 8px; border: 0; }
+.mascot-style-settings legend { padding: 0 0 8px; color: var(--ui-text); font-weight: 650; }
+.mascot-style-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.mascot-style-options label {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 14px;
+  border: 1px solid var(--ui-border); border-radius: var(--ui-radius, 12px);
+  background: var(--ui-surface-soft); color: var(--ui-text); cursor: pointer;
+}
+.mascot-style-options label:has(:checked) { border-color: var(--ui-accent-strong); background: var(--ui-accent-soft); }
+.mascot-style-options label:has(:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
+.mascot-style-options input { margin: 0; accent-color: var(--ui-accent-strong); }
+.mascot-style-options small { color: var(--ui-muted); }
+@media (forced-colors: active) {
+  .mascot-style-options label:has(:checked) { border-color: Highlight; }
+  .mascot-style-options label:has(:focus-visible) { outline-color: Highlight; }
+}

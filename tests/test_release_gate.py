@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 import json
 from pathlib import Path
 import subprocess
@@ -14,13 +15,11 @@ from scripts.release_gate import verify_candidate
 from scripts.windows_setup import setup_name
 
 
-@pytest.fixture
-def candidate(tmp_path, monkeypatch):
+def build_candidate(tmp_path):
     root = tmp_path / "source"
     root.mkdir()
     key = Ed25519PrivateKey.generate()
     private = base64.b64encode(key.private_bytes_raw()).decode()
-    monkeypatch.setenv("RELEASE_SIGNING_KEY", private)
     write_json(root / "release_config.json", {
         "repository": "owner/project",
         "public_key": base64.b64encode(key.public_key().public_bytes_raw()).decode(),
@@ -55,7 +54,9 @@ def candidate(tmp_path, monkeypatch):
     tag = "v" + VERSION
     git("tag", tag)
     directory = tmp_path / "dist"
-    package = build(root, directory, tag=tag)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("RELEASE_SIGNING_KEY", private)
+        package = build(root, directory, tag=tag)
     installer = directory / setup_name(VERSION)
     installer.write_bytes(b"reviewed installer")
     commit = git("rev-parse", "HEAD")
@@ -67,6 +68,23 @@ def candidate(tmp_path, monkeypatch):
     return root, directory, options, private
 
 
+@pytest.fixture(scope="module")
+def shared_candidate(tmp_path_factory):
+    return build_candidate(tmp_path_factory.mktemp("reviewed_release"))
+
+
+@pytest.fixture
+def candidate(shared_candidate):
+    # Metadata checks change only their own options. File changes use a separate fixture.
+    root, directory, options, private = shared_candidate
+    return root, directory, deepcopy(options), private
+
+
+@pytest.fixture
+def mutable_candidate(tmp_path):
+    return build_candidate(tmp_path)
+
+
 def test_reviewed_draft_and_idempotent_public_retry_pass(candidate):
     root, directory, options, _ = candidate
     assert verify_candidate(root, directory, **options)["commit"] == options["commit"]
@@ -74,8 +92,8 @@ def test_reviewed_draft_and_idempotent_public_retry_pass(candidate):
     assert verify_candidate(root, directory, **options)["sha256"] == options["checksum"]
 
 
-def test_setup_must_match_the_reviewed_bytes(candidate):
-    root, directory, options, _ = candidate
+def test_setup_must_match_the_reviewed_bytes(mutable_candidate):
+    root, directory, options, _ = mutable_candidate
     (directory / setup_name(VERSION)).write_bytes(b"different installer")
     with pytest.raises(ValueError, match="Setup.exe does not match"):
         verify_candidate(root, directory, **options)
@@ -104,8 +122,8 @@ def test_wrong_draft_metadata_is_rejected(candidate, field, value):
         verify_candidate(root, directory, **options)
 
 
-def test_even_validly_signed_descriptor_cannot_change_download_identity(candidate):
-    root, directory, options, private = candidate
+def test_even_validly_signed_descriptor_cannot_change_download_identity(mutable_candidate):
+    root, directory, options, private = mutable_candidate
     path = directory / "app-release.json"
     value = json.loads(path.read_text(encoding="utf-8"))["payload"]
     value["release"]["url"] = "https://untrusted.example/package.zip"
@@ -114,8 +132,8 @@ def test_even_validly_signed_descriptor_cannot_change_download_identity(candidat
         verify_candidate(root, directory, **options)
 
 
-def test_packaged_source_must_match_the_reviewed_checkout(candidate):
-    root, directory, options, _ = candidate
+def test_packaged_source_must_match_the_reviewed_checkout(mutable_candidate):
+    root, directory, options, _ = mutable_candidate
     (root / "classcue/updates/center.py").write_text("# different source", encoding="utf-8")
     with pytest.raises(ValueError, match="source differs"):
         verify_candidate(root, directory, **options)

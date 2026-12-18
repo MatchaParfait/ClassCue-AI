@@ -1,0 +1,7 @@
+-- ClassCue v0.3.x original vector-index schema; not an upgrade migration.
+CREATE TABLE semantic_videos (video_id INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,source_version TEXT NOT NULL,model_version TEXT NOT NULL,chunk_count INTEGER NOT NULL,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE semantic_chunks (id INTEGER PRIMARY KEY,video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,ordinal INTEGER NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,text TEXT NOT NULL,references_json TEXT NOT NULL,vector BLOB NOT NULL,UNIQUE(video_id,ordinal));
+CREATE TRIGGER semantic_subtitle_insert AFTER INSERT ON video_transcript_segments BEGIN DELETE FROM semantic_chunks WHERE video_id=new.video_id;DELETE FROM semantic_videos WHERE video_id=new.video_id; END;
+CREATE TRIGGER semantic_subtitle_delete AFTER DELETE ON video_transcript_segments BEGIN DELETE FROM semantic_chunks WHERE video_id=old.video_id;DELETE FROM semantic_videos WHERE video_id=old.video_id; END;
+CREATE TRIGGER semantic_subtitle_update AFTER UPDATE OF text,start_ms,end_ms,segment_id ON video_transcript_segments BEGIN DELETE FROM semantic_chunks WHERE video_id=old.video_id;DELETE FROM semantic_videos WHERE video_id=old.video_id; END;
+CREATE TRIGGER semantic_subtitle_reassign AFTER UPDATE OF video_id ON video_transcript_segments BEGIN DELETE FROM semantic_chunks WHERE video_id IN (old.video_id,new.video_id);DELETE FROM semantic_videos WHERE video_id IN (old.video_id,new.video_id); END;

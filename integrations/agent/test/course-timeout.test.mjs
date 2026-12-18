@@ -8,12 +8,10 @@ import { callCourseTool } from "../course-tools.mjs";
 const realTimeout = globalThis.setTimeout;
 const pause = ms => new Promise(resolve => realTimeout(resolve, ms));
 
-for (const [name, args, semantic, expires] of [
-  ["search_library", { semantic_query: "操作能否依次执行" }, true],
-  ["search_library", { query: "事务", semantic_query: "操作能否依次执行" }, true],
-  ["search_library", { semantic_query: "操作能否依次执行" }, true, true],
+for (const [name, args, expires] of [
   ["search_library", { query: "事务" }, false],
-  ["list_courses", {}, false],
+  ["search_library", { query: "事务" }, true],
+  ["list_courses", {}, true],
 ]) {
   test(`${name} ${JSON.stringify(args)} ${expires ? "expires" : "preserves its deadline"}`,
     { timeout: 10000 }, async t => {
@@ -50,10 +48,10 @@ process.stdin.once("end", () => {
           await pause(10);
         }
       }
-      t.mock.timers.tick(expires ? 210001 : 150001);
+      t.mock.timers.tick(expires ? 110001 : 100000);
       await writeFile(release, "");
       const result = await pending;
-      if (semantic && !expires) assert.deepEqual(result.value, { completed: true });
+      if (!expires) assert.deepEqual(result.value, { completed: true });
       else assert.match(result.error, /本地工具调用超时/);
     });
 }
