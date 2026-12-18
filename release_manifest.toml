@@ -274,6 +274,7 @@ files = [
     "assets/gtcrn/gtcrn_simple.onnx",
     "docs/dolphin_upstream_LICENSE.txt",
     "docs/dsh_bili_humanism_LICENSE.txt",
+    "docs/retired-vector-search.md",
     "prompts/exam_lab/custom_protocol.md",
     "prompts/exam_lab/evidence_repair.md",
     "prompts/exam_lab/examples.json",

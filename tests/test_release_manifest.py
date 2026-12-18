@@ -1,12 +1,16 @@
 import ast
+import base64
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tomllib
+from zipfile import ZipFile
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
-from scripts.release import source_files
+from scripts.release import build, source_files
 from classcue.updates.security import managed_name
 
 
@@ -134,6 +138,7 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
             if path.is_file()} <= files
     assert {name for name in files if name.startswith("docs/")} == {
         "docs/dolphin_upstream_LICENSE.txt", "docs/dsh_bili_humanism_LICENSE.txt",
+        "docs/retired-vector-search.md",
     }
     assert not any(name.startswith(("tests/", "experiments/", ".github/")) for name in files)
     assert not {f"scripts/{name}" for name in source_only_scripts} & files
@@ -168,3 +173,32 @@ def test_application_manifest_is_accepted_by_update_path_validation():
     assert not any(path.startswith(("integrations/codex-desktop/", "integrations/dsh-desktop/")) for path in files)
     for name in files:
         assert managed_name(name) == name
+
+
+def test_packaged_readme_retired_search_guide_link_resolves(tmp_path, monkeypatch):
+    root = tmp_path / "source"
+    # Use the production source list and README, not a fixture link or manifest.
+    for name in source_files(ROOT, include_untracked=True) | {"release_manifest.toml"}:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
+
+    # Build an isolated test ZIP using a disposable signing identity.
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv("RELEASE_SIGNING_KEY", base64.b64encode(key.private_bytes_raw()).decode("ascii"))
+    config_path = root / "release_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["public_key"] = base64.b64encode(key.public_key().public_bytes_raw()).decode("ascii")
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    subprocess.run(["git", "add", "--force", "--", "."], cwd=root, check=True)
+    frontend = root / "frontend/dist"
+    frontend.mkdir(parents=True)
+    (frontend / "index.html").write_text("<h1>Fixture</h1>", encoding="utf-8")
+
+    guide = "docs/retired-vector-search.md"
+    with ZipFile(build(root, tmp_path / "dist")) as archive:
+        readme = archive.read("README.md").decode("utf-8")
+        assert f"]({guide})" in readme
+        assert guide in archive.namelist(), f"Packaged README links to missing {guide}"
+        assert archive.read(guide) == (ROOT / guide).read_bytes()
