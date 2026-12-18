@@ -140,7 +140,7 @@ jobs:
   # 独立 Agent MCP：重建并比对随源码分发的产物，再运行语法检查和 Node 测试。
   agent-mcp:
     needs: classify
-    if: ${ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -163,7 +163,7 @@ jobs:
 
   bilibili-plugin:
     needs: classify
-    if: ${ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -189,7 +189,7 @@ jobs:
   # 前端：运行 jsdom 环境中的测试；构建时先检查 TypeScript，再由 Vite 打包。
   frontend:
     needs: classify
-    if: ${ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }
+    if: ${{ !cancelled() && (needs.classify.result != 'success' || needs.classify.outputs.docs_only != 'true') }}
     runs-on: windows-latest
     defaults:
       run:
