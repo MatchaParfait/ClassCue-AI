@@ -77,7 +77,7 @@ export function UpdateSettings({ active, onLegacyStorage }: { active: boolean; o
       {data.install?.message && <p className="settings-hint">{data.install.message}</p>}
       {data.install?.status === "completed" && legacyStorage.data?.available && onLegacyStorage &&
         <p className="settings-hint">旧课程检索缓存仍在原处。
-          <button type="button" className="text-button" onClick={onLegacyStorage}>查看可清理的资源</button></p>}
+          <button type="button" className="text-button" onClick={onLegacyStorage}>查看旧检索缓存</button></p>}
 
       <p className="settings-hint update-license">MIT License · 更新检查仅访问公开 GitHub 发行源，不上传视频、字幕或密钥。</p>
     </>}

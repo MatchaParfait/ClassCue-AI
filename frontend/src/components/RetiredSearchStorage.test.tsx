@@ -3,27 +3,35 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { request } from "../api/client";
 import { RetiredSearchStorage } from "./RetiredSearchStorage";
 
-vi.mock("../api/client", () => ({ request: vi.fn() }));
-
-const plan = { plan_id: "verified-plan", model: { state: "owned", path: "/legacy/embedding",
-  files: ["config.json", "model.safetensors"], bytes: 2000 },
+const fixturePlan = { plan_id: "verified-plan", model: { state: "skipped", path: "/legacy/embedding",
+  reason: "旧模型保留" },
 index: { state: "owned", path: "/library/project.db", chunks: 2, payload_bytes: 5000 },
 skipped: [{ path: "/runtime/shared", reason: "共享运行环境保留" }] };
 
 let host: HTMLDivElement, root: Root, client: QueryClient;
+let requests: Request[], plan: typeof fixturePlan, availability: () => Response;
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  vi.mocked(request).mockReset().mockImplementation(async path => (
-    path.endsWith("/preview") ? plan : path.endsWith("/clean") ? { released_bytes: 2000, removed_chunks: 2 } : { available: true }
-  ) as never);
+  requests = [];
+  plan = structuredClone(fixturePlan);
+  availability = () => Response.json({ available: true });
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+    const request = new Request(new URL(path, "http://localhost"), init);
+    requests.push(request);
+    const endpoint = new URL(request.url).pathname;
+    if (endpoint.endsWith("/preview")) return Response.json(plan);
+    // Exercise the actual request wrapper and Fetch's inferred Content-Type.
+    if (endpoint.endsWith("/clean")) return request.headers.get("Content-Type") === "application/json"
+      ? Response.json({ released_bytes: 0, removed_chunks: 2 }) : new Response(null, { status: 422 });
+    return availability();
+  }));
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); client.clear(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); client.clear(); vi.unstubAllGlobals(); });
 
 async function mount() {
   await act(async () => root.render(<QueryClientProvider client={client}><RetiredSearchStorage active /></QueryClientProvider>));
@@ -34,41 +42,67 @@ async function eventually(check: () => void) {
     try { check(); return; } catch (error) { if (i === 24) throw error; }
   }
 }
+const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent === label);
 function choose(label: string) {
-  const button = [...host.querySelectorAll("button")].find(item => item.textContent === label);
-  expect(button).toBeDefined();
-  act(() => button!.click());
+  const control = button(label);
+  expect(control).toBeDefined();
+  act(() => control!.click());
 }
-const called = (suffix: string) => vi.mocked(request).mock.calls.filter(([path]) => path.endsWith(suffix));
+const called = (suffix: string) => requests.filter(request => new URL(request.url).pathname.endsWith(suffix));
 
 it("does not offer installation or cleanup on a fresh install", async () => {
-  vi.mocked(request).mockResolvedValue({ available: false });
+  availability = () => Response.json({ available: false });
   await mount();
-  await eventually(() => expect(request).toHaveBeenCalledTimes(1));
+  await eventually(() => expect(client.getQueryState(["retired-search-storage"])?.status).toBe("success"));
   expect(host.textContent).toBe("");
   expect(called("/clean")).toHaveLength(0);
 });
 
-it("shows what was recognized and skips unowned files; only final confirmation sends release", async () => {
+it("distinguishes a failed status check from no cache and allows retry", async () => {
+  availability = () => Response.json({ detail: "临时不可用" }, { status: 503 });
   await mount();
-  await eventually(() => expect(host.textContent).toContain("检查旧检索缓存"));
+  await eventually(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("未能读取旧检索缓存状态"));
+  expect(button("检查旧检索缓存")).toBeUndefined();
+  availability = () => Response.json({ available: false });
+  choose("重试检查");
+  await eventually(() => expect(host.textContent).toBe(""));
+  expect(called("/retired-search")).toHaveLength(2);
+  expect(called("/clean")).toHaveLength(0);
+});
+
+it("displays legacy model files read-only when there is no owned index", async () => {
+  plan.index.state = "absent";
+  await mount();
+  await eventually(() => expect(button("检查旧检索缓存")).toBeDefined());
+  choose("检查旧检索缓存");
+  await eventually(() => expect(host.textContent).toContain("旧模型（保留）"));
+  expect(host.textContent).toContain("/legacy/embedding");
+  expect(button("移除旧向量索引")).toBeUndefined();
+  expect(button("仅隔离模型，可恢复")).toBeUndefined();
+  expect(called("/clean")).toHaveLength(0);
+});
+
+it("only sends a JSON release after final confirmation, and describes the index result", async () => {
+  await mount();
+  await eventually(() => expect(button("检查旧检索缓存")).toBeDefined());
   choose("检查旧检索缓存");
   await eventually(() => expect(host.textContent).toContain("/legacy/embedding"));
   expect(host.textContent).toContain("/library/project.db");
   expect(host.textContent).toContain("共享运行环境保留");
   expect(host.textContent).toContain("不等于磁盘释放");
-  choose("永久释放所列资源");
+  choose("移除旧向量索引");
   expect(called("/clean")).toHaveLength(0);
   choose("取消");
   choose("暂不处理");
   expect(called("/clean")).toHaveLength(0);
   choose("检查旧检索缓存");
-  await eventually(() => expect(host.textContent).toContain("永久释放所列资源"));
-  choose("永久释放所列资源");
-  choose("确认永久释放所列资源");
-  await eventually(() => expect(host.textContent).toContain("已移除 2 个旧向量片段"));
+  await eventually(() => expect(button("移除旧向量索引")).toBeDefined());
+  choose("移除旧向量索引");
+  choose("确认移除旧向量索引");
+  await eventually(() => expect(host.querySelector('[role="status"]')?.textContent).toContain("已移除 2 个旧向量片段"));
+  expect(host.textContent).not.toContain("移除文件 0 B");
   expect(called("/clean")).toHaveLength(1);
-  expect(JSON.parse(String(called("/clean")[0][1]?.body))).toEqual({
-    action: "release", plan_id: plan.plan_id, confirm: true,
-  });
+  const [release] = called("/clean");
+  expect(release.headers.get("Content-Type")).toBe("application/json");
+  expect(await release.json()).toEqual({ action: "release", plan_id: plan.plan_id, confirm: true });
 });

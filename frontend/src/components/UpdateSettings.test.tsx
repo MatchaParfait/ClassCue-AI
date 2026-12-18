@@ -24,11 +24,12 @@ function bridge() {
     set_unsaved_changes: vi.fn(async () => ({})), install_update: vi.fn(async () => ({})),
   };
 }
-async function mount(value = status(), newsOnly = false, native = true) {
+async function mount(value = status(), newsOnly = false, native = true, onLegacyStorage?: () => void) {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const api = bridge();
   if (native) window.pywebview = { api };
   vi.stubGlobal("fetch", vi.fn(async (_url: string, options?: RequestInit) => {
+    if (_url.endsWith("/retired-search")) return Response.json({ available: true });
     if (_url.endsWith("/read")) {
       const ids = JSON.parse(String(options?.body)).ids;
       value.announcements.forEach(item => { if (ids.includes(item.id)) item.read = true; });
@@ -39,7 +40,7 @@ async function mount(value = status(), newsOnly = false, native = true) {
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   await act(async () => {
-    root!.render(<QueryClientProvider client={client}>{newsOnly ? <Announcements /> : <UpdateSettings active />}</QueryClientProvider>);
+    root!.render(<QueryClientProvider client={client}>{newsOnly ? <Announcements /> : <UpdateSettings active onLegacyStorage={onLegacyStorage} />}</QueryClientProvider>);
     await new Promise(resolve => setTimeout(resolve, 20));
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -61,6 +62,20 @@ it("shows release notes and safe defaults without automatically installing", asy
   const checks = host!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   expect([...checks].map(item => item.checked)).toEqual([true, false, true]);
   expect(api.install_update).not.toHaveBeenCalled();
+});
+
+it("links to legacy cache details without implying that all detected resources can be cleaned", async () => {
+  const value = status();
+  value.install = { status: "completed", version: "0.2.1", message: "更新完成" };
+  const openLegacy = vi.fn();
+  await mount(value, false, true, openLegacy);
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(button("查看旧检索缓存")).toBeDefined();
+  });
+  expect(button("查看可清理的资源")).toBeUndefined();
+  await act(async () => button("查看旧检索缓存").click());
+  expect(openLegacy).toHaveBeenCalledTimes(1);
 });
 
 it("defaults install confirmation to Cancel and Escape restores focus", async () => {
