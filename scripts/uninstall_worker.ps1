@@ -17,6 +17,9 @@ $Pins = $null
 $Guard = $null
 $DbLease = $null
 $SetupDone = $false
+$Committed = $false
+$ResultMessage = $null
+$ChangedWhileUninstalling = @{}
 function Show($message, $buttons, $icon) {
     if ($QuietResult -or ![Environment]::UserInteractive) { [Console]::Error.WriteLine($message); return 'Cancel' }
     try {
@@ -30,6 +33,21 @@ function Assert-Transaction {
         [IO.File]::ReadAllText($Marker) -ne (Split-Path -Leaf $PSScriptRoot)) {
         throw '安装目录或卸载事务已变化，未继续。'
     }
+}
+function Release-UnconfirmedMarker {
+    if (!$Record -or !$Marker -or ![IO.File]::Exists($Marker)) { return }
+    $pinsForMarker = [ClassCueEntries]::Pin($Root,$Record.identity)
+    try {
+        $id = [ClassCueEntries]::FileId($Marker)
+        if (!$id) { return }
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try {
+            $expected = [BitConverter]::ToString($hasher.ComputeHash(
+                [Text.Encoding]::ASCII.GetBytes((Split-Path -Leaf $PSScriptRoot)))).Replace('-','')
+        } finally { $hasher.Dispose() }
+        if ([ClassCueEntries]::Hash($Marker) -ne $expected) { return } # another transaction's marker
+        [ClassCueEntries]::Verified($Marker,$expected,$id,$true)
+    } finally { foreach ($h in $pinsForMarker) { $h.Dispose() } }
 }
 function Save-Record {
     $bytes = $Utf8.GetBytes((ConvertTo-Json -InputObject $Record -Depth 8 -Compress))
@@ -122,7 +140,14 @@ function Entries([bool]$Apply, [bool]$SetupOnly=$false) {
         if ($Apply -and !$SetupOnly -and $isSetup) { continue }
         $id = if ($Record.ids -is [Collections.IDictionary]) { $Record.ids[$p.Name] } else { $Record.ids.PSObject.Properties[$p.Name].Value }
         if (!$id) { continue }
-        [ClassCueEntries]::Verified([ClassCueEntries]::PathIn($Root,$p.Name), [string]$p.Value, [string]$id, $Apply)
+        $file = [ClassCueEntries]::PathIn($Root,$p.Name)
+        if ($p.Name -in $Plan.user_files) {
+            if (![ClassCueEntries]::UserFile($file,[string]$p.Value,[string]$id,$Apply)) {
+                $ChangedWhileUninstalling[$p.Name] = $true
+            }
+        } else {
+            [ClassCueEntries]::Verified($file,[string]$p.Value,[string]$id,$Apply)
+        }
     }
     if ($SetupOnly) { return }
     foreach ($p in $Plan.trees) {
@@ -170,8 +195,9 @@ try {
         if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker -or
             $Plan.protocol -ne 1 -or $Plan.complete -ne $Record.plan.complete -or $Plan.setup -ne $Record.plan.setup) { throw '最终发行身份发生变化。' }
         $Record.plan = $Plan
-        $Record.armed=$true; Save-Record
         $Keep = $true
+        $Record.armed=$true; Save-Record
+        $Committed = $true
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'armed'),'armed')
         if (!$DesktopProcess.WaitForExit(120000)) { throw '桌面尚未退出；没有开始卸载。' }
         $DesktopProcess.Dispose()
@@ -190,11 +216,12 @@ try {
         if (!$Record.armed) {
             if ((Show "上次卸载未获准执行，没有删除文件。要取消待处理事务并恢复正常启动吗？" YesNo Warning) -eq 'Yes') {
                 Assert-Transaction
-                [ClassCueEntries]::Visit($Marker,'',$false,$false,$true); $Keep=$false
+                Release-UnconfirmedMarker; $Keep=$false
             }
             return
         }
-        if ((Show "是否继续先前确认的彻底卸载？`n$Root" YesNo Warning) -ne 'Yes') { return }
+        $mode = if ($Plan.complete) { '彻底卸载' } else { '保留资料的卸载' }
+        if ((Show "是否继续先前确认的${mode}？`n$Root" YesNo Warning) -ne 'Yes') { return }
     }
     $Guard = [IO.File]::Open((Join-Path $PSScriptRoot 'in-use'), 'OpenOrCreate', 'ReadWrite', 'None')
     if ($Record.cleaned -and ![IO.File]::Exists($Marker)) {
@@ -259,13 +286,10 @@ try {
             $Complete=$true; $Keep=$false
             $message = if ($Plan.complete) { '此安装已经卸载。' } else { '程序已经卸载，课程、设置和模型已保留。' }
             if ($left.Count) { $message += "`n以下未能证明独占归属的内容已保留：`n" + (($left | Select-Object -First 15) -join "`n") }
-            $specific = @($Plan.retained | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
+            $specific = @((@($Plan.retained) + @($ChangedWhileUninstalling.Keys)) | Sort-Object -Unique | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
             if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }
             if ($Plan.external) { $message += "`n保留的外置位置：`n" + ($Plan.external -join "`n") }
-            if (!$QuietResult -and [Environment]::UserInteractive) {
-                try { [void][Windows.Forms.MessageBox]::Show($message, 'ClassCue-AI', 'OK', 'Information') }
-                catch { [Console]::Out.WriteLine($message) }
-            } else { [Console]::Out.WriteLine($message) }
+            $ResultMessage = $message
         } catch {
             [Console]::Error.WriteLine($_.Exception.Message)
             if ($DbLease) { $DbLease.Dispose(); $DbLease=$null }
@@ -284,6 +308,15 @@ try {
     if ($DbLease) { $DbLease.Dispose() }
     if ($Pins) { foreach ($h in $Pins) { $h.Dispose() } }
     if ($Guard) { $Guard.Dispose() }
+    if (!$Keep -and !$Committed -and $DesktopPid -gt 0) {
+        try { Release-UnconfirmedMarker }
+        catch {
+            # We couldn't prove ours was released. Leave the DPAPI receipt and
+            # Retry.cmd in place, never strand a launch-blocking marker.
+            $Keep = $true
+            [Console]::Error.WriteLine($_.Exception.Message)
+        }
+    }
     if (!$Keep) {
         foreach ($f in @($Ready,(Join-Path $PSScriptRoot 'armed'),(Join-Path $PSScriptRoot 'in-use'),$Receipt,($Receipt+'.tmp'),($Receipt+'.old'),$Retry,(Join-Path $PSScriptRoot 'uninstall_entries.cs'),$PSCommandPath)) {
             if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
@@ -293,4 +326,13 @@ try {
             try { [IO.Directory]::Delete((Split-Path -Parent $PSScriptRoot)) } catch [IO.IOException] { }
         }
     }
+}
+
+# The final notice is not a transaction step. All program and recovery-file
+# cleanup is finished before the user can leave this information box open.
+if ($Complete -and $ResultMessage) {
+    if (!$QuietResult -and [Environment]::UserInteractive) {
+        try { [void][Windows.Forms.MessageBox]::Show($ResultMessage,'ClassCue-AI','OK','Information') }
+        catch { [Console]::Out.WriteLine($ResultMessage) }
+    } else { [Console]::Out.WriteLine($ResultMessage) }
 }

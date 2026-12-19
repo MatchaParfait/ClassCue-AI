@@ -134,12 +134,13 @@ def confirmation(plan):
         return ("仅移除本副本的程序、快捷方式和 Windows 卸载登记。课程数据库、已导入视频、设置、"
                 "密钥和模型都保留。\n\n确认继续？")
     where = "\n\n以下外置或自定义位置不会删除：\n" + "\n".join(plan["external"][:12]) if plan["external"] else ""
+    changed = "\n\n下列文件已变化或无法核实，本次保留：\n" + "\n".join(plan["changed"][:12]) if plan.get("changed") else ""
     return ("将永久清除此副本的程序、课程数据库、已登记的托管视频、设置和密钥、确认属于本副本的模型、"
             "运行环境、缓存、日志、快捷方式和安装登记。\n\n"
             "如果曾在导入时选择删除来源，库内视频可能是唯一一份。请先备份。"
             "如果其他副本共用此处的模型或课程，也请先备份或改选高级保留。\n\n"
             "外部原片、导出、外置或已识别为共享的位置和无法核实归属的文件不会删除。"
-            + where + "\n\n已备份并确认永久删除？")
+            + where + changed + "\n\n已备份并确认永久删除？")
 
 
 def close_running(root, *, include_settings=False):
@@ -204,7 +205,7 @@ def run(argv):
             return EXIT_CANCEL
         root = executable.parents[1]
     if (root / core.PENDING).exists():
-        raise ValueError("已有待处理的卸载。请使用上次卸载窗口给出的本机重试入口，不要重复运行。")
+        raise ValueError("已有待处理的卸载。请在 %LOCALAPPDATA%\\ClassCue-AI-Uninstall 中打开对应的 Retry.cmd，不要重复运行。")
     version = core.setup_install(root)
     if args.inno is None and version is not None:
         raise ValueError("这是安装版。请从 Windows 设置或安装目录的 unins000.exe 启动。")
@@ -236,7 +237,8 @@ if __name__ == "__main__":
         sys.exit(run(sys.argv[1:]))
     except Exception as exc:
         if os.name == "nt":
-            message("未能开始卸载。若已有部分清理，请按重试提示处理。\n\n" + str(exc))
+            errors = "\n".join([str(exc), *getattr(exc, "__notes__", [])])
+            message("未能完成卸载。若已有部分清理，请按重试提示处理。\n\n" + errors)
         else:
             raise
         sys.exit(1)

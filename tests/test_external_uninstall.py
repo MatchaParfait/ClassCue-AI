@@ -1,5 +1,6 @@
 """Actual external EXE/Setup tests on an isolated Windows desktop, never a personal session."""
 import base64
+from contextlib import closing
 import ctypes
 from ctypes import wintypes as w
 import json
@@ -196,7 +197,7 @@ class WindowsDesktop:
 
 @pytest.mark.skipif(not HOSTED, reason="disposable GitHub hosted Windows registry, desktop and installation only")
 @pytest.mark.parametrize(("channel","action"), [
-    ("zip","complete"), ("zip","preserve"), ("zip","cancel"),
+    ("zip","complete"), ("zip","preserve"), ("zip","cancel"), ("zip","migrated"),
     ("setup","complete"), ("setup","preserve"), ("setup","cancel"),
     ("setup","silent"), ("setup","legacy"),
 ])
@@ -234,9 +235,17 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
     library_model=put(target/addressed)
     put(target/"ready.json",json.dumps({"repositories":dict(selected_model.repositories),
         "files":{addressed:library_model.stat().st_size},"sha256":{addressed:digest(library_model)}}).encode())
-    with sqlite3.connect(library) as db:
+    with closing(sqlite3.connect(library)) as db, db:
         db.execute("CREATE TABLE videos(video_path,content_hash)")
         db.executemany("INSERT INTO videos VALUES(?,?)",[(str(p), digest(p)) for p in (course, personal)])
+    uploaded = None
+    if action=="migrated":
+        from classcue.storage import application_data_migration as migration
+        target = tmp_path/"migrated data"
+        preview=migration.plan(root,library,str(target))
+        migration.schedule(root,library,str(target),preview["plan_id"])
+        uploaded=migration.apply_pending(root,library)/"project.db"
+        assert uploaded == target/"library/project.db"
     env = {**os.environ, "LOCALAPPDATA":str(tmp_path/"isolated-local")}
     Path(env["LOCALAPPDATA"]).mkdir()
     # No Python environment prepared by ClassCue, and no downloads in any action.
@@ -286,18 +295,24 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
             else:
                 late=put(root/"确认前后新放入的私人物品.txt")
                 control.message(hwnd,6)
-                hwnd,_=control.window("此安装已经卸载" if action=="complete" else "程序已经卸载",classic=True)
+                hwnd,_=control.window("此安装已经卸载" if action in {"complete","migrated"} else "程序已经卸载",classic=True)
                 assert late.is_file()
-                finished=control.owner_process(hwnd)
-                try:
+                assert not list((Path(env["LOCALAPPDATA"])/"ClassCue-AI-Uninstall").glob("ClassCue-Uninstall-*"))
+                # The result is already committed and its helper files are
+                # gone. Dismiss only this success notice; it is not consent.
+                control.u.PostMessageW(w.HWND(hwnd),0x10,0,0)
+                if control.u.IsWindow(w.HWND(hwnd)):
                     control.message(hwnd,1)
-                    assert finished.wait(timeout=20)==0
-                finally:
-                    finished.close()
         if action != "cancel":
             assert not owned.exists()
             if action=="complete":
                 assert not library.exists() and not course.exists() and not settings.exists() and not library_model.exists()
+            elif action=="migrated":
+                assert library.is_file() and course.is_file() and not library_model.exists()
+                assert (root/"data/asr_storage.json").is_file()
+                with closing(sqlite3.connect(uploaded)) as migrated:
+                    assert Path(migrated.execute("SELECT video_path FROM videos WHERE content_hash=?", (digest(course),)).fetchone()[0]).read_bytes()==b"test"
+                assert (uploaded.parent.parent/"config/desktop_settings.json").is_file()
             else:
                 assert library.is_file() and course.is_file() and settings.is_file() and library_model.is_file()
             if action not in {"silent","legacy"}:

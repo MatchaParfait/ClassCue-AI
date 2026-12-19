@@ -123,7 +123,7 @@ begin
   begin
     Result := False;
     if not UninstallSilent then
-      MsgBox('这份安装已有待处理的卸载。请使用上次卸载窗口给出的本机重试入口。', mbError, MB_OK);
+      MsgBox('这份安装已有待处理的卸载。请在 %LOCALAPPDATA%\ClassCue-AI-Uninstall 中打开对应的 Retry.cmd。', mbError, MB_OK);
     Exit;
   end;
   // UninstallSilent includes /SILENT, /VERYSILENT and Windows' QuietUninstallString.

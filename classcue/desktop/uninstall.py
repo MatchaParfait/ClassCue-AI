@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -137,6 +138,7 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     if cfg["repository"] != REPOSITORY or cfg["public_key"] != OFFICIAL_KEY:
         raise ValueError("不是 ClassCue-AI 的正式发行。")
     current = read_record(root, MARKER, cfg)
+    migration_completed = False
     for relative, key, terminal in (
         ("data/application_data_migration.json", "status", {"completed", "cancelled", "failed"}),
         ("data/storage_migration.json", "phase", {"completed", "failed", "interrupted"}),
@@ -144,9 +146,14 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     ):
         if include_data:
             journal = clean_path(root / relative)
-            if journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
-                raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
+            if journal.is_file():
+                status = json.loads(journal.read_bytes()).get(key)
+                if status not in terminal:
+                    raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
+                if relative == "data/application_data_migration.json" and status == "completed":
+                    migration_completed = True
     files, trees, dirs = {}, set(), set()
+    user_files, changed = set(), set()
     settings = locations.read_configuration(root) if include_data else {}
     privileged = {
         "storage_root": root, "library_data_dir": root / "data/library", "log_dir": root / ".runtime/logs",
@@ -155,6 +162,32 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     custom = [Path(settings[k]) for k in (*privileged, "application_data_root", "media_storage_root")
               if isinstance(settings.get(k), str) and Path(settings[k]).is_absolute()
               and Path(settings[k]).is_relative_to(root) and Path(settings[k]) != privileged.get(k)]
+    library = root / "data/library"
+    identity = settings.get("library_identity") or {}
+    active_db = identity.get("database") if isinstance(identity, dict) else None
+    alternate_library = [settings.get("library_data_dir"), os.environ.get("CLASSROOM_DATA_ROOT")]
+    if isinstance(active_db, str):
+        alternate_library.append(str(Path(active_db).parent))
+    library_may_be_shared = include_data and (
+        migration_completed or bool(settings.get("application_data_root"))
+        or any(isinstance(raw,str) and raw and Path(raw) != library for raw in alternate_library)
+    )
+    if library_may_be_shared:
+        # The product's app-data migration COPIES the DB and settings, not
+        # the videos, evidence, slide cache or USB send journal. The live
+        # database may refer to the original default library indefinitely.
+        # Preserve the entire old scope and its locators. No scanning of
+        # external databases or their DB/file references is needed.
+        custom.append(library)
+        custom.extend(root/"data"/name for name in ("asr_storage.json", "application_data_migration.json",
+                                                    "storage_migration.json"))
+        if isinstance(identity, dict):
+            transfer = identity.get("device_transfers") or {}
+            local_refs = [identity.get("scope"),identity.get("slides_dir")]
+            if isinstance(transfer,dict):
+                local_refs.append(transfer.get("directory"))
+            custom.extend(Path(path) for path in local_refs if isinstance(path,str)
+                          and Path(path).is_absolute() and Path(path).is_relative_to(root))
     if root in custom:
         raise ValueError("安装根被用作自定义数据目录，无法安全确认清理范围。")
 
@@ -170,6 +203,23 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
                     dirs.add(parent.as_posix())
         elif path.exists():
             raise ValueError(f"预期文件的位置是目录，未删除：{rel}")
+
+    def user_file(path, sha):
+        if any(path.is_relative_to(other) for other in custom):
+            return
+        rel = path.relative_to(root).as_posix()
+        try:
+            path = clean_path(path)
+        except ValueError:  # linked/replaced user data is never treated as app code
+            changed.add(rel)
+            return
+        if not path.exists():
+            return
+        if not path.is_file() or digest(path) != sha:
+            changed.add(rel)
+            return
+        add(path, sha)
+        user_files.add(rel)
 
     def tree(path):
         if not any(path.is_relative_to(other) or other.is_relative_to(path) for other in custom) and clean_path(path).is_dir():
@@ -212,7 +262,8 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     def result(retained=()):
         return dict(protocol=PLAN_PROTOCOL, root=str(root), setup=installed_version, files=files, trees=sorted(trees),
                     dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
-                    marker=files[MARKER], retained=list(retained), complete=include_data)
+                    marker=files[MARKER], retained=sorted(set(retained) | changed),
+                    user_files=sorted(user_files), changed=sorted(changed), complete=include_data)
 
     if not include_data:
         # No library, configuration, credentials, models or runtime/cache
@@ -323,63 +374,63 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     for p in names(data / "ai_keys"):
         if p.suffix in {".dpapi", ".disabled"} and HEXDIGEST.fullmatch(p.stem):
             add(p)
-    library = data / "library"
-    for name in LIBRARY:
-        add(library / name)
-    # Imported videos may be the user's last copies. Only database-registered,
-    # byte-identical files under the default local managed video directory qualify.
-    db = clean_path(library / "project.db")
-    if db.is_file():
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as cn:
-            for path, checksum in cn.execute("SELECT video_path, content_hash FROM videos"):
-                video = Path(path)
-                if video.is_absolute() and video.is_relative_to(library / "videos") and HEXDIGEST.fullmatch(checksum or ""):
-                    add(video, checksum)
-            tables = {row[0] for row in cn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "question_captures" in tables and Path(locations.library_scope(root, db)) == library:
-                for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):
-                    if re.fullmatch(r"[a-f0-9]{32}", str(cid)) and HEXDIGEST.fullmatch(sha or ""):
-                        add(library / "question-captures" / (cid + ".image"), sha)
-            if "material_documents" in tables and Path(locations.library_scope(root, db)) == library:
-                for resource, sha in cn.execute("SELECT resource,sha256 FROM material_documents"):
-                    if (isinstance(resource, str) and re.fullmatch(
-                            r"[0-9a-f]{32}/original\.(?:pdf|jpe?g|png|webp|md|docx)", resource, re.I)
-                            and HEXDIGEST.fullmatch(sha or "")):
-                        add(library / "materials" / resource, sha)
-            if "video_slides" in tables:
-                for name, sha in cn.execute("SELECT image_path,image_hash FROM video_slides"):
-                    parts = PurePosixPath(name).parts if isinstance(name, str) else ()
-                    if (len(parts) >= 2 and HEXDIGEST.fullmatch(parts[0]) and HEXDIGEST.fullmatch(sha or "")
-                            and all(re.fullmatch(r"[\w.-]+", part) and part not in {".",".."} for part in parts)):
-                        add(library / "slides" / name, sha)
-    audio = library / "temporary_audio"
-    for item in names(audio):
-        if re.fullmatch(r"[a-f0-9]{64}\.(?:wav|lock)", item.name):
-            add(item)
-        elif item.name in {"thumbnails", "search-previews"}:
-            for preview in names(item):
-                if re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|lock)", preview.name):
-                    add(preview)
-    for name in ("journal.sqlite", "journal.sqlite-shm", "journal.sqlite-wal", "journal.sqlite-journal", "identity.dpapi"):
-        add(library / "device-transfers" / name)
-    transfer_db = clean_path(library / "device-transfers/journal.sqlite")
-    if transfer_db.is_file():
-        with closing(sqlite3.connect(transfer_db.as_uri() + "?mode=ro", uri=True)) as cn:
-            for tid, raw in cn.execute("SELECT id, body FROM tasks"):
-                if not re.fullmatch(r"[a-f0-9]{32}", tid):
-                    continue
-                record = json.loads(raw)
-                for item in record.get("offer", {}).get("items", []):
-                    item_id = item.get("id", "")
-                    sha = item.get("study", {}).get("sha256", "")
-                    if HEXDIGEST.fullmatch(item_id) and HEXDIGEST.fullmatch(sha):
-                        add(library / "device-transfers/tasks" / tid / (item_id + ".studyshare"), sha)
-    # A read-only SQLite connection can create WAL sidecars; enumerate after
-    # releasing our reads. The default library is the only database we delete.
-    for name in LIBRARY:
-        add(library / name)
-    for suffix in ("-wal", "-shm", "-journal"):
-        add(transfer_db.with_name(transfer_db.name + suffix))
+    if not library_may_be_shared:
+        for name in LIBRARY:
+            add(library / name)
+        # Imported videos may be the user's last copies. Only database-registered,
+        # byte-identical files under the default local managed video directory qualify.
+        db = clean_path(library / "project.db")
+        if db.is_file():
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as cn:
+                for path, checksum in cn.execute("SELECT video_path, content_hash FROM videos"):
+                    video = Path(path)
+                    if video.is_absolute() and video.is_relative_to(library / "videos") and HEXDIGEST.fullmatch(checksum or ""):
+                        user_file(video, checksum)
+                tables = {row[0] for row in cn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "question_captures" in tables and Path(locations.library_scope(root, db)) == library:
+                    for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):
+                        if re.fullmatch(r"[a-f0-9]{32}", str(cid)) and HEXDIGEST.fullmatch(sha or ""):
+                            user_file(library / "question-captures" / (cid + ".image"), sha)
+                if "material_documents" in tables and Path(locations.library_scope(root, db)) == library:
+                    for resource, sha in cn.execute("SELECT resource,sha256 FROM material_documents"):
+                        if (isinstance(resource, str) and re.fullmatch(
+                                r"[0-9a-f]{32}/original\.(?:pdf|jpe?g|png|webp|md|docx)", resource, re.I)
+                                and HEXDIGEST.fullmatch(sha or "")):
+                            user_file(library / "materials" / resource, sha)
+                if "video_slides" in tables:
+                    for name, sha in cn.execute("SELECT image_path,image_hash FROM video_slides"):
+                        parts = PurePosixPath(name).parts if isinstance(name, str) else ()
+                        if (len(parts) >= 2 and HEXDIGEST.fullmatch(parts[0]) and HEXDIGEST.fullmatch(sha or "")
+                                and all(re.fullmatch(r"[\w.-]+", part) and part not in {".",".."} for part in parts)):
+                            user_file(library / "slides" / name, sha)
+        audio = library / "temporary_audio"
+        for item in names(audio):
+            if re.fullmatch(r"[a-f0-9]{64}\.(?:wav|lock)", item.name):
+                add(item)
+            elif item.name in {"thumbnails", "search-previews"}:
+                for preview in names(item):
+                    if re.fullmatch(r"[a-f0-9]{64}\.(?:jpg|lock)", preview.name):
+                        add(preview)
+        for name in ("journal.sqlite", "journal.sqlite-shm", "journal.sqlite-wal", "journal.sqlite-journal", "identity.dpapi"):
+            add(library / "device-transfers" / name)
+        transfer_db = clean_path(library / "device-transfers/journal.sqlite")
+        if transfer_db.is_file():
+            with closing(sqlite3.connect(transfer_db.as_uri() + "?mode=ro", uri=True)) as cn:
+                for tid, raw in cn.execute("SELECT id, body FROM tasks"):
+                    if not re.fullmatch(r"[a-f0-9]{32}", tid):
+                        continue
+                    record = json.loads(raw)
+                    for item in record.get("offer", {}).get("items", []):
+                        item_id = item.get("id", "")
+                        sha = item.get("study", {}).get("sha256", "")
+                        if HEXDIGEST.fullmatch(item_id) and HEXDIGEST.fullmatch(sha):
+                            user_file(library / "device-transfers/tasks" / tid / (item_id + ".studyshare"), sha)
+        # A read-only SQLite connection can create WAL sidecars; enumerate after
+        # releasing our reads. The default library is the only database we delete.
+        for name in LIBRARY:
+            add(library / name)
+        for suffix in ("-wal", "-shm", "-journal"):
+            add(transfer_db.with_name(transfer_db.name + suffix))
     # Individual model files (not models/asr as a whole); keep foreign files,
     # external roots and old embedding/semantic-search state without ownership.
     from classcue.video_transcription.models import MODELS, RETIRED_MODELS
@@ -404,8 +455,9 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
                 expected = model_digests.get(name) if isinstance(model_digests, dict) else None
                 if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
                         and f.stat().st_size == size and digest(f) == expected):
-                    add(f, expected)
+                    user_file(f, expected)
                 else:
+                    changed.add(f.relative_to(root).as_posix())
                     # Old size-only inventories can list a bystander's file.
                     # Keep both it and the metadata for manual identification.
                     incomplete = True
@@ -475,6 +527,27 @@ def prepare_review(root, plan, state, *, launcher_parent=0, quiet=False):
         time.sleep(.1)
 
 
+def publish_pending(root, transaction):
+    """Atomically reserve this installation with no overwrite or partial marker."""
+    if not re.fullmatch(r"ClassCue-Uninstall-[A-Za-z0-9_-]+", transaction):
+        raise ValueError("卸载事务标识无效。")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=".classcue-pending-", dir=root, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(transaction.encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        marker = root / PENDING
+        if os.name == "nt":
+            temporary.rename(marker)  # Windows rename never overwrites an existing name
+        else:
+            os.link(temporary, marker)  # shared planner tests use the same exclusive publication
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=False, validate_idle=lambda:None):
     """Retain the same planning/deletion boundary for both Windows entry points.
 
@@ -483,16 +556,14 @@ def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=Fals
     """
     from types import SimpleNamespace
     state = SimpleNamespace(workspace=None, worker=None)
-    marker = root / PENDING
     marked = armed = False
     try:
         prepare_review(root, plan, state, launcher_parent=launcher_parent, quiet=quiet)
         workspace, worker = state.workspace, state.worker
         if not confirm():
             return False
-        with marker.open("x", encoding="ascii") as stream:
-            marked = True
-            stream.write(workspace.name)
+        publish_pending(root, workspace.name)
+        marked = True
         validate_idle()
         current = build_plan(
             root, setup_install(root), include_models=plan["complete"], include_data=plan["complete"]
@@ -526,9 +597,13 @@ def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=Fals
                 except subprocess.TimeoutExpired:
                     worker.terminate()
                     worker.wait(timeout=10)
-            if marked:
-                marker.unlink(missing_ok=True)
-            if workspace:
+            if marked and workspace and (workspace / "Retry.cmd").exists():
+                # The worker owns the marker after publication. Never erase its
+                # only recovery path or unlink another concurrent reservation.
+                error = sys.exc_info()[1]
+                if error is not None:
+                    error.add_note(f"若待处理标记仍在，可运行本机恢复程序：{workspace / 'Retry.cmd'}")
+            if workspace and not marked:
                 for name in ("uninstall_worker.ps1", "uninstall_entries.cs", "ready", "armed", "pending.bin",
                              "pending.bin.tmp", "pending.bin.old", "in-use", "Retry.cmd"):
                     (workspace / name).unlink(missing_ok=True)

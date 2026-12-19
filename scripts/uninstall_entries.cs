@@ -33,6 +33,13 @@ public static class ClassCueEntries
     sealed class PreservedLink : IOException {
         public PreservedLink(string p) : base("Link/junction preserved: " + p) {}
     }
+    sealed class ChangedEntry : IOException {
+        public ChangedEntry(string message) : base(message) {}
+    }
+    sealed class UnavailableEntry : IOException {
+        public readonly int Code;
+        public UnavailableEntry(string p, int code) : base(p + ": " + new Win32Exception(code).Message) { Code = code; }
+    }
     static SafeFileHandle Open(string p, uint access, uint sharing, bool optional, bool volatileEntry = false) {
         // Long Windows paths without changing process-wide configuration.
         var h = CreateFile(@"\\?\" + p, access, sharing, IntPtr.Zero, 3,
@@ -41,7 +48,7 @@ public static class ClassCueEntries
             int e = Marshal.GetLastWin32Error();
             h.Dispose();
             if ((optional && (e == 2 || e == 3)) || (volatileEntry && (e == 5 || e == 32 || e == 33 || e == 303))) return null;
-            throw new IOException(p + ": " + new Win32Exception(e).Message);
+            throw new UnavailableEntry(p, e);
         }
         if ((Inspect(h).Attr & Reparse) != 0) {
             h.Dispose();
@@ -149,6 +156,17 @@ public static class ClassCueEntries
         try { Under(path, true, delegate { VisitPinned(path,"",false,directory,apply,id,true); }); }
         catch (PreservedLink) { } // a browser directory or ancestor was replaced; never follow it
     }
+    public static bool UserFile(string path, string sha, string id, bool apply) {
+        try {
+            Under(path, true, delegate { VisitPinned(path,sha,false,false,apply,id); });
+            return true;
+        } catch (ChangedEntry) { return false; }
+          catch (PreservedLink) { return false; }
+          catch (UnavailableEntry e) {
+              if (e.Code == 5 || e.Code == 32 || e.Code == 33 || e.Code == 303) return false;
+              throw;
+          }
+    }
     public static void Verified(string path, string sha, string fileId, bool apply) {
         Under(path, true, delegate {
             VisitPinned(path, sha, false, false, apply, fileId);
@@ -202,10 +220,10 @@ public static class ClassCueEntries
             var i = Inspect(h);
             if (fileId != null && fileId != i.Volume + ":" + i.IndexHigh + ":" + i.IndexLow) {
                 if (preserveReplacement) return;
-                throw new IOException("Entry was replaced: " + path);
+                throw new ChangedEntry("Entry was replaced: " + path);
             }
             bool isDir = (i.Attr & Dir) != 0;
-            if (isDir && !(tree || emptyOnly)) throw new IOException("Unexpected directory: " + path);
+            if (isDir && !(tree || emptyOnly)) throw new ChangedEntry("Unexpected directory: " + path);
             if (!isDir && (tree || emptyOnly)) throw new IOException("Expected directory: " + path);
             if (sha.Length != 0) {
                 // Borrow the handle; disposition is set on the SAME opened object.
@@ -214,7 +232,7 @@ public static class ClassCueEntries
                 using (var hash = SHA256.Create()) {
                     if (!String.Equals(BitConverter.ToString(hash.ComputeHash(s)).Replace("-", ""), sha,
                                        StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("Changed file preserved: " + path);
+                        throw new ChangedEntry("Changed file preserved: " + path);
                 }
             }
             if (tree) throw new IOException("A private tree requires a frozen entry inventory.");

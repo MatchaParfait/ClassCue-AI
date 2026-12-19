@@ -138,6 +138,11 @@ $p=[ClassCueEntries]::PathIn($root,'owned.dat')
 $id=[ClassCueEntries]::FileId($p)
 [ClassCueEntries]::Verified($p,([ClassCueEntries]::Hash($p)),$id,$true)
 [ClassCueEntries]::Verified($p,'',$id,$true)
+$data = Join-Path $root 'user.txt'
+$recorded = [ClassCueEntries]::Hash($data)
+$dataId = [ClassCueEntries]::FileId($data)
+[IO.File]::WriteAllText($data,'user changed after preview')
+if ([ClassCueEntries]::UserFile($data,$recorded,$dataId,$true)) { throw 'Modified data not preserved' }
 $refused=$false
 try { [ClassCueEntries]::Visit([ClassCueEntries]::PathIn($root,'alias/keep.txt'),'',$false,$false,$true) }
 catch { $refused=$true }
@@ -162,7 +167,7 @@ if ([IO.File]::Exists((Join-Path $private 'cache')) -or ![IO.File]::Exists((Join
                             env=env, timeout=45, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert not (fixture/"owned.dat").exists()
-    assert (fixture/"user.txt").read_bytes() == b"test" and other.read_bytes() == b"test"
+    assert (fixture/"user.txt").read_bytes() == b"user changed after preview" and other.read_bytes() == b"test"
 
 @pytest.mark.skipif(os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
                     or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
@@ -440,3 +445,98 @@ def test_advanced_retention_never_plans_course_settings_or_models(install):
     assert plan["complete"] is False
     assert not any(p.startswith(("data/","models/",".runtime/")) for p in plan["files"])
     assert set(plan["retained"]) == {"data","models",".runtime"}
+
+
+def test_preview_modified_video_or_screenshot_stays_identified_as_retained(install):
+    from contextlib import closing
+    library=install/"data/library"
+    video=put(library/"videos/changed.mp4")
+    capture=put(library/"question-captures"/("a"*32+".image"))
+    with closing(sqlite3.connect(library/"project.db")) as db, db:
+        db.execute("CREATE TABLE videos(video_path,content_hash)")
+        db.execute("INSERT INTO videos VALUES(?,?)",(str(video),digest(video)))
+        db.execute("CREATE TABLE question_captures(id,image_hash)")
+        db.execute("INSERT INTO question_captures VALUES(?,?)",("a"*32,digest(capture)))
+    video.write_bytes(b"new user edit")
+    capture.write_bytes(b"new screenshot edit")
+    expected={p.relative_to(install).as_posix() for p in (video,capture)}
+    plan=u.build_plan(install)
+    assert expected <= set(plan["retained"])
+    assert expected == set(plan["changed"])
+    assert expected.isdisjoint(plan["files"])
+
+
+def test_real_application_data_move_preserves_original_media_and_locator(install,tmp_path):
+    from contextlib import closing
+    from classcue.storage import application_data_migration as migration
+    from classcue.storage import directories
+    library=install/"data/library"
+    video=put(library/"videos/last-copy.mp4")
+    capture=put(library/"question-captures"/("c"*32+".image"))
+    slides=put(library/"slides"/("d"*64)/"slide.jpg")
+    transfer=put(library/"device-transfers"/"pending.studyshare")
+    db=library/"project.db"
+    with closing(sqlite3.connect(db)) as cn, cn:
+        cn.execute("CREATE TABLE videos(video_path,content_hash)")
+        cn.execute("INSERT INTO videos VALUES(?,?)",(str(video),digest(video)))
+        cn.execute("CREATE TABLE question_captures(id,image_hash)")
+        cn.execute("INSERT INTO question_captures VALUES(?,?)",("c"*32,digest(capture)))
+        cn.execute("CREATE TABLE video_slides(image_path,image_hash)")
+        cn.execute("INSERT INTO video_slides VALUES(?,?)",(slides.relative_to(library/"slides").as_posix(),digest(slides)))
+    destination=tmp_path/"new data"
+    request=migration.plan(install,db,str(destination))
+    migration.schedule(install,db,str(destination),request["plan_id"])
+    new_db=migration.apply_pending(install,db)/"project.db"
+    result=u.build_plan(install)
+    assert str(library) in result["external"] and str(new_db) in result["external"]
+    assert "data/asr_storage.json" not in result["files"] and "data/application_data_migration.json" not in result["files"]
+    assert not any(name.startswith("data/library/") for name in result["files"])
+    assert directories.library_scope(install,new_db)==str(library)
+    assert directories.device_transfer_location(install,new_db)[0]==transfer.parent
+    with closing(sqlite3.connect(new_db)) as cn:
+        location=Path(cn.execute("SELECT video_path FROM videos").fetchone()[0])
+        assert location==video and location.read_bytes()==b"test"
+    assert capture.is_file() and slides.is_file() and transfer.is_file()
+
+
+@pytest.mark.skipif(os.name != "nt",reason="native Windows receipt, markers and file handles")
+@pytest.mark.parametrize("owned",[True,False])
+def test_windows_preview_pipe_abrupt_eof_releases_own_pending_only(tmp_path,install,owned):
+    import shutil
+    import sys
+    import time
+    program=install/"scripts/desktop_launcher.vbs"
+    library=put(install/"data/library/project.db",b"not inspected in retain mode")
+    plan=u.build_plan(install,include_data=False)
+    workspace=tmp_path/"ClassCue-Uninstall-eof-fixture"
+    workspace.mkdir()
+    for name in ("uninstall_worker.ps1","uninstall_entries.cs"):
+        shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,workspace/name)
+    host=subprocess.Popen([sys.executable,"-c","input()"],stdin=subprocess.PIPE)
+    worker=None
+    try:
+        worker=subprocess.Popen(["powershell.exe","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass",
+            "-File",str(workspace/"uninstall_worker.ps1"),str(host.pid),"-QuietResult"],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=tmp_path)
+        worker.stdin.write((json.dumps(plan,ensure_ascii=True)+"\n").encode("ascii"))
+        worker.stdin.flush()
+        end=time.monotonic()+30
+        while not (workspace/"ready").is_file() and worker.poll() is None and time.monotonic()<end:
+            time.sleep(.08)
+        assert (workspace/"Retry.cmd").is_file()
+        token=workspace.name if owned else "ClassCue-Uninstall-other-transaction"
+        u.publish_pending(install,token)
+        worker.stdin.close()  # coordinator died after publication, before CONFIRM
+        host.terminate(); host.wait(timeout=10)
+        assert worker.wait(timeout=20)==0,worker.stderr.read()
+        assert program.is_file() and library.is_file()
+        assert not workspace.exists()
+        marker=install/u.PENDING
+        if owned:
+            assert not marker.exists()
+        else:
+            assert marker.read_text()==token
+    finally:
+        for proc in (host,worker):
+            if proc is not None and proc.poll() is None:
+                proc.terminate(); proc.wait(timeout=10)
