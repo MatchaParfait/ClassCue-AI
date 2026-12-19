@@ -12,9 +12,10 @@ from classcue.video_transcription.preparation_progress import DownloadProgress, 
 def download_components(model, paths, directory, progress=None):
     from huggingface_hub import HfApi, hf_hub_download
     from tqdm.auto import tqdm
-    from classcue.video_transcription.models import HUB_ALLOW_PATTERNS, _managed_path, _firered_component_ready
+    from classcue.video_transcription.models import HUB_ALLOW_PATTERNS, _managed_path, _firered_component_ready, checked_asset_name
 
     bundles = []
+    downloaded = {}  # only files selected from the pinned repository, never directory bystanders
     for component, repository in model.repositories:
         if model.engine == "firered" and _firered_component_ready(directory, component, repository):
             continue
@@ -27,7 +28,7 @@ def download_components(model, paths, directory, progress=None):
             name = item.rfilename
             if not any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns):
                 continue
-            path = _managed_path(paths[component] / name)
+            path = _managed_path(paths[component] / checked_asset_name(name))
             if not path.is_relative_to(paths[component]) or item.size is None or item.size < 0:
                 raise ValueError("Invalid Hugging Face file metadata")
             files.append(item)
@@ -71,6 +72,9 @@ def download_components(model, paths, directory, progress=None):
                 # network failure and switching download sources.
                 checkpoint()
                 raise
+            lfs = getattr(item, "lfs", None)
+            downloaded[f"{component}/{item.rfilename}"] = (getattr(lfs, "sha256", None), getattr(item, "blob_id", None))
             tracker.report(item.size)
             tracker.completed += item.size
     stage("verifying", "检查 Hugging Face 下载的模型文件与分片", source="Hugging Face")
+    return downloaded

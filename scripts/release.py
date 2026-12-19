@@ -105,7 +105,10 @@ def source_files(root, *, include_untracked=False):
     return set(entries)
 
 
-def build(root, output, tag=None, notes="", include_untracked=False):
+UNINSTALL_ARTIFACT = "scripts/Uninstall.exe"
+
+
+def build(root, output, tag=None, notes="", include_untracked=False, *, uninstaller=None):
     version(VERSION)
     if len(notes) > 30000:
         raise ValueError("更新日志不能超过 30000 字")
@@ -118,14 +121,33 @@ def build(root, output, tag=None, notes="", include_untracked=False):
     if not {"classcue/updates/center.py", "classcue/updates/install.py", "classcue/updates/version.py", "classcue/updates/security.py",
             "api/updates.py", "scripts/app_update_worker.py"}.issubset(files):
         raise ValueError("缺少已跟踪的更新模块，请先提交代码。本地未提交验收可显式使用 --include-untracked")
-    for name in files:
-        safe_target(root, name)
     cfg = config(root)
+    if uninstaller is None:
+        # Existing Windows tag and preview workflows use this same CLI.
+        # Do not place PyInstaller in the application's update-compatibility lock.
+        from tempfile import TemporaryDirectory
+        from scripts.build_uninstaller import build as freeze_uninstaller
+        from classcue.desktop.uninstall import OFFICIAL_KEY
+        key = cfg["public_key"]
+        if tag and key != OFFICIAL_KEY:
+            raise ValueError("正式版本的卸载器必须使用正式发行公钥")
+        with TemporaryDirectory(prefix="classcue-release-uninstall-") as folder:
+            artifact = freeze_uninstaller(root, folder, preview_key=key if key != OFFICIAL_KEY else None)
+            return build(root, output, tag, notes, include_untracked, uninstaller=artifact)
+    sources = {name: safe_target(root, name) for name in files}
+    artifact = Path(uninstaller)
+    if (artifact.name != "Uninstall.exe" or artifact.is_symlink() or not artifact.is_file()
+            or UNINSTALL_ARTIFACT in sources):
+        raise ValueError("缺少独立构建的 Windows 卸载器，不能打包")
+    with artifact.open("rb") as binary:
+        if binary.read(2) != b"MZ":
+            raise ValueError("卸载器不是 Windows PE 文件")
+    sources[UNINSTALL_ARTIFACT] = artifact
     inventory = {"schema": 1, "repository": cfg["repository"], "version": VERSION,
-                 "data_schema": cfg["data_schema"], "files": {name: digest(root / name) for name in sorted(files)}}
+                 "data_schema": cfg["data_schema"], "files": {name: digest(src) for name, src in sorted(sources.items())}}
     validate_inventory(inventory)
     marker = signed(root, inventory)
-    if sum((root / name).stat().st_size for name in files) > MAX_UNPACKED:
+    if sum(src.stat().st_size for src in sources.values()) > MAX_UNPACKED:
         raise ValueError("发行包展开后过大")
     output.mkdir(parents=True, exist_ok=True)
     asset = f"ClassroomVideoStudy-{VERSION}-windows-x64.zip"
@@ -133,8 +155,8 @@ def build(root, output, tag=None, notes="", include_untracked=False):
     if package.exists():
         raise ValueError("发行包已存在，拒绝覆盖")
     with zipfile.ZipFile(package, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for name in sorted(files):
-            archive.write(root / name, name)
+        for name, src in sorted(sources.items()):
+            archive.write(src, name)
         archive.writestr(MARKER, canonical(marker))
     if package.stat().st_size > MAX_PACKAGE:
         raise ValueError("发行包超过客户端下载上限")

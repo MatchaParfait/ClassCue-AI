@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from classcue.updates.security import config, digest, runtime_hash, verify, version
-from scripts.release import source_files, verify_package
+from scripts.release import UNINSTALL_ARTIFACT, source_files, verify_package
 from scripts.windows_setup import setup_name
 
 
@@ -64,12 +64,15 @@ def verify_candidate(root, directory, *, tag, commit, checksum, setup_checksum, 
         raise ValueError("Package version or data compatibility does not match")
     expected = source_files(root)
     packaged = {name for name in inventory["files"] if not name.startswith("frontend/dist/")}
-    if packaged != expected:
+    if packaged != expected | {UNINSTALL_ARTIFACT}:
         raise ValueError("Package does not match the tagged release source manifest")
     for name in expected:
         if digest(root / name) != inventory["files"][name]:
             raise ValueError(f"Package source differs from the reviewed checkout: {name}")
     with zipfile.ZipFile(package) as archive:
+        with archive.open(UNINSTALL_ARTIFACT) as binary:
+            if binary.read(2) != b"MZ":
+                raise ValueError("The signed uninstaller is not a Windows executable")
         import tomllib
         metadata = tomllib.loads(archive.read("pyproject.toml").decode("utf-8"))
         if metadata["project"]["version"] != tag[1:]:

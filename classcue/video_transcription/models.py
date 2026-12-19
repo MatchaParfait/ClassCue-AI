@@ -320,6 +320,32 @@ def _managed_path(path: Path) -> Path:
     return resolved
 
 
+def checked_asset_name(name: str) -> str:
+    """Hub assets must be portable relative file names, regardless of test OS."""
+    if (not isinstance(name, str) or "\\" in name or ":" in name
+            or any(part in {"", ".", ".."} for part in name.split("/"))):
+        raise ValueError("Invalid model component file name")
+    return name
+
+
+def _asset_digest(path, lfs, blob):
+    """Use the hub's SHA-256, or verify a pinned ordinary Git blob before
+    recording its SHA-256. A bare local filename is never proof."""
+    import hashlib
+    import re
+    if isinstance(lfs, str) and re.fullmatch(r"[0-9a-f]{64}", lfs):
+        return lfs
+    if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+        return None
+    git = hashlib.sha1(f"blob {path.stat().st_size}\0".encode("ascii"), usedforsecurity=False)
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            git.update(chunk)
+            sha.update(chunk)
+    return sha.hexdigest() if git.hexdigest() == blob else None
+
+
 def model_directory(model_id: str) -> Path:
     return _managed_path(MODEL_ROOT / get_model(model_id).id)
 
@@ -481,7 +507,7 @@ def download_model(model_id: str, progress: Progress | None = None, *,
         from huggingface_hub.errors import HfHubHTTPError
 
         try:
-            download_components(model, paths, directory, progress)
+            downloaded = download_components(model, paths, directory, progress) or {}
         except (ProcessingCancelled, ResourcePaused):
             raise
         except (OSError, HfHubHTTPError, httpx.TransportError, RuntimeError) as exc:
@@ -517,7 +543,16 @@ def download_model(model_id: str, progress: Progress | None = None, *,
                 if file.is_file() and ".cache" not in file.relative_to(component).parts:
                     _managed_path(file)
                     files[file.relative_to(directory).as_posix()] = file.stat().st_size
-        manifest = {"repositories": dict(model.repositories), "files": files}
+        # The compatibility `files` map can include pre-existing files. Only
+        # paths actually returned by the pinned download get uninstall digests.
+        hashes = {}
+        for name, (lfs, blob) in downloaded.items():
+            if name not in files:
+                continue
+            proof = _asset_digest(_managed_path(directory / name), lfs, blob)
+            if proof is not None:
+                hashes[name] = proof
+        manifest = {"repositories": dict(model.repositories), "files": files, "sha256": hashes}
         temporary = directory / "ready.tmp"
         temporary.write_text(json.dumps(manifest), encoding="utf-8")
         temporary.replace(directory / "ready.json")

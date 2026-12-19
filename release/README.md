@@ -20,3 +20,8 @@
 用 `python scripts/release.py verify <ZIP文件路径>` 验证签名及文件哈希。发行校验和更新回归见 [tests/test_release_gate.py](../tests/test_release_gate.py) 与 [tests/test_updates.py](../tests/test_updates.py)。
 
 应用内原地升级要求依赖和数据格式兼容。更新失败时先正常退出 ClassCue 并确认后端停止。保留完整安装和外置视频库备份。应用更新备份位于 `.runtime/updates/backups/`，其中的程序文件与数据库快照应分别核对。更新机制和回滚范围见[应用更新模块](../classcue/updates/README.md)。
+
+
+### Windows 离线卸载器
+
+Windows 发行打包命令会用独立的哈希锁 `release/uninstaller-build.lock` 构建自包含的 `scripts/Uninstall.exe`，再把生成文件纳入 ZIP 的发行签名清单。它不使用应用的 Python 环境，构建依赖也不进入项目的 `uv.lock`。不要把 EXE 移到 ZIP 根目录：已发布的 v0.3.3 更新器接受 `scripts/`，不接受新增的根目录 EXE。Setup 从校验后的 ZIP 安装标准 Inno 卸载入口和带校验的内部交接副本。安装后不启动应用也可以卸载。

@@ -18,6 +18,8 @@ from classcue.storage.directories import log_directory
 
 
 def main() -> int:
+    if (PROJECT_ROOT / ".classcue-uninstall-pending").exists():
+        return 1
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)

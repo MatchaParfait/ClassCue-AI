@@ -56,7 +56,9 @@ def build_candidate(tmp_path):
     directory = tmp_path / "dist"
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setenv("RELEASE_SIGNING_KEY", private)
-        package = build(root, directory, tag=tag)
+        uninstaller = tmp_path / "Uninstall.exe"
+        uninstaller.write_bytes(b"MZfixture")
+        package = build(root, directory, tag=tag, uninstaller=uninstaller)
     installer = directory / setup_name(VERSION)
     installer.write_bytes(b"reviewed installer")
     commit = git("rev-parse", "HEAD")
