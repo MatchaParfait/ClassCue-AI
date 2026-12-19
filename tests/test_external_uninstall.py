@@ -3,14 +3,18 @@ import base64
 from contextlib import closing
 import ctypes
 from ctypes import wintypes as w
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
+from urllib.request import urlopen
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -18,9 +22,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
 from classcue.desktop import uninstall as core
-from classcue.updates.security import digest, sign
+from classcue.updates.security import (
+    MAX_PACKAGE, asset_url, canonical, config, digest, open_download, sign, verify,
+)
+from scripts.release import UNINSTALL_ARTIFACT, verify_package
 from scripts.uninstall_exe import confirmation, function
-from tests.test_complete_uninstall import _install_windows_fixture, put
+from tests.test_complete_uninstall import put
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTED = os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -34,37 +41,173 @@ def test_uninstall_warning_names_only_copy_and_distinguishes_preservation():
     assert "模型都保留" in keep and "永久" not in keep
 
 
+QA_VERSION = "0.4.0"
+LEGACY_VERSION = "0.3.3"
+LEGACY_ASSET = "ClassroomVideoStudy-0.3.3-windows-x64.zip"
+# Verified from the published v0.3.3 signed app-release.json.
+LEGACY_SHA256 = "6081d54628b8a77c33ed259aa12029da738c0621e1f4581b1fac2983db7465bf"
+
+
+@dataclass(frozen=True)
+class SignedBundle:
+    package: Path
+    setup: Path
+    feed: dict
+    public: str
+    private: str = field(repr=False)
+
+
+def copy_verified(response, destination, expected, maximum=MAX_PACKAGE):
+    # Verify vendor installers and official ZIP bytes before executing or extracting anything.
+    with response, destination.open("xb") as target:
+        while block := response.read(1024 * 1024):
+            assert target.tell() + len(block) <= maximum, destination.name
+            target.write(block)
+    assert digest(destination) == expected, destination.name
+
+
+def set_trial_version(root):
+    # Use a disposable checkout, never change the product's version or dependency pins.
+    metadata = root / "pyproject.toml"
+    project = tomllib.loads(metadata.read_text(encoding="utf-8"))["project"]
+    for path in (metadata, root / "uv.lock"):
+        text = path.read_text(encoding="utf-8")
+        pattern = rf'(?m)^(name = "{re.escape(project["name"])}"\nversion = )"{re.escape(project["version"])}"$'
+        result, count = re.subn(pattern, rf'\g<1>"{QA_VERSION}"', text)
+        assert count == 1, path
+        path.write_text(result, encoding="utf-8", newline="\n")
+
+
 @pytest.fixture(scope="module")
 def external_bundle(tmp_path_factory):
-    from scripts.build_uninstaller import build
+    # Called only by HOSTED-gated tests. The entire build uses test trust, with
+    # no tag, secrets or upload, and both channels are made from the same ZIP.
+    assert HOSTED
     scratch = tmp_path_factory.mktemp("external-uninstall")
-    key = Ed25519PrivateKey.generate()
-    private = base64.b64encode(key.private_bytes_raw()).decode()
-    public = base64.b64encode(key.public_key().public_bytes_raw()).decode()
-    exe = build(ROOT, scratch / "artifact", preview_key=public)
-    source = scratch / "payload"
-    cfg = json.dumps({"repository": core.REPOSITORY,"public_key":public,"data_schema":1})
-    put(source / "release_config.json", cfg.encode())
-    for relative in ("scripts/uninstall_worker.ps1", "scripts/uninstall_entries.cs", "assets/desktop.ico"):
-        put(source / relative, (ROOT / relative).read_bytes())
-    put(source / "scripts/desktop_launcher.vbs", b"' Fixture: must never run\n")
-    put(source / "scripts/Uninstall.exe", exe.read_bytes())
-    put(source / "pyproject.toml", b'[project]\nversion = "1.2.0"\n')
-    put(source / "uv.lock", b"version = 1\n")
-    put(source / "frontend/dist/index.html",b"<h1>Uninstall fixture</h1>")
+    source = scratch / "source"
+    subprocess.run(["git", "worktree", "add", "--detach", str(source), "HEAD"],
+                   cwd=ROOT, check=True, timeout=90)
+    try:
+        set_trial_version(source)
+        key = Ed25519PrivateKey.generate()
+        private = base64.b64encode(key.private_bytes_raw()).decode()
+        public = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+        cfg = {**config(source), "public_key": public}
+        put(source / "release_config.json", canonical(cfg))
+        npm = shutil.which("npm.cmd")
+        assert npm, "Node.js and locked frontend dependencies must be installed by CI"
+        npm_cli = Path(npm).parent / "node_modules/npm/bin/npm-cli.js"
+        assert npm_cli.is_file()
+        subprocess.run(["node", str(npm_cli), "--prefix", "frontend", "run", "build", "--", "--outDir",
+                        str(source / "frontend/dist")], cwd=ROOT, check=True, timeout=240)
+        env = {**os.environ, "RELEASE_SIGNING_KEY": private, "PYTHONUTF8": "1"}
+        dist = scratch / "dist"
+        subprocess.run([sys.executable, "scripts/release.py", "build", "--output", str(dist)],
+                       cwd=source, check=True, env=env, timeout=480)
+        package = dist / f"ClassCue-AI-{QA_VERSION}-Windows-x64-Portable.zip"
+        assert list(dist.glob("*.zip")) == [package]
+        inventory = verify_package(source, package)
+        assert inventory["version"] == QA_VERSION
+        assert UNINSTALL_ARTIFACT in inventory["files"]
+        with ZipFile(package) as archive, archive.open(UNINSTALL_ARTIFACT) as binary:
+            assert binary.read(2) == b"MZ" and archive.getinfo(UNINSTALL_ARTIFACT).file_size > 1_000_000
+        descriptor = dist / "app-release.json"
+        feed_path = scratch / "feed.json"
+        subprocess.run([sys.executable, "scripts/release.py", "feed", "--release", str(descriptor),
+                        "--output", str(feed_path)], cwd=source, check=True, env=env, timeout=60)
+        feed = json.loads(feed_path.read_text(encoding="utf-8"))
+        release = verify(feed, public)["release"]
+        assert release == verify(json.loads(descriptor.read_text(encoding="utf-8")), public)["release"]
+        assert (release["asset"], release["size"], release["sha256"]) == (
+            package.name, package.stat().st_size, digest(package))
+        assert release["url"] == asset_url(cfg["repository"], "v" + QA_VERSION, package.name)
 
-    files = {p.relative_to(source).as_posix(): digest(p) for p in source.rglob("*") if p.is_file()}
-    marker = sign({"schema":1,"version":"1.2.0","repository":core.REPOSITORY,"data_schema":1,"files":files}, private)
-    # Preflight the identical read/validation used by the frozen planner, not
-    # just the builder, before spending time driving Windows UI.
-    put(source / core.MARKER, json.dumps(marker).encode())
-    assert core.read_record(source,core.MARKER,json.loads(cfg))["files"] == files
-    zipped = scratch / "test.zip"
-    with ZipFile(zipped, "w") as bundle:
-        for p in source.rglob("*"):
-            if p.is_file():
-                bundle.write(p,p.relative_to(source).as_posix())
-    return source, zipped
+        # Use the release workflow's pinned Inno installer and language file.
+        tool = scratch / "innosetup-6.7.4.exe"
+        language = scratch / "ChineseSimplified.isl"
+        copy_verified(urlopen("https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe",
+                              timeout=45), tool, "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c")
+        copy_verified(urlopen("https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl",
+                              timeout=45), language, "7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278")
+        compiler = scratch / "compiler" / "ISCC.exe"
+        quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+        subprocess.run([str(tool), *quiet, "/CURRENTUSER", "/DIR=" + str(compiler.parent)],
+                       cwd=scratch, check=True, timeout=120)
+        subprocess.run([sys.executable, "scripts/windows_setup.py", str(package), "--compiler", str(compiler),
+                        "--messages", str(language), "--output", str(dist)],
+                       cwd=source, check=True, timeout=180)
+        setup = dist / f"ClassCue-AI-{QA_VERSION}-Windows-x64-Setup.exe"
+        assert setup.is_file()
+        return SignedBundle(package, setup, feed, public, private)
+    finally:
+        original_error = sys.exc_info()[1]
+        try:
+            subprocess.run(["git", "worktree", "remove", "--force", str(source)],
+                           cwd=ROOT, check=True, timeout=90)
+        except (OSError, subprocess.SubprocessError) as cleanup_error:
+            if original_error is None:
+                raise
+            original_error.add_note(f"Isolated release build cleanup: {cleanup_error}")
+
+
+@pytest.mark.skipif(not HOSTED, reason="build and upgrade the real package on disposable Windows")
+def test_actual_v033_update_to_combined_portable_bundle_retains_data(tmp_path, external_bundle, capsys):
+    candidate = external_bundle
+    release = verify(candidate.feed, candidate.public)["release"]
+    legacy = tmp_path / LEGACY_ASSET
+    copy_verified(open_download(asset_url(core.REPOSITORY, "v" + LEGACY_VERSION, LEGACY_ASSET)),
+                  legacy, LEGACY_SHA256)
+    original = verify_package(ROOT, legacy)
+    assert original["version"] == LEGACY_VERSION and UNINSTALL_ARTIFACT not in original["files"]
+    location = tmp_path / "现有 课程"
+    with ZipFile(legacy) as archive:
+        archive.extractall(location)
+    # The shipped updater and all other installed files stay unchanged. Change
+    # only its signing identity. The new ZIP is handed to it from the test
+    # cache, with no production private key, live update feed or app restart.
+    cfg = config(location)
+    cfg["public_key"] = candidate.public
+    cfg_file = put(location / "release_config.json", canonical(cfg))
+    original["files"]["release_config.json"] = digest(cfg_file)
+    put(location / core.MARKER, canonical(sign(original, candidate.private)))
+    settings = put(location / "data/desktop_settings.json", b'{"volume":73}')
+    course = put(location / "data/library/videos/唯一一份.mp4")
+    local_model = put(location / "models/private-model.bin")
+    database = course.parents[1] / "project.db"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TABLE retained(value)")
+        db.execute("INSERT INTO retained VALUES ('course')")
+    contents = {path: digest(path) for path in (settings, course, local_model, database)}
+
+    updates = location / ".runtime" / "updates"
+    updates.mkdir(parents=True)
+    shutil.copyfile(candidate.package, updates / f"{QA_VERSION}-{release['sha256']}.zip")
+    plan = {"id": uuid4().hex, "release": release, "version": QA_VERSION,
+            "repository": core.REPOSITORY, "feed": candidate.feed, "database_path": str(database)}
+    subprocess.run([sys.executable, "-c", """
+import json
+from pathlib import Path
+import sys
+from classcue.updates import install
+root, plan = Path.cwd().resolve(), json.loads(sys.argv[1])
+assert Path(install.__file__).resolve() == root / "classcue/updates/install.py"
+staged, old, new = install.stage(root, plan)
+install.apply(root, plan, staged, old, new)
+""", json.dumps(plan)], cwd=location, check=True, timeout=180)
+
+    installed = json.loads((location / core.MARKER).read_text(encoding="utf-8"))
+    manifest = verify(installed, candidate.public)
+    assert manifest["version"] == QA_VERSION
+    artifact = location / UNINSTALL_ARTIFACT
+    with ZipFile(candidate.package) as archive:
+        assert artifact.read_bytes() == archive.read(UNINSTALL_ARTIFACT)
+    assert digest(artifact) == manifest["files"][UNINSTALL_ARTIFACT]
+    assert {path: digest(path) for path in contents} == contents
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT value FROM retained").fetchall() == [("course",)]
+    with capsys.disabled():
+        print(f"ClassCue signed release: {candidate.package.name} -> {candidate.setup.name}; "
+              "official v0.3.3 ZIP verified, unchanged updater staged and applied the test-signed update, user data retained")
 
 
 class ProcessHandle:
@@ -221,16 +364,23 @@ class WindowsDesktop:
 ])
 def test_real_external_uninstall(tmp_path, external_bundle, channel, action, capsys):
     import winreg
-    source, zipped = external_bundle
+    candidate = external_bundle
+    reg_flags = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
     if channel == "setup":
-        root = _install_windows_fixture(tmp_path, source)
+        with pytest.raises(FileNotFoundError):
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags)
+        root = tmp_path / "安装后 清理"
+        subprocess.run([str(candidate.setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                        "/DIR=" + str(root)], cwd=tmp_path, check=True, timeout=90)
+        with ZipFile(candidate.package) as package:
+            assert (root / UNINSTALL_ARTIFACT).read_bytes() == package.read(UNINSTALL_ARTIFACT)
+        assert digest(root / UNINSTALL_ARTIFACT) == digest(root / ".classcue-inno-uninstall.exe")
     else:
         root = tmp_path / "中文 解压"
-        with ZipFile(zipped) as package:
+        with ZipFile(candidate.package) as package:
             package.extractall(root)
     control = WindowsDesktop()
     legacy_receipt = root / core.SETUP_RECORD
-    reg_flags = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
     entry=None
     if channel == "setup":
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags) as key:
