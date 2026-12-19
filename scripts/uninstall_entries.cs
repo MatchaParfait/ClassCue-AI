@@ -94,9 +94,11 @@ public static class ClassCueEntries
     public sealed class WorkspaceLock : IDisposable {
         readonly Mutex gate;
         readonly List<SafeFileHandle> pins;
-        internal WorkspaceLock(Mutex gate, List<SafeFileHandle> pins) {
+        public string DirectoryId { get; private set; }
+        internal WorkspaceLock(Mutex gate, List<SafeFileHandle> pins, string directoryId) {
             this.gate = gate;
             this.pins = pins;
+            DirectoryId = directoryId;
         }
         public void Dispose() {
             try { gate.ReleaseMutex(); }
@@ -137,7 +139,7 @@ public static class ClassCueEntries
             try { held = gate.WaitOne(0); }
             catch (AbandonedMutexException) { held = true; } // re-read the durable record while holding it
             if (!held) return null;
-            var result = new WorkspaceLock(gate, pins);
+            var result = new WorkspaceLock(gate, pins, id);
             passed = true;
             return result;
         } finally {

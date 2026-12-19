@@ -579,3 +579,50 @@ def test_windows_invalid_receipt_does_not_delete_unmanaged_workspace_or_outside(
     assert result.returncode==1 and b"Unprotect" in result.stderr, result.stderr
     assert receipt.read_bytes()==b"an invalid receipt"
     assert unowned.read_bytes()==b"an ordinary user file, not a lock" and outside.read_bytes()==b"untouched outside"
+
+
+@pytest.mark.skipif(os.name != "nt",reason="native recovery receipt and directory identity")
+def test_windows_interrupted_preview_cannot_resume_after_moving_its_recovery_directory(tmp_path,install):
+    import shutil
+    import sys
+    import time
+    scope=tmp_path/"original-recovery"
+    stage=scope/"ClassCue-Uninstall-moved-fixture"
+    stage.mkdir(parents=True)
+    untouched=put(install/"user media.mp4")
+    for name in ("uninstall_worker.ps1","uninstall_entries.cs"):
+        shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,stage/name)
+    process=subprocess.Popen([sys.executable,"-c","input()"],stdin=subprocess.PIPE)
+    worker=None
+    try:
+        command=["powershell.exe","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass","-File"]
+        worker=subprocess.Popen([*command,str(stage/"uninstall_worker.ps1"),str(process.pid),"-QuietResult"],
+                                cwd=tmp_path,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        worker.stdin.write((json.dumps(u.build_plan(install,include_data=False),ensure_ascii=True)+"\n").encode("ascii"))
+        worker.stdin.flush()
+        end=time.monotonic()+30
+        while not (stage/"ready").is_file() and worker.poll() is None and time.monotonic()<end:
+            time.sleep(.08)
+        assert (stage/"Retry.cmd").is_file()
+        u.publish_pending(install, stage.name)
+        marker=(install/u.PENDING).read_bytes()
+        protected=(stage/"pending.bin").read_bytes()
+        worker.terminate(); worker.wait(timeout=10)
+        # Relocating an interrupted uninstall folder is not supported.
+        new_parent=tmp_path/"moved-recovery"
+        scope.rename(new_parent)
+        moved=new_parent/stage.name
+        for recovery in (moved,stage):
+            if recovery==stage:
+                # Restore a backup copy to the old spelling, but a different
+                # physical directory; the original identity is still required.
+                shutil.copytree(moved,stage)
+            restored=subprocess.run([*command,str(recovery/"uninstall_worker.ps1"),"0","-QuietResult"],
+                                    cwd=tmp_path,capture_output=True,timeout=30)
+            assert restored.returncode==1 and b"CC-RECOVERY-LOCATION" in restored.stderr, restored.stderr
+            assert (install/u.PENDING).read_bytes()==marker and (recovery/"pending.bin").read_bytes()==protected
+            assert (recovery/"Retry.cmd").is_file() and untouched.read_bytes()==b"test" and (install/u.MARKER).is_file()
+    finally:
+        for child in (process,worker):
+            if child is not None and child.poll() is None:
+                child.terminate(); child.wait(timeout=10)

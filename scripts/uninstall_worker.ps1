@@ -31,7 +31,14 @@ function Show($message, $buttons, $icon) {
                    [Windows.Forms.MessageBoxDefaultButton]::Button2)
     } catch { [Console]::Error.WriteLine($message); return 'Cancel' }
 }
+function Assert-Workspace {
+    if (!$Guard -or $Record.workspaceId -ne $Guard.DirectoryId -or
+        $Record.workspacePath -ine [IO.Path]::GetFullPath($PSScriptRoot)) {
+        throw '恢复目录与原事务不符（CC-RECOVERY-LOCATION）。请回到原恢复目录；未修改安装。'
+    }
+}
 function Assert-Transaction {
+    Assert-Workspace
     if ([ClassCueEntries]::Identity($Root) -ne $Record.identity -or
         ![ClassCueEntries]::FileId($Marker) -or ([IO.FileInfo]$Marker).Length -gt 100 -or
         [IO.File]::ReadAllText($Marker) -ne (Split-Path -Leaf $PSScriptRoot)) {
@@ -40,6 +47,7 @@ function Assert-Transaction {
 }
 function Release-UnconfirmedMarker {
     if (!$Record -or !$Marker -or ![IO.File]::Exists($Marker)) { return }
+    Assert-Workspace
     $pinsForMarker = [ClassCueEntries]::Pin($Root,$Record.identity)
     try {
         $id = [ClassCueEntries]::FileId($Marker)
@@ -193,7 +201,8 @@ try {
         $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
         if ($Plan.protocol -ne 1) { throw '此安装的卸载清单协议不兼容，未开始清理。' }
         $Root = [string]$Plan.root
-        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{}; dirIds=@{}; linkIds=@{} }
+        $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); workspaceId=$Guard.DirectoryId;
+            workspacePath=[IO.Path]::GetFullPath($PSScriptRoot); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{}; dirIds=@{}; linkIds=@{} }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
         Check-Setup
         Owned-Links $false $true
@@ -232,6 +241,7 @@ try {
         # Always read after obtaining the same guard as the original worker.
         $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Receipt), $Entropy,$Scope)
         $Record = ConvertFrom-Json ($Utf8.GetString($raw))
+        Assert-Workspace
         $Plan = $Record.plan; $Root = [string]$Plan.root
         if ($Plan.protocol -ne 1) { throw '此安装的卸载清单协议不兼容，未继续清理。' }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
