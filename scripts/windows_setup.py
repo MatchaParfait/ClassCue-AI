@@ -24,6 +24,7 @@ def setup_name(version: str) -> str:
 
 def build_setup(root: Path, package: Path, compiler: Path, messages: Path, output: Path) -> Path:
     inventory = verify_package(root, package)
+    bridge = inventory["files"].get("scripts/Uninstall.exe")
     output.mkdir(parents=True, exist_ok=True)
     output = output.resolve()
     installer = output / setup_name(inventory["version"])
@@ -38,7 +39,8 @@ def build_setup(root: Path, package: Path, compiler: Path, messages: Path, outpu
         script.write_text((root / "release/windows-setup.iss").read_text(encoding="utf-8"), encoding="utf-8-sig")
         subprocess.run(
             [str(compiler.resolve()), f'/DAppVersion={inventory["version"]}',
-             f"/DPayload={payload}", f"/DOutput={output}", f"/DMessages={messages.resolve(strict=True)}", str(script)],
+             f"/DPayload={payload}", f"/DOutput={output}", f"/DMessages={messages.resolve(strict=True)}",
+             *([f"/DUninstallBridgeSHA={bridge}"] if bridge else []), str(script)],
             check=True,
         )
     if not installer.is_file():

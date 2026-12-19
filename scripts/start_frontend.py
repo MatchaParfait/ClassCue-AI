@@ -284,6 +284,8 @@ def main(action: str = "start") -> int:
         if action not in {"start", "stop", "restart"}:
             raise ValueError(f"Unknown action: {action}")
         launch_lock.acquire()
+        if action != "stop" and (PROJECT_ROOT / ".classcue-uninstall-pending").exists():
+            raise RuntimeError("正在卸载此安装；不能重新启动服务。")
         previous = read_state()
         expected_instance = os.getenv("CLASSROOM_EXPECT_INSTANCE_ID")
         if expected_instance and previous.get("instance_id") != expected_instance:

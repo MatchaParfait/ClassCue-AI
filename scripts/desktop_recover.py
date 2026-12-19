@@ -67,6 +67,8 @@ def wait_ready(instance, timeout=60):
 
 
 def recover(project=PROJECT):
+    if (project / ".classcue-uninstall-pending").exists():
+        raise RuntimeError("卸载尚未完成，不能重启。")
     runtime = project / ".runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     with FileLock(str(runtime / "desktop_recovery.lock"), timeout=0):

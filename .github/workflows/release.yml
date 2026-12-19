@@ -141,6 +141,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run --locked --group dev python scripts/release.py feed --release .runtime/dist/app-release.json --output .runtime/feed-preflight.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Reuse the ZIP name from the descriptor just verified by feed preflight.
+          $Descriptor = Get-Content -Raw -LiteralPath .runtime/dist/app-release.json | ConvertFrom-Json
+          "PORTABLE_ZIP=.runtime/dist/$($Descriptor.payload.release.asset)" >> $env:GITHUB_ENV
       - name: Build And Check Windows Installer
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -155,7 +158,7 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $Messages
           if ((Get-FileHash -LiteralPath $Messages -Algorithm SHA256).Hash -ne '7D544B9BB1D142CFA11F2E5D3CC8ABE2E55F8E066C5124E3772675AA236E1278') { throw "Installer translation digest mismatch" }
           $Version = $env:RELEASE_TAG.Substring(1)
-          $Zip = ".runtime/dist/ClassroomVideoStudy-$Version-windows-x64.zip"
+          $Zip = $env:PORTABLE_ZIP
           $Setup = ".runtime/dist/ClassCue-AI-$Version-Windows-x64-Setup.exe"
           python scripts/windows_setup.py $Zip --compiler (Join-Path $CompilerDir "ISCC.exe") --messages $Messages --output .runtime/dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -167,7 +170,7 @@ jobs:
         shell: pwsh
         run: |
           $Version = $env:RELEASE_TAG.Substring(1)
-          $Artifacts = @(".runtime/dist/ClassCue-AI-$Version-Windows-x64-Setup.exe", ".runtime/dist/ClassroomVideoStudy-$Version-windows-x64.zip", ".runtime/dist/app-release.json")
+          $Artifacts = @(".runtime/dist/ClassCue-AI-$Version-Windows-x64-Setup.exe", $env:PORTABLE_ZIP, ".runtime/dist/app-release.json")
           $Commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release create "$env:RELEASE_TAG" --verify-tag --target "$Commit" --draft --title "$env:RELEASE_TAG" --notes-file release/notes.md $Artifacts
