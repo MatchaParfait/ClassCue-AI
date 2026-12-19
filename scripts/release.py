@@ -105,6 +105,10 @@ def source_files(root, *, include_untracked=False):
     return set(entries)
 
 
+def portable_name(release_version: str) -> str:
+    return f"ClassCue-AI-{release_version}-Windows-x64-Portable.zip"
+
+
 def build(root, output, tag=None, notes="", include_untracked=False):
     version(VERSION)
     if len(notes) > 30000:
@@ -128,7 +132,7 @@ def build(root, output, tag=None, notes="", include_untracked=False):
     if sum((root / name).stat().st_size for name in files) > MAX_UNPACKED:
         raise ValueError("发行包展开后过大")
     output.mkdir(parents=True, exist_ok=True)
-    asset = f"ClassroomVideoStudy-{VERSION}-windows-x64.zip"
+    asset = portable_name(VERSION)
     package = output / asset
     if package.exists():
         raise ValueError("发行包已存在，拒绝覆盖")

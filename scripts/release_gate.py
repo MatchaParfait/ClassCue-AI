@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from classcue.updates.security import config, digest, runtime_hash, verify, version
-from scripts.release import source_files, verify_package
+from scripts.release import portable_name, source_files, verify_package
 from scripts.windows_setup import setup_name
 
 
@@ -41,7 +41,7 @@ def verify_candidate(root, directory, *, tag, commit, checksum, setup_checksum, 
     descriptor = verify(json.loads((directory / "app-release.json").read_text(encoding="utf-8")),
                         cfg["public_key"])
     value = descriptor.get("release", {})
-    expected_name = f"ClassroomVideoStudy-{tag[1:]}-windows-x64.zip"
+    expected_name = portable_name(tag[1:])
     if (descriptor.get("repository") != cfg["repository"] or value.get("version") != tag[1:]
             or value.get("asset") != expected_name or value.get("sha256") != checksum
             or value.get("runtime_hash") != runtime_hash(root / "uv.lock")
