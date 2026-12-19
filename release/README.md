@@ -15,7 +15,7 @@
 
 仅刷新签名更新源时，选择 `product` 并运行 `refresh-feed`。公告在 `product` 的 `release/announcements.json` 中维护，合并后会刷新更新源。`main` 上的定时任务会请求 `product` 执行同一刷新操作。
 
-仅供全新安装的测试包使用 [Test Release 工作流](../.github/workflows/test-release.yml) 和 [测试包说明](preview-notes.md)。`test-notes.md` 是 test-0.2.3 的历史说明。每个测试包有独立的签名身份，需要解压到新目录测试，不支持接入正式版自动更新。
+仅供全新安装的测试包使用 [Test Release 工作流](../.github/workflows/test-release.yml)。工作流按检出版本和实际 ZIP 生成测试草稿的下载说明；`test-notes.md` 是 test-0.2.3 的历史说明，不用于新草稿。每个测试包有独立的签名身份，需要解压到新目录测试，不支持接入正式版自动更新。
 
 ## 验证与恢复
 

@@ -47,9 +47,6 @@ jobs:
           $Tag = "test-$Version"
           "TEST_TAG=$Tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TEST_VERSION=$Version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # An explicitly requested older checkout still owns its historical notes and ZIP scheme.
-          $Notes = if (Test-Path -LiteralPath release/preview-notes.md) { "release/preview-notes.md" } else { "release/test-notes.md" }
-          "PREVIEW_NOTES=$Notes" >> $env:GITHUB_ENV
           gh release view "$Tag" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "Test release already exists; do not overwrite published assets" }
           exit 0
@@ -70,17 +67,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix frontend run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/release.py build --notes "$env:PREVIEW_NOTES"
+          python scripts/release.py build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload test draft without changing the update feed
+      - name: Prepare verified test draft assets and notes
         shell: pwsh
         run: |
           $Packages = @(Get-ChildItem -LiteralPath .runtime/dist -Filter "*.zip" -File)
           if ($Packages.Count -ne 1) { throw "Expected exactly one installation package" }
-          $Package = $Packages[0].FullName
-          python scripts/release.py verify "$Package"
+          $Package = $Packages[0]
+          python scripts/release.py verify $Package.FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The selected checkout may predate the new ZIP name or carry stale historical notes.
+          $Notes = ".runtime/preview-notes.md"
+          $NotesTemplate = @'
+          # ClassCue AI {0} 测试版
+
+          此包只供全新安装测试，不是正式稳定版，也不会推送至应用自动更新渠道。此包使用独立的测试签名，不使用正式发布密钥。
+
+          请下载本页附件 `{1}`，不要下载 GitHub 自动生成的 `Source code`。将 ZIP 完整解压到新的可写目录，再双击 `启动课堂重点复习.cmd`；不要覆盖现有安装或使用原课程数据目录。
+
+          支持 Windows 10/11 x64。首次准备运行依赖及按需下载模型需要联网。
+          '@
+          Set-Content -LiteralPath $Notes -Value ($NotesTemplate -f $env:TEST_VERSION, $Package.Name) -Encoding utf8
+          "PREVIEW_NOTES=$Notes" >> $env:GITHUB_ENV
+          "PREVIEW_ZIP=$($Package.FullName)" >> $env:GITHUB_ENV
+      - name: Upload test draft without changing the update feed
+        shell: pwsh
+        run: |
           $Title = "ClassCue AI $env:TEST_VERSION - Test Preview"
-          gh release create "$env:TEST_TAG" --target "$env:EXPECTED_COMMIT" --draft --prerelease --latest=false --title "$Title" --notes-file "$env:PREVIEW_NOTES" "$Package"
+          gh release create "$env:TEST_TAG" --target "$env:EXPECTED_COMMIT" --draft --prerelease --latest=false --title "$Title" --notes-file "$env:PREVIEW_NOTES" "$env:PREVIEW_ZIP"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash -LiteralPath "$Package" -Algorithm SHA256 | Format-List
+          Get-FileHash -LiteralPath "$env:PREVIEW_ZIP" -Algorithm SHA256 | Format-List
