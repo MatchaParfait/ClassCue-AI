@@ -47,15 +47,53 @@ def external_bundle(tmp_path_factory):
         put(source / relative, (ROOT / relative).read_bytes())
     put(source / "scripts/desktop_launcher.vbs", b"' Fixture: must never run\n")
     put(source / "scripts/Uninstall.exe", exe.read_bytes())
+    put(source / "pyproject.toml", b'[project]\nversion = "1.2.0"\n')
+    put(source / "uv.lock", b"version = 1\n")
+    put(source / "frontend/dist/index.html",b"<h1>Uninstall fixture</h1>")
+
     files = {p.relative_to(source).as_posix(): digest(p) for p in source.rglob("*") if p.is_file()}
     marker = sign({"schema":1,"version":"1.2.0","repository":core.REPOSITORY,"data_schema":1,"files":files}, private)
+    # Preflight the identical read/validation used by the frozen planner, not
+    # just the builder, before spending time driving Windows UI.
     put(source / core.MARKER, json.dumps(marker).encode())
+    assert core.read_record(source,core.MARKER,json.loads(cfg))["files"] == files
     zipped = scratch / "test.zip"
     with ZipFile(zipped, "w") as bundle:
         for p in source.rglob("*"):
             if p.is_file():
                 bundle.write(p,p.relative_to(source).as_posix())
     return source, zipped
+
+
+class ProcessHandle:
+    def __init__(self, handle, pid):
+        self.k=ctypes.WinDLL("kernel32",use_last_error=True)
+        self.handle,self.pid=handle,pid
+
+    def wait(self, timeout):
+        wait=function(self.k,"WaitForSingleObject",w.DWORD,w.HANDLE,w.DWORD)
+        status=wait(self.handle,round(timeout*1000))
+        if status==258:
+            raise subprocess.TimeoutExpired(f"fixture Windows PID {self.pid}",timeout)
+        if status!=0:
+            raise ctypes.WinError(ctypes.get_last_error())
+        result=w.DWORD()
+        code=function(self.k,"GetExitCodeProcess",w.BOOL,w.HANDLE,ctypes.POINTER(w.DWORD))
+        if not code(self.handle,ctypes.byref(result)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return result.value
+
+    def poll(self):
+        try:
+            return self.wait(0)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def terminate(self):
+        function(self.k,"TerminateProcess",w.BOOL,w.HANDLE,w.UINT)(self.handle,1)
+
+    def close(self):
+        function(self.k,"CloseHandle",w.BOOL,w.HANDLE)(self.handle)
 
 
 class WindowsDesktop:
@@ -71,9 +109,38 @@ class WindowsDesktop:
         self.typ = ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
 
     def spawn(self, command, working, env):
-        info = subprocess.STARTUPINFO()
-        info.lpDesktop = self.name
-        return subprocess.Popen(command, cwd=working, env=env, startupinfo=info)
+        # CPython's subprocess.STARTUPINFO has no supported lpDesktop field.
+        # Pass a native STARTUPINFOW, so these windows cannot appear elsewhere.
+        class Startup(ctypes.Structure):
+            _fields_=[("cb",w.DWORD),("lpReserved",w.LPWSTR),("lpDesktop",w.LPWSTR),("lpTitle",w.LPWSTR),
+                      ("dwX",w.DWORD),("dwY",w.DWORD),("dwXSize",w.DWORD),("dwYSize",w.DWORD),
+                      ("dwXCountChars",w.DWORD),("dwYCountChars",w.DWORD),("dwFillAttribute",w.DWORD),
+                      ("dwFlags",w.DWORD),("wShowWindow",w.WORD),("cbReserved2",w.WORD),
+                      ("lpReserved2",ctypes.c_void_p),("hStdInput",w.HANDLE),("hStdOutput",w.HANDLE),("hStdError",w.HANDLE)]
+        class Launched(ctypes.Structure):
+            _fields_=[("hProcess",w.HANDLE),("hThread",w.HANDLE),("pid",w.DWORD),("tid",w.DWORD)]
+        startup=Startup()
+        startup.cb=ctypes.sizeof(startup)
+        startup.lpDesktop=self.name
+        created=Launched()
+        k=ctypes.WinDLL("kernel32",use_last_error=True)
+        create=function(k,"CreateProcessW",w.BOOL,w.LPCWSTR,w.LPWSTR,ctypes.c_void_p,ctypes.c_void_p,w.BOOL,
+                        w.DWORD,ctypes.c_void_p,w.LPCWSTR,ctypes.POINTER(Startup),ctypes.POINTER(Launched))
+        command_line=ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
+        environment=ctypes.create_unicode_buffer("\0".join(f"{key}={env[key]}" for key in sorted(env,key=str.casefold))+"\0\0")
+        if not create(command[0],command_line,None,None,False,0x400,environment,str(working),ctypes.byref(startup),ctypes.byref(created)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        function(k,"CloseHandle",w.BOOL,w.HANDLE)(created.hThread)
+        return ProcessHandle(created.hProcess,created.pid)
+
+    def owner_process(self, hwnd):
+        pid=w.DWORD()
+        self.u.GetWindowThreadProcessId(w.HWND(hwnd),ctypes.byref(pid))
+        k=ctypes.WinDLL("kernel32",use_last_error=True)
+        h=function(k,"OpenProcess",w.HANDLE,w.DWORD,w.BOOL,w.DWORD)(0x101000,False,pid.value)
+        if not h:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ProcessHandle(h,pid.value)
 
     def elements(self, parent=None):
         result = []
@@ -160,6 +227,13 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
     personal = put(tmp_path/"外部 原片.mp4")
     export = put(root/"我的 导出.mp4")
     model = put(root/"models/外部共享 资料.bin")
+    from classcue.video_transcription.models import MODELS
+    selected_model=next(iter(MODELS.values()))
+    target=root/"models/asr"/selected_model.id
+    addressed=f"{selected_model.repositories[0][0]}/fixture.bin"
+    library_model=put(target/addressed)
+    put(target/"ready.json",json.dumps({"repositories":dict(selected_model.repositories),
+        "files":{addressed:library_model.stat().st_size},"sha256":{addressed:digest(library_model)}}).encode())
     with sqlite3.connect(library) as db:
         db.execute("CREATE TABLE videos(video_path,content_hash)")
         db.executemany("INSERT INTO videos VALUES(?,?)",[(str(p), digest(p)) for p in (course, personal)])
@@ -181,6 +255,8 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
             assert proc.wait(timeout=65)==0
         elif action == "legacy":
             hwnd,_=control.window("常规卸载",classic=True)
+            control.message(hwnd,1)
+            hwnd,_=control.window("Are you sure",classic=True)
             control.message(hwnd,6)
             assert proc.wait(timeout=65)==0
         else:
@@ -196,10 +272,15 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 hwnd,_=control.window("库内视频可能是唯一一份",classic=True)
             assert course.exists() and library.exists() and owned.exists()
             if action == "cancel":
-                control.message(hwnd,7)
-                until=time.monotonic()+15
-                while time.monotonic()<until and any(title=="卸载 ClassCue-AI" for _,title,_ in control.elements()):
-                    time.sleep(.1)
+                owner=control.owner_process(hwnd)
+                try:
+                    control.message(hwnd,7)
+                    assert owner.wait(timeout=20)==2
+                    if channel=="zip":
+                        assert proc.wait(timeout=20)==2
+                finally:
+                    owner.close()
+                assert not any(title=="卸载 ClassCue-AI" for _,title,_ in control.elements())
                 assert owned.exists() and course.exists() and library.exists()
                 assert not (root/core.PENDING).exists()
             else:
@@ -207,14 +288,28 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 control.message(hwnd,6)
                 hwnd,_=control.window("此安装已经卸载" if action=="complete" else "程序已经卸载",classic=True)
                 assert late.is_file()
-                control.message(hwnd,1)
+                finished=control.owner_process(hwnd)
+                try:
+                    control.message(hwnd,1)
+                    assert finished.wait(timeout=20)==0
+                finally:
+                    finished.close()
         if action != "cancel":
             assert not owned.exists()
             if action=="complete":
-                assert not library.exists() and not course.exists() and not settings.exists()
+                assert not library.exists() and not course.exists() and not settings.exists() and not library_model.exists()
             else:
-                assert library.is_file() and course.is_file() and settings.is_file()
+                assert library.is_file() and course.is_file() and settings.is_file() and library_model.is_file()
+            if action not in {"silent","legacy"}:
+                until=time.monotonic()+15
+                while (root/core.PENDING).exists() and time.monotonic()<until:
+                    time.sleep(.1)
+                assert not (root/core.PENDING).exists()
             if channel=="setup":
+                until=time.monotonic()+15
+                while (Path(entry).exists() or (root/"unins000.dat").exists()) and time.monotonic()<until:
+                    time.sleep(.1)
+                assert not Path(entry).exists() and not (root/"unins000.dat").exists()
                 with pytest.raises(FileNotFoundError):
                     winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags)
         assert neighbor.is_file() and personal.is_file() and export.is_file() and model.is_file()
@@ -222,11 +317,22 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
             print(f"ClassCue external uninstall: {channel} / {action} verified")
     finally:
         control.close()
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            proc.wait(timeout=15)
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+            finally:
+                proc.close()
         # An intentionally cancelled Setup or failed test may still be installed.
         # Only clean this fixture, never another user's installation.
-        if channel=="setup" and Path(entry).is_file():
-            subprocess.run([entry,"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],
-                           cwd=tmp_path,check=True,timeout=70)
+        if channel=="setup" and Path(entry).is_file() and (root/"unins000.dat").is_file():
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags) as key:
+                    fixture_location=Path(winreg.QueryValueEx(key,"InstallLocation")[0])
+            except FileNotFoundError:
+                pass
+            else:
+                if fixture_location==root and not (root/core.PENDING).exists():
+                    subprocess.run([entry,"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],
+                                   cwd=tmp_path,check=True,timeout=70)

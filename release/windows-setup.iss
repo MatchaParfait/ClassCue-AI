@@ -91,8 +91,9 @@ end;
 
 function LegacyUninstall: Boolean;
 begin
-  Result := MsgBox('常规卸载会移除安装器部署的程序和快捷方式，并保留课程、数据库、设置和模型。' + #13#10 +
-    '是否继续？', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  MsgBox('此副本没有可用的彻底卸载回执。继续 Windows 常规卸载会移除程序和快捷方式、保留课程、数据库、设置和模型。',
+    mbInformation, MB_OK);
+  Result := True; // Inno owns the ordinary final confirmation.
 end;
 
 #ifdef UninstallBridgeSHA
@@ -104,6 +105,8 @@ function OpenUninstallEvent(Attributes, ManualReset, InitialState: LongWord; Nam
   external 'CreateEventW@kernel32.dll stdcall uninstallonly';
 function WaitUninstallEvent(Handle, Milliseconds: LongWord): LongWord;
   external 'WaitForSingleObject@kernel32.dll stdcall uninstallonly';
+function AcceptUninstallEvent(Handle: LongWord): LongWord;
+  external 'SetEvent@kernel32.dll stdcall uninstallonly';
 function CloseUninstallEvent(Handle: LongWord): LongWord;
   external 'CloseHandle@kernel32.dll stdcall uninstallonly';
 #endif
@@ -111,11 +114,18 @@ function CloseUninstallEvent(Handle: LongWord): LongWord;
 function InitializeUninstall: Boolean;
 #ifdef UninstallBridgeSHA
 var
-  Root, Bridge, EventName, Args: String;
-  Pid, ReadyEvent: LongWord;
+  Root, Bridge, EventName, Args, Failure: String;
+  Pid, ReadyEvent, GoEvent: LongWord;
   Child: Integer;
 #endif
 begin
+  if FileExists(ExpandConstant('{app}\.classcue-uninstall-pending')) then
+  begin
+    Result := False;
+    if not UninstallSilent then
+      MsgBox('这份安装已有待处理的卸载。请使用上次卸载窗口给出的本机重试入口。', mbError, MB_OK);
+    Exit;
+  end;
   // UninstallSilent includes /SILENT, /VERYSILENT and Windows' QuietUninstallString.
   // It never grants permission to delete a user's course, settings or models.
   if UninstallSilent then
@@ -126,10 +136,18 @@ begin
 #ifdef UninstallBridgeSHA
   Root := ExpandConstant('{app}');
   Bridge := AddBackslash(Root) + '.classcue-inno-uninstall.exe';
-  if not FileExists(AddBackslash(Root) + '.classcue-inno-registration') or
-     not FileExists(Bridge) or
-     (CompareText(GetSHA256OfFile(Bridge), '{#UninstallBridgeSHA}') <> 0) then
+  if not FileExists(AddBackslash(Root) + '.classcue-inno-registration') or not FileExists(Bridge) then
   begin
+    Result := LegacyUninstall;
+    Exit;
+  end;
+  try
+    if CompareText(GetSHA256OfFile(Bridge), '{#UninstallBridgeSHA}') <> 0 then
+    begin
+      Result := LegacyUninstall;
+      Exit;
+    end;
+  except
     Result := LegacyUninstall;
     Exit;
   end;
@@ -140,20 +158,26 @@ begin
   Pid := UninstallProcessId;
   EventName := 'Local\ClassCue-Uninstall-' + IntToStr(Pid) + '-' + IntToStr(UninstallTicks);
   ReadyEvent := OpenUninstallEvent(0, 1, 0, EventName);
-  if ReadyEvent = 0 then
-  begin
-    MsgBox('无法交接卸载。没有删除任何内容。', mbError, MB_OK);
-    Exit;
-  end;
+  GoEvent := OpenUninstallEvent(0, 1, 0, EventName + '-go');
+  Failure := '';
   try
-    Args := '--inno ' + IntToStr(Pid) + ' --ready "' + EventName + '"';
-    if not Exec(Bridge, Args, ExtractFileDir(Root), SW_SHOWNORMAL, ewNoWait, Child) then
-      MsgBox('无法运行外置卸载器。没有删除任何内容。', mbError, MB_OK)
-    else if WaitUninstallEvent(ReadyEvent, 25000) <> 0 then
-      MsgBox('卸载器未就绪。没有删除任何内容。', mbError, MB_OK);
+    if (ReadyEvent = 0) or (GoEvent = 0) then
+      Failure := '无法交接卸载。没有删除任何内容。'
+    else
+    begin
+      Args := '--inno ' + IntToStr(Pid) + ' --ready "' + EventName + '"';
+      if not Exec(Bridge, Args, ExtractFileDir(Root), SW_SHOWNORMAL, ewNoWait, Child) then
+        Failure := '无法运行外置卸载器。没有删除任何内容。'
+      else if WaitUninstallEvent(ReadyEvent, 25000) <> 0 then
+        Failure := '卸载器未就绪。没有删除任何内容。'
+      else if AcceptUninstallEvent(GoEvent) = 0 then
+        Failure := '未能确认卸载交接。没有删除任何内容。';
+    end;
   finally
-    CloseUninstallEvent(ReadyEvent);
+    if GoEvent <> 0 then CloseUninstallEvent(GoEvent);
+    if ReadyEvent <> 0 then CloseUninstallEvent(ReadyEvent);
   end;
+  if Failure <> '' then MsgBox(Failure, mbError, MB_OK);
 #else
   Result := LegacyUninstall;
 #endif

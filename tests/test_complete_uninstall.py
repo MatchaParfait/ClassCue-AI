@@ -434,6 +434,8 @@ def test_advanced_retention_never_plans_course_settings_or_models(install):
     for path in ("data/library/project.db", "data/desktop_settings.json", "models/asr/weights.bin",
                  ".runtime/webview/session", "data/openai_compatible_api_key.dpapi"):
         put(install/path)  # even a malformed course DB must not be opened in preserve mode
+    put(install / "data/asr_storage.json", b"corrupted user settings")
+    put(install / "data/storage_migration.json", b"corrupted user journal")
     plan = u.build_plan(install, include_data=False)
     assert plan["complete"] is False
     assert not any(p.startswith(("data/","models/",".runtime/")) for p in plan["files"])

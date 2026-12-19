@@ -20,6 +20,7 @@ from classcue.updates.security import MARKER, config, digest
 PENDING = ".classcue-uninstall-pending"
 SETUP_RECORD = ".classcue-inno-registration"
 SETUP_BRIDGE = ".classcue-inno-uninstall.exe"
+PLAN_PROTOCOL = 1
 REPOSITORY = "MatchaParfait/ClassCue-AI"
 OFFICIAL_KEY = "rtT1NS05rBMqW4f8kOVDozJhQQsgBoAjtPMDYSNHTgw="
 REGKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1"
@@ -130,7 +131,8 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     if root == Path(root.anchor) or any((p / ".git").exists() for p in (root, *root.parents)):
         raise ValueError("源码工作区或磁盘根目录不允许卸载。")
     clean_path(root / "release_config.json")
-    clean_path(root / "data/asr_storage.json")
+    if include_data:
+        clean_path(root / "data/asr_storage.json")
     cfg = config(root)
     if cfg["repository"] != REPOSITORY or cfg["public_key"] != OFFICIAL_KEY:
         raise ValueError("不是 ClassCue-AI 的正式发行。")
@@ -140,11 +142,12 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         ("data/storage_migration.json", "phase", {"completed", "failed", "interrupted"}),
         (".runtime/updates/transaction.json", "status", {"completed", "rolled_back", "failed"}),
     ):
-        journal = clean_path(root / relative)
-        if include_data and journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
-            raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
+        if include_data:
+            journal = clean_path(root / relative)
+            if journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
+                raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
     files, trees, dirs = {}, set(), set()
-    settings = locations.read_configuration(root)
+    settings = locations.read_configuration(root) if include_data else {}
     privileged = {
         "storage_root": root, "library_data_dir": root / "data/library", "log_dir": root / ".runtime/logs",
         "video_library_dir": root / "data/library/videos", "audio_cache_dir": root / "data/library/temporary_audio",
@@ -204,10 +207,10 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         add(receipt, digest(receipt))
 
     runtime, data = root / ".runtime", root / "data"
-    ext = sorted(set(external_paths(root, settings)) | {str(p) for p in custom})
+    ext = sorted(set(external_paths(root, settings)) | {str(p) for p in custom}) if include_data else []
 
     def result(retained=()):
-        return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
+        return dict(protocol=PLAN_PROTOCOL, root=str(root), setup=installed_version, files=files, trees=sorted(trees),
                     dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
                     marker=files[MARKER], retained=list(retained), complete=include_data)
 
@@ -472,7 +475,7 @@ def prepare_review(root, plan, state, *, launcher_parent=0, quiet=False):
         time.sleep(.1)
 
 
-def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=False):
+def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=False, validate_idle=lambda:None):
     """Retain the same planning/deletion boundary for both Windows entry points.
 
     `confirm` is invoked *after* the worker's read-only identity snapshot.
@@ -490,6 +493,7 @@ def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=Fals
         with marker.open("x", encoding="ascii") as stream:
             marked = True
             stream.write(workspace.name)
+        validate_idle()
         current = build_plan(
             root, setup_install(root), include_models=plan["complete"], include_data=plan["complete"]
         )

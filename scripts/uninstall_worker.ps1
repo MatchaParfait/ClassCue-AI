@@ -144,6 +144,7 @@ try {
             $null = $Bootloader.Handle
         }
         $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
+        if ($Plan.protocol -ne 1) { throw '此安装的卸载清单协议不兼容，未开始清理。' }
         $Root = [string]$Plan.root
         $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{}; dirIds=@{}; linkIds=@{} }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
@@ -167,7 +168,7 @@ try {
         Assert-Transaction
         $Plan = $final | ConvertFrom-Json
         if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker -or
-            $Plan.complete -ne $Record.plan.complete -or $Plan.setup -ne $Record.plan.setup) { throw '最终发行身份发生变化。' }
+            $Plan.protocol -ne 1 -or $Plan.complete -ne $Record.plan.complete -or $Plan.setup -ne $Record.plan.setup) { throw '最终发行身份发生变化。' }
         $Record.plan = $Plan
         $Record.armed=$true; Save-Record
         $Keep = $true
@@ -182,6 +183,7 @@ try {
         $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Receipt), $Entropy,$Scope)
         $Record = ConvertFrom-Json ($Utf8.GetString($raw))
         $Plan = $Record.plan; $Root = [string]$Plan.root
+        if ($Plan.protocol -ne 1) { throw '此安装的卸载清单协议不兼容，未继续清理。' }
         $Marker = Join-Path $Root '.classcue-uninstall-pending'
         $Keep = $true
         if (!$Record.cleaned) { Assert-Transaction }
