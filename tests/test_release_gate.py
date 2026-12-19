@@ -9,8 +9,8 @@ import pytest
 
 from classcue.updates.center import write_json
 from classcue.updates.version import VERSION
-from classcue.updates.security import digest, sign
-from scripts.release import build
+from classcue.updates.security import config, digest, sign, verify
+from scripts.release import build, feed
 from scripts.release_gate import verify_candidate
 from scripts.windows_setup import setup_name
 
@@ -25,6 +25,7 @@ def build_candidate(tmp_path):
         "public_key": base64.b64encode(key.public_key().public_bytes_raw()).decode(),
         "data_schema": 1,
     })
+    write_json(root / "release/announcements.json", [])
     files = [
         "pyproject.toml", "uv.lock", "release_config.json", "scripts/desktop_launcher.vbs",
         "classcue/updates/center.py", "classcue/updates/install.py", "classcue/updates/version.py",
@@ -90,6 +91,27 @@ def test_reviewed_draft_and_idempotent_public_retry_pass(candidate):
     assert verify_candidate(root, directory, **options)["commit"] == options["commit"]
     options["release"]["isDraft"] = False
     assert verify_candidate(root, directory, **options)["sha256"] == options["checksum"]
+
+
+def test_portable_name_on_disk_in_draft_and_in_signed_feed(candidate, tmp_path, monkeypatch):
+    root, directory, options, private = candidate
+    name = f"ClassCue-AI-{VERSION}-Windows-x64-Portable.zip"
+    assert [path.name for path in directory.glob("*.zip")] == [name]
+    assert {asset["name"] for asset in options["release"]["assets"]} == {
+        name, f"ClassCue-AI-{VERSION}-Windows-x64-Setup.exe", "app-release.json",
+    }
+
+    descriptor = directory / "app-release.json"
+    cfg = config(root)
+    release = verify(json.loads(descriptor.read_text(encoding="utf-8")), cfg["public_key"])["release"]
+    assert release["asset"] == name
+    assert release["url"] == f"https://github.com/owner/project/releases/download/v{VERSION}/{name}"
+    assert (release["size"], release["sha256"]) == ((directory / name).stat().st_size, options["checksum"])
+
+    monkeypatch.setenv("RELEASE_SIGNING_KEY", private)
+    result = tmp_path / "feed.json"
+    feed(root, result, descriptor)
+    assert verify(json.loads(result.read_text(encoding="utf-8")), cfg["public_key"])["release"] == release
 
 
 def test_setup_must_match_the_reviewed_bytes(mutable_candidate):

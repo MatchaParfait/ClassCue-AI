@@ -67,7 +67,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix frontend run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/release.py build --notes release/test-notes.md
+          python scripts/release.py build --notes release/preview-notes.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload test draft without changing the update feed
         shell: pwsh
@@ -78,6 +78,6 @@ jobs:
           python scripts/release.py verify "$Package"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $Title = "ClassCue AI $env:TEST_VERSION - Test Preview"
-          gh release create "$env:TEST_TAG" --target "$env:EXPECTED_COMMIT" --draft --prerelease --latest=false --title "$Title" --notes-file release/test-notes.md "$Package"
+          gh release create "$env:TEST_TAG" --target "$env:EXPECTED_COMMIT" --draft --prerelease --latest=false --title "$Title" --notes-file release/preview-notes.md "$Package"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash -LiteralPath "$Package" -Algorithm SHA256 | Format-List
