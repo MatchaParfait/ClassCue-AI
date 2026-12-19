@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-import ctypes
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -20,6 +19,7 @@ from classcue.updates.security import MARKER, config, digest
 
 PENDING = ".classcue-uninstall-pending"
 SETUP_RECORD = ".classcue-inno-registration"
+SETUP_BRIDGE = ".classcue-inno-uninstall.exe"
 REPOSITORY = "MatchaParfait/ClassCue-AI"
 OFFICIAL_KEY = "rtT1NS05rBMqW4f8kOVDozJhQQsgBoAjtPMDYSNHTgw="
 REGKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1"
@@ -125,7 +125,7 @@ def external_paths(root, settings):
                    and not Path(item).is_relative_to(root)})
 
 
-def build_plan(root, installed_version=None, *, include_models=False):
+def build_plan(root, installed_version=None, *, include_models=False, include_data=True):
     root = clean_path(root)
     if root == Path(root.anchor) or any((p / ".git").exists() for p in (root, *root.parents)):
         raise ValueError("源码工作区或磁盘根目录不允许卸载。")
@@ -141,7 +141,7 @@ def build_plan(root, installed_version=None, *, include_models=False):
         (".runtime/updates/transaction.json", "status", {"completed", "rolled_back", "failed"}),
     ):
         journal = clean_path(root / relative)
-        if journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
+        if include_data and journal.is_file() and json.loads(journal.read_bytes()).get(key) not in terminal:
             raise ValueError(f"有未完成的迁移或升级，请先完成恢复：{relative}")
     files, trees, dirs = {}, set(), set()
     settings = locations.read_configuration(root)
@@ -194,9 +194,9 @@ def build_plan(root, installed_version=None, *, include_models=False):
         if not receipt.is_file():
             raise ValueError("这是旧版 Setup 安装，缺少卸载器身份回执。为避免误删，请使用 Windows 设置中的常规卸载。")
         hashes = receipt.read_text(encoding="ascii").lower().splitlines()
-        if len(hashes) != 2 or not all(HEXDIGEST.fullmatch(h) for h in hashes):
+        if len(hashes) not in {2, 3} or not all(HEXDIGEST.fullmatch(h) for h in hashes):
             raise ValueError("Windows 安装回执无效。")
-        for name, sha in zip(("unins000.exe", "unins000.dat"), hashes):
+        for name, sha in zip(("unins000.exe", "unins000.dat", SETUP_BRIDGE), hashes):
             obj = clean_path(root / name)
             if not obj.is_file() or digest(obj) != sha:
                 raise ValueError("Windows 卸载组件已改变，未继续。")
@@ -205,6 +205,16 @@ def build_plan(root, installed_version=None, *, include_models=False):
 
     runtime, data = root / ".runtime", root / "data"
     ext = sorted(set(external_paths(root, settings)) | {str(p) for p in custom})
+
+    def result(retained=()):
+        return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
+                    dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
+                    marker=files[MARKER], retained=list(retained), complete=include_data)
+
+    if not include_data:
+        # No library, configuration, credentials, models or runtime/cache
+        # directories are inventoried in the retain path.
+        return result(name for name in ("data", "models", ".runtime", ".env") if (root/name).exists())
     for name in STATE:
         add(runtime / name)
     from classcue.desktop.install_receipt import NAME, PROFILE_RECORD, owned, owned_profile
@@ -430,12 +440,10 @@ def build_plan(root, installed_version=None, *, include_models=False):
     retained = [p.relative_to(root).as_posix() for p in attention if os.path.lexists(p)]
     # Never use link targets or globally scan the home directory. Empty owned
     # parent directories may be removed; arbitrary files in them must survive.
-    return dict(root=str(root), setup=installed_version, files=files, trees=sorted(trees),
-                dirs=sorted(dirs, key=lambda x: (-len(Path(x).parts), x)), external=ext,
-                marker=files[MARKER], retained=retained)
+    return result(retained)
 
 
-def prepare_review(root, plan, state):
+def prepare_review(root, plan, state, *, launcher_parent=0, quiet=False):
     """Freeze a read-only review before presenting destructive confirmation."""
     # A durable per-user recovery location, not a sweeping %TEMP% cleanup.
     recovery = clean_path(Path(os.environ["LOCALAPPDATA"]) / "ClassCue-AI-Uninstall")
@@ -451,7 +459,8 @@ def prepare_review(root, plan, state):
     # open log, current directory or launcher to hold the installation open.
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     state.worker = worker = subprocess.Popen([str(powershell), "-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy",
-                               "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid())],
+                               "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid()),
+                               "-LauncherPid", str(launcher_parent), *(["-QuietResult"] if quiet else [])],
                               stdin=subprocess.PIPE, cwd=workspace.parent,
                               creationflags=subprocess.CREATE_NO_WINDOW)
     worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
@@ -463,71 +472,45 @@ def prepare_review(root, plan, state):
         time.sleep(.1)
 
 
-def run_uninstall(lifecycle, ui, root):
-    if os.name != "nt":
-        raise RuntimeError("完整卸载只在 Windows 正式桌面版提供。")
-    from classcue.desktop.runtime import http_json
-    with lifecycle.guard:
-        if (not lifecycle.ready or lifecycle.starting or lifecycle.exiting or lifecycle.unsaved_changes
-                or lifecycle.dialog):
-            raise RuntimeError("请先保存编辑、关闭弹窗，等待服务就绪。")
-        lifecycle.exiting = True
-    services = lifecycle.services
+def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=False):
+    """Retain the same planning/deletion boundary for both Windows entry points.
+
+    `confirm` is invoked *after* the worker's read-only identity snapshot.
+    Only the frozen, latest validated plan can leave a recoverable transaction.
+    """
     from types import SimpleNamespace
     state = SimpleNamespace(workspace=None, worker=None)
-    sealed = stopped = armed = False
     marker = root / PENDING
-    marked = False
+    marked = armed = False
     try:
-        services.status()
-        owner = ctypes.c_void_p(ui.window.native.Handle.ToInt64())
-        plan = build_plan(root, setup_install(root))
-        include_models = False
-        if (clean_path(root / "models/asr").is_dir() or any((root / ".runtime" / n).is_dir() for n in ASR_ENV)):
-            text = (f"此安装目录有本地语音模型：{root / 'models/asr'}\n"
-                    "其他 ClassCue 副本可能会共用模型及其运行环境。只有确认没有其他副本使用，且其中没有自行添加的文件时，"
-                    "才选择“是”以清除模型清单中的文件。选择“否”会保留模型并继续卸载。")
-            include_models = ctypes.windll.user32.MessageBoxW(owner, text, "是否清除本地模型？", 0x134) == 6
-            if include_models:
-                plan = build_plan(root, setup_install(root), include_models=True)
-        prepare_review(root, plan, state)
+        prepare_review(root, plan, state, launcher_parent=launcher_parent, quiet=quiet)
         workspace, worker = state.workspace, state.worker
-        extra = "\n以下自定义、外置或可能共享的位置仅列出，不会删除：\n" + "\n".join(plan["external"]) if plan["external"] else ""
-        warning = (f"彻底卸载此份 ClassCue-AI？\n\n安装目录：{root}\n"
-                   "会永久删除本目录内已识别的程序、课程数据库、已登记的视频、设置和密钥、"
-                   "有归属记录的私有运行环境、缓存、日志与更新备份。若曾启用导入后删除原件，这可能是唯一副本；请确认其他安装不共用本库。"
-                   "\n请先备份；如果其他副本共用此处的模型，请先迁出。外部原片、导出、共享组件和无法确认归属的内容保留。"
-                   + extra + "\n\n确定已备份并退出卸载？")
-        if ctypes.windll.user32.MessageBoxW(owner, warning, "ClassCue-AI · 不可撤销", 0x134) != 6:
-            return {"cancelled": True}
-        if lifecycle.unsaved_changes or lifecycle.starting or not lifecycle.ready or lifecycle.dialog:
-            raise RuntimeError("确认期间桌面状态发生变化，请保存未完成的编辑。")
-        http_json(f"{services.origin}/api/updates/prepare-uninstall", method="POST", payload={},
-                  token=services.update_token, timeout=15)
-        sealed = True
-        with marker.open("x", encoding="ascii") as f:
+        if not confirm():
+            return False
+        with marker.open("x", encoding="ascii") as stream:
             marked = True
-            f.write(workspace.name)
-        services.stop(cancel=False)
-        stopped = True
-        final_plan = build_plan(root, setup_install(root), include_models=include_models)
-        if (final_plan["marker"] != plan["marker"] or final_plan["external"] != plan["external"] or
-                (set(final_plan["files"]) - set(plan["files"]) - {
+            stream.write(workspace.name)
+        current = build_plan(
+            root, setup_install(root), include_models=plan["complete"], include_data=plan["complete"]
+        )
+        if (current["marker"] != plan["marker"] or current["setup"] != plan["setup"]
+                or current["external"] != plan["external"]
+                or any(name not in plan["files"] and name not in {
                     "data/library/project.db-wal", "data/library/project.db-shm",
                     "data/library/device-transfers/journal.sqlite-wal",
                     "data/library/device-transfers/journal.sqlite-shm",
-                    "data/library/device-transfers/journal.sqlite-journal"})):
-            raise RuntimeError("确认后数据或发行版本发生变化，请重新检查卸载范围。")
-        worker.stdin.write((json.dumps(final_plan, ensure_ascii=True) + "\nCONFIRM\n").encode("ascii"))
+                    "data/library/device-transfers/journal.sqlite-journal"
+                } for name in current["files"])):
+            raise RuntimeError("确认期间有新的数据或发行文件，请重新检查卸载范围。没有开始卸载。")
+        worker.stdin.write((json.dumps(current, ensure_ascii=True) + "\nCONFIRM\n").encode("ascii"))
         worker.stdin.close()
         deadline = time.monotonic() + 600
         while not (workspace / "armed").exists():
             if worker.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("卸载事务未保存，未退出应用。")
+                raise RuntimeError("卸载事务未保存，没有开始卸载。")
             time.sleep(.1)
         armed = True
-        lifecycle.destroy()
-        return {"ok": True}
+        return True
     finally:
         if not armed:
             workspace, worker = state.workspace, state.worker
@@ -535,14 +518,15 @@ def run_uninstall(lifecycle, ui, root):
                 if not worker.stdin.closed:
                     worker.stdin.close()
                 try:
-                    worker.wait(timeout=4)
+                    worker.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     worker.terminate()
                     worker.wait(timeout=10)
             if marked:
                 marker.unlink(missing_ok=True)
             if workspace:
-                for name in ("uninstall_worker.ps1", "uninstall_entries.cs", "ready", "armed", "pending.bin", "pending.bin.tmp", "pending.bin.old", "in-use", "Retry.cmd"):
+                for name in ("uninstall_worker.ps1", "uninstall_entries.cs", "ready", "armed", "pending.bin",
+                             "pending.bin.tmp", "pending.bin.old", "in-use", "Retry.cmd"):
                     (workspace / name).unlink(missing_ok=True)
                 if workspace.is_dir():
                     workspace.rmdir()
@@ -550,12 +534,3 @@ def run_uninstall(lifecycle, ui, root):
                     workspace.parent.rmdir()
                 except OSError:
                     pass  # another installation has a pending transaction
-            if sealed and not stopped:
-                try:
-                    http_json(f"{services.origin}/api/updates/cancel-install", method="POST", payload={},
-                              token=services.update_token)
-                except OSError:
-                    pass
-            lifecycle.exiting = False
-            if stopped:
-                lifecycle.start()

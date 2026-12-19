@@ -275,14 +275,6 @@ class NativeAPI:
         os.startfile(str(log_directory(PROJECT)))
         return {"ok": True}
 
-    def uninstall_application(self):
-        self._check_origin()
-        # Unlike startup recovery, deletion is never available on boot/about:blank.
-        if not self._lifecycle.ready or not self._lifecycle.services.origin:
-            raise RuntimeError("请在已启动的桌面应用中打开设置。")
-        from classcue.desktop.uninstall import run_uninstall
-        return run_uninstall(self._lifecycle, self._ui, PROJECT)
-
     def install_update(self):
         self._check_origin()
         lifecycle = self._lifecycle

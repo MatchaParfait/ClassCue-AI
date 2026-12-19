@@ -1376,7 +1376,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         provider, jobs._lock,
         lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
     ))
-    api.include_router(update_router(update_center, jobs, provider, storage_migrating, updating, imports_busy=imports.has_conflicts))
+    api.include_router(update_router(update_center, jobs, provider, storage_migrating, updating))
     api.state.update_center = update_center
     api.state.updating = updating
     api.state.jobs = jobs

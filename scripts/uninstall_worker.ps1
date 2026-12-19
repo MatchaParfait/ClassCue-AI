@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][int]$DesktopPid, [switch]$QuietResult)
+﻿param([Parameter(Mandatory=$true)][int]$DesktopPid, [int]$LauncherPid=0, [switch]$QuietResult)
 # QuietResult suppresses status dialogs on a headless desktop. It can never
 # authorize an uninstall or resume: the native handshake remains mandatory.
 $ErrorActionPreference = 'Stop'
@@ -100,7 +100,7 @@ function Check-Setup {
     try { $entry = $key.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\ClassCue-AI_is1')
         try {
             if ($null -eq $entry) {
-                if ($Record.innoStarted -and ![IO.File]::Exists((Join-Path $Root 'unins000.exe'))) {
+                if ($Record.innoStarted) {
                     $Record.innoDone = $true; Save-Record; return
                 }
                 throw 'Windows 安装登记已变化，未运行卸载器。'
@@ -115,12 +115,16 @@ function Check-Setup {
     } finally { $key.Dispose() }
 
 }
-function Entries([bool]$Apply) {
+function Entries([bool]$Apply, [bool]$SetupOnly=$false) {
     foreach ($p in $Plan.files.PSObject.Properties) {
+        $isSetup = $Plan.setup -and $p.Name -in @('unins000.exe','unins000.dat','.classcue-inno-registration','.classcue-inno-uninstall.exe')
+        if ($SetupOnly -and !$isSetup) { continue }
+        if ($Apply -and !$SetupOnly -and $isSetup) { continue }
         $id = if ($Record.ids -is [Collections.IDictionary]) { $Record.ids[$p.Name] } else { $Record.ids.PSObject.Properties[$p.Name].Value }
         if (!$id) { continue }
         [ClassCueEntries]::Verified([ClassCueEntries]::PathIn($Root,$p.Name), [string]$p.Value, [string]$id, $Apply)
     }
+    if ($SetupOnly) { return }
     foreach ($p in $Plan.trees) {
         $items = if ($Record.treeLists -is [Collections.IDictionary]) { $Record.treeLists[$p] } else { $Record.treeLists.PSObject.Properties[$p].Value }
         $base = [ClassCueEntries]::PathIn($Root,$p)
@@ -133,7 +137,12 @@ function Entries([bool]$Apply) {
 try {
     if ($DesktopPid -gt 0) {
         $DesktopProcess = [Diagnostics.Process]::GetProcessById($DesktopPid)
-        $null = $DesktopProcess.Handle  # bind before acknowledging the *live* desktop
+        $null = $DesktopProcess.Handle  # bind before acknowledging the *live* launcher
+        $Bootloader = $null
+        if ($LauncherPid -gt 0) {
+            $Bootloader = [Diagnostics.Process]::GetProcessById($LauncherPid)
+            $null = $Bootloader.Handle
+        }
         $Plan = [Console]::In.ReadLine() | ConvertFrom-Json
         $Root = [string]$Plan.root
         $Record = [pscustomobject]@{ identity=[ClassCueEntries]::Identity($Root); plan=$Plan; innoStarted=$false; innoDone=$false; armed=$false; cleaned=$false; ids=@{}; treeLists=@{}; dirIds=@{}; linkIds=@{} }
@@ -157,13 +166,18 @@ try {
         if (!$final -or [Console]::In.ReadLine() -ne 'CONFIRM') { return }
         Assert-Transaction
         $Plan = $final | ConvertFrom-Json
-        if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker) { throw '最终发行身份发生变化。' }
+        if ($Plan.root -cne $Root -or $Plan.marker -cne $Record.plan.marker -or
+            $Plan.complete -ne $Record.plan.complete -or $Plan.setup -ne $Record.plan.setup) { throw '最终发行身份发生变化。' }
         $Record.plan = $Plan
         $Record.armed=$true; Save-Record
         $Keep = $true
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'armed'),'armed')
         if (!$DesktopProcess.WaitForExit(120000)) { throw '桌面尚未退出；没有开始卸载。' }
         $DesktopProcess.Dispose()
+        if ($Bootloader) {
+            if (!$Bootloader.WaitForExit(120000)) { throw '卸载界面还没有退出，没有开始删除。' }
+            $Bootloader.Dispose()
+        }
     } else {
         $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Receipt), $Entropy,$Scope)
         $Record = ConvertFrom-Json ($Utf8.GetString($raw))
@@ -192,7 +206,7 @@ try {
         try {
             $Pins = [ClassCueEntries]::Pin($Root,$Record.identity)
             Assert-Transaction
-            foreach ($lease in @('.runtime/desktop_instance.lock','.runtime/frontend_start.lock','data/library/.project.db.backend.lock')) {
+            foreach ($lease in @('.runtime/desktop_instance.lock','.runtime/frontend_start.lock','.runtime/updates/install.lock','data/library/.project.db.backend.lock')) {
                 $p = [ClassCueEntries]::PathIn($Root,$lease)
                 if ([IO.File]::Exists($p)) { $f=[IO.File]::Open($p,'Open','ReadWrite','None'); $f.Dispose() }
             }
@@ -221,6 +235,7 @@ try {
                 } finally { $reg.Dispose() }
                 $Record.innoDone = $true; Save-Record
             }
+            Entries $true $true  # keep the native exit path until other cleanup has passed
             if ($DbLease) {
                 $DbLease.Dispose(); $DbLease=$null
                 # When an existing lock was also listed as a managed file,
@@ -240,7 +255,7 @@ try {
                 [ClassCueEntries]::Visit($Root,'',$false,$true,$true)
             }
             $Complete=$true; $Keep=$false
-            $message = '此安装已经卸载。'
+            $message = if ($Plan.complete) { '此安装已经卸载。' } else { '程序已经卸载，课程、设置和模型已保留。' }
             if ($left.Count) { $message += "`n以下未能证明独占归属的内容已保留：`n" + (($left | Select-Object -First 15) -join "`n") }
             $specific = @($Plan.retained | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
             if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }

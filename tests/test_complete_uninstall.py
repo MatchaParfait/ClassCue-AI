@@ -310,25 +310,6 @@ def test_missing_or_modified_marker_cannot_enable_uninstall(install):
         u.build_plan(install)
 
 
-def test_native_cancel_only_previews_without_reserving_stopping_or_arming(tmp_path, monkeypatch):
-    from types import SimpleNamespace as NS
-    from threading import Lock
-    root = tmp_path / "portable"
-    root.mkdir()
-    calls = []
-    # Replace just the module's OS capability object, never os.name globally.
-    monkeypatch.setattr(u, "os", NS(name="nt"))
-    monkeypatch.setattr(u, "setup_install", lambda _: None)
-    monkeypatch.setattr(u, "prepare_review", lambda *_: calls.append("read-only preview"))
-    monkeypatch.setattr(u, "build_plan", lambda *args, **kwargs: {"external": []})
-    monkeypatch.setattr(u.ctypes, "windll", NS(user32=NS(MessageBoxW=lambda *args: 7)), raising=False)
-    life = NS(guard=Lock(),ready=True,starting=False,exiting=False,unsaved_changes=False,dialog=None,
-              services=NS(status=lambda: calls.append("status")))
-    ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
-    assert u.run_uninstall(life,ui,root) == {"cancelled":True}
-    assert calls == ["status", "read-only preview"] and not life.exiting and not (root/u.PENDING).exists()
-
-
 def _install_windows_fixture(tmp_path, payload):
     """Build the actual .iss on a disposable GitHub-hosted Windows user; no
     production signing keys, publisher action, tag or Release is involved."""
@@ -360,39 +341,15 @@ def _install_windows_fixture(tmp_path, payload):
     source = Path(__file__).resolve().parents[1] / "release/windows-setup.iss"
     script.write_text(source.read_text(encoding="utf-8"), encoding="utf-8-sig")
     out = tmp_path / "setup-output"; out.mkdir()
+    bridge = payload / "scripts/Uninstall.exe"
     args = [str(compiler), "/DAppVersion=1.2.0", "/DPayload=" + str(payload),
+            *([f"/DUninstallBridgeSHA={digest(bridge)}"] if bridge.is_file() else []),
             "/DOutput=" + str(out), "/DMessages=" + str(compiler.parent / "Default.isl"), str(script)]
     subprocess.run(args, check=True, timeout=60)
     root = tmp_path / "安装后 清理"
     subprocess.run([str(out / "ClassCue-AI-1.2.0-Windows-x64-Setup.exe"), "/VERYSILENT",
                     "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + str(root)], check=True, timeout=60)
     return root
-
-
-def test_only_native_can_seal_and_busy_work_remains_intact(tmp_path):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from types import SimpleNamespace as NS
-    from threading import RLock, Event
-    from api.updates import router
-    from classcue.desktop.runtime import native_update_token
-    app = FastAPI()
-    service = NS(root=tmp_path, guard=RLock(), working=False, downloading=False)
-    jobs = NS(_lock=RLock(), is_running=lambda: False)
-    provider = NS(get=lambda: NS(list_paused_jobs=lambda: []))
-    migrating, updating = Event(), Event()
-    import_busy = [True]
-    app.include_router(router(service, jobs, provider, migrating, updating, imports_busy=lambda: import_busy[0]))
-    client = TestClient(app, base_url="http://127.0.0.1")
-    path = "/api/updates/prepare-uninstall"
-    assert client.post(path).status_code == 403
-    auth = {"Authorization": "Bearer " + native_update_token(tmp_path)}
-    assert client.post(path, headers={**auth,"Origin":"http://127.0.0.1"}).status_code == 403
-    assert client.post(path, headers=auth).status_code == 409 and not updating.is_set()
-    import_busy[0] = False
-    assert client.post(path, headers=auth).status_code == 200 and updating.is_set()
-    assert client.post("/api/updates/cancel-install", headers=auth).status_code == 200 and not updating.is_set()
-    assert not (tmp_path / u.PENDING).exists()  # a reservation alone never schedules deletion
 
 
 def test_pending_migration_preserves_recovery_journal(install):
@@ -442,43 +399,42 @@ def test_recorded_update_artifacts_require_signed_bytes_and_preserve_foreign_nei
     assert not {rel(foreign),rel(neighbor),rel(key),rel(fake)}.intersection(result["files"])
 
 
-def test_native_acceptance_reviews_before_prompt_and_waits_for_durable_worker(tmp_path, monkeypatch):
-    """Positive native orchestration with a disposable helper stand-in, no real desktop."""
-    from threading import Lock
+@pytest.mark.parametrize("accept", [True, False])
+def test_external_orchestration_requires_confirmation_and_durable_frozen_plan(install, tmp_path, monkeypatch, accept):
     from types import SimpleNamespace as NS
-    from classcue.desktop import runtime
-    root = tmp_path / "portable"
-    root.mkdir()
     stage = tmp_path / "ClassCue-Uninstall-fixture"
     stage.mkdir()
     events = []
     def record_complete(payload):
-        assert (root/u.PENDING).read_text() == stage.name
-        assert payload.endswith(b"\nCONFIRM\n") and events[-1] == "final plan"
+        assert (install/u.PENDING).read_text() == stage.name
+        assert payload.endswith(b"\nCONFIRM\n") and events[-1] == "native yes"
         events.append("arm")
         (stage/"armed").write_text("armed")
-    fake_worker = NS(stdin=NS(write=record_complete, close=lambda:None))
-    def review(_root, _plan, state):
+    fake_worker = NS(stdin=NS(write=record_complete, close=lambda:None), poll=lambda:0)
+    def review(_root, _plan, state, **kwargs):
         events.append("frozen preview")
         state.worker = fake_worker
         state.workspace = stage
-    def plan(*args, **kwargs):
-        events.append("final plan" if "stop" in events else "initial plan")
-        return {"external":[], "marker":"sha","files":{}, "trees":[], "dirs":[]}
-    def confirm(*args):
+    def confirm():
         assert events[-1] == "frozen preview"
-        events.append("native yes")
-        return 6
-    monkeypatch.setattr(u, "os", NS(name="nt"))
-    monkeypatch.setattr(u, "setup_install", lambda _:None)
-    monkeypatch.setattr(u, "build_plan", plan)
+        assert not (install/u.PENDING).exists()
+        events.append("native yes" if accept else "cancel")
+        return accept
+    if os.name != "nt":
+        monkeypatch.setattr(u, "setup_install", lambda _:None)
     monkeypatch.setattr(u, "prepare_review", review)
-    monkeypatch.setattr(u.ctypes, "windll", NS(user32=NS(MessageBoxW=confirm)), raising=False)
-    monkeypatch.setattr(runtime, "http_json", lambda *args, **kwargs: events.append("seal"))
-    services = NS(status=lambda:None, origin="local", update_token="fixture",
-                  stop=lambda **kwargs: events.append("stop"))
-    life = NS(guard=Lock(), ready=True, starting=False, exiting=False, unsaved_changes=False,
-              dialog=None, services=services, destroy=lambda:events.append("exit"))
-    ui = NS(window=NS(native=NS(Handle=NS(ToInt64=lambda: 1))))
-    assert u.run_uninstall(life,ui,root) == {"ok":True}
-    assert events == ["initial plan","frozen preview","native yes","seal","stop","final plan","arm","exit"]
+    plan = u.build_plan(install, include_data=False)
+    assert u.arm_external_uninstall(install,plan,confirm) is accept
+    assert events == (["frozen preview","native yes","arm"] if accept else ["frozen preview","cancel"])
+    assert (install/u.PENDING).exists() == accept
+    assert (install/u.MARKER).is_file()
+
+
+def test_advanced_retention_never_plans_course_settings_or_models(install):
+    for path in ("data/library/project.db", "data/desktop_settings.json", "models/asr/weights.bin",
+                 ".runtime/webview/session", "data/openai_compatible_api_key.dpapi"):
+        put(install/path)  # even a malformed course DB must not be opened in preserve mode
+    plan = u.build_plan(install, include_data=False)
+    assert plan["complete"] is False
+    assert not any(p.startswith(("data/","models/",".runtime/")) for p in plan["files"])
+    assert set(plan["retained"]) == {"data","models",".runtime"}
