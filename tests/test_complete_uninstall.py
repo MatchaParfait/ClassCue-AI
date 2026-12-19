@@ -79,6 +79,11 @@ def test_setup_proves_registration_files_instead_of_executing_them(install):
     with pytest.raises(ValueError, match="旧版 Setup"):
         u.build_plan(install, "1.0.0")
     a,b = (put(install / n) for n in ("unins000.exe", "unins000.dat"))
+    data=put(install/"data/desktop_settings.json")
+    put(install/u.SETUP_RECORD,b"malformed proof")
+    with pytest.raises(ValueError,match="安装回执无效"):
+        u.build_plan(install,"1.0.0",include_data=False)
+    assert a.is_file() and b.is_file() and data.is_file()
     put(install / u.SETUP_RECORD, f"{digest(a)}\r\n{digest(b)}".encode())
     assert u.build_plan(install, "1.0.0")["files"]["unins000.dat"] == digest(b)
     a.write_bytes(b"new owner")
@@ -169,6 +174,17 @@ if ([IO.File]::Exists((Join-Path $private 'cache')) -or ![IO.File]::Exists((Join
     assert not (fixture/"owned.dat").exists()
     assert (fixture/"user.txt").read_bytes() == b"user changed after preview" and other.read_bytes() == b"test"
 
+def assert_retry_busy(stage,marker):
+    receipt=stage/"pending.bin"
+    before, pending = receipt.read_bytes(), marker.read_bytes()
+    retry=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass",
+                          "-File",str(stage/"uninstall_worker.ps1"),"0","-QuietResult"],
+                         cwd=stage.parent,capture_output=True,timeout=25)
+    assert retry.returncode==3, retry.stderr
+    assert receipt.read_bytes()==before and marker.read_bytes()==pending
+    assert (stage/"Retry.cmd").is_file()
+
+
 @pytest.mark.skipif(os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
                     or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
                     reason="isolated Windows GitHub-hosted runner only; never a user's desktop")
@@ -250,6 +266,7 @@ def test_packaged_worker_exits_after_host_and_preserves_neighbor_files(tmp_path,
         marker.write_text(stage.name, encoding="ascii")
         helper.stdin.write(encoded + b"CONFIRM\n"); helper.stdin.close()
         wait((stage/"armed").exists)
+        assert_retry_busy(stage, marker)
         assert owned.is_file() and personal.is_file() and library.is_file() and cache.is_file()
         late = put(profile / "placed-after-confirmation.txt")  # must not enlarge the deletion plan
         host.stdin.close(); host.wait(timeout=5)
@@ -526,6 +543,7 @@ def test_windows_preview_pipe_abrupt_eof_releases_own_pending_only(tmp_path,inst
         assert (workspace/"Retry.cmd").is_file()
         token=workspace.name if owned else "ClassCue-Uninstall-other-transaction"
         u.publish_pending(install,token)
+        assert_retry_busy(workspace,install/u.PENDING)
         worker.stdin.close()  # coordinator died after publication, before CONFIRM
         host.terminate(); host.wait(timeout=10)
         assert worker.wait(timeout=20)==0,worker.stderr.read()

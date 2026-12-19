@@ -2,6 +2,10 @@
 # QuietResult suppresses status dialogs on a headless desktop. It can never
 # authorize an uninstall or resume: the native handshake remains mandatory.
 $ErrorActionPreference = 'Stop'
+# Retry.cmd may inherit its own directory as cwd. Don't keep any part of the
+# recovery workspace open after this script has finished its cleanup.
+Set-Location -LiteralPath ([Environment]::SystemDirectory)
+[Environment]::CurrentDirectory = [Environment]::SystemDirectory
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Security
 Add-Type -Path (Join-Path $PSScriptRoot 'uninstall_entries.cs')
@@ -15,6 +19,7 @@ $Keep = $false
 $Complete = $false
 $Pins = $null
 $Guard = $null
+$GuardPath = Join-Path $PSScriptRoot 'in-use'
 $DbLease = $null
 $SetupDone = $false
 $Committed = $false
@@ -160,6 +165,21 @@ function Entries([bool]$Apply, [bool]$SetupOnly=$false) {
     }
 }
 try {
+    # Ownership starts before publishing even an unarmed recovery receipt.
+    # A second Resume never reads a stale snapshot or removes this helper's
+    # marker/PIN while the owner is waiting, arming or applying cleanup.
+    try {
+        $Guard = [IO.FileStream]::new($GuardPath,'OpenOrCreate','ReadWrite','None',4096,
+                     [IO.FileOptions]::DeleteOnClose)
+    } catch [IO.IOException] {
+        $Keep = $true
+        $busy = '此卸载仍在进行。当前窗口不会修改标记或恢复记录。请返回原卸载窗口。'
+        [Console]::Error.WriteLine($busy)
+        if (!$QuietResult -and [Environment]::UserInteractive) {
+            [void][Windows.Forms.MessageBox]::Show($busy,'ClassCue-AI','OK','Warning')
+        }
+        exit 3
+    }
     if ($DesktopPid -gt 0) {
         $DesktopProcess = [Diagnostics.Process]::GetProcessById($DesktopPid)
         $null = $DesktopProcess.Handle  # bind before acknowledging the *live* launcher
@@ -206,6 +226,8 @@ try {
             $Bootloader.Dispose()
         }
     } else {
+        $Keep = $true
+        # Always read after obtaining the same guard as the original worker.
         $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Receipt), $Entropy,$Scope)
         $Record = ConvertFrom-Json ($Utf8.GetString($raw))
         $Plan = $Record.plan; $Root = [string]$Plan.root
@@ -223,7 +245,6 @@ try {
         $mode = if ($Plan.complete) { '彻底卸载' } else { '保留资料的卸载' }
         if ((Show "是否继续先前确认的${mode}？`n$Root" YesNo Warning) -ne 'Yes') { return }
     }
-    $Guard = [IO.File]::Open((Join-Path $PSScriptRoot 'in-use'), 'OpenOrCreate', 'ReadWrite', 'None')
     if ($Record.cleaned -and ![IO.File]::Exists($Marker)) {
         # Files were already committed. Never touch a recreated installation.
         if ([IO.Directory]::Exists($Root) -and [ClassCueEntries]::Identity($Root) -eq $Record.identity) {
@@ -307,24 +328,29 @@ try {
 } finally {
     if ($DbLease) { $DbLease.Dispose() }
     if ($Pins) { foreach ($h in $Pins) { $h.Dispose() } }
-    if ($Guard) { $Guard.Dispose() }
-    if (!$Keep -and !$Committed -and $DesktopPid -gt 0) {
-        try { Release-UnconfirmedMarker }
-        catch {
-            # We couldn't prove ours was released. Leave the DPAPI receipt and
-            # Retry.cmd in place, never strand a launch-blocking marker.
-            $Keep = $true
-            [Console]::Error.WriteLine($_.Exception.Message)
+    try {
+        if (!$Keep -and !$Committed -and $DesktopPid -gt 0) {
+            try { Release-UnconfirmedMarker }
+            catch {
+                # Uncertain ownership: keep the DPAPI receipt and Retry.cmd.
+                $Keep = $true
+                [Console]::Error.WriteLine($_.Exception.Message)
+            }
         }
+        if (!$Keep -and $Guard) {
+            # Make the receipt impossible to replay while we still own the lock.
+            # Keep neither a replay window nor an 'in-use' file on success.
+            foreach ($f in @($Receipt,($Receipt+'.tmp'),($Receipt+'.old'),$Retry,$Ready,
+                             (Join-Path $PSScriptRoot 'armed'),(Join-Path $PSScriptRoot 'uninstall_entries.cs'),$PSCommandPath)) {
+                if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
+            }
+        }
+    } finally {
+        if ($Guard) { $Guard.Dispose() }
     }
-    if (!$Keep) {
-        foreach ($f in @($Ready,(Join-Path $PSScriptRoot 'armed'),(Join-Path $PSScriptRoot 'in-use'),$Receipt,($Receipt+'.tmp'),($Receipt+'.old'),$Retry,(Join-Path $PSScriptRoot 'uninstall_entries.cs'),$PSCommandPath)) {
-            if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
-        }
-        if (![IO.Directory]::EnumerateFileSystemEntries($PSScriptRoot).GetEnumerator().MoveNext()) {
-            [IO.Directory]::Delete($PSScriptRoot)
-            try { [IO.Directory]::Delete((Split-Path -Parent $PSScriptRoot)) } catch [IO.IOException] { }
-        }
+    if (!$Keep -and ![IO.Directory]::EnumerateFileSystemEntries($PSScriptRoot).GetEnumerator().MoveNext()) {
+        try { [IO.Directory]::Delete($PSScriptRoot) } catch [IO.IOException] { }
+        try { [IO.Directory]::Delete((Split-Path -Parent $PSScriptRoot)) } catch [IO.IOException] { }
     }
 }
 

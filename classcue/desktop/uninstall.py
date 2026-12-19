@@ -516,7 +516,7 @@ def prepare_review(root, plan, state, *, launcher_parent=0, quiet=False):
     state.worker = worker = subprocess.Popen([str(powershell), "-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy",
                                "Bypass", "-File", str(workspace / "uninstall_worker.ps1"), str(os.getpid()),
                                "-LauncherPid", str(launcher_parent), *(["-QuietResult"] if quiet else [])],
-                              stdin=subprocess.PIPE, cwd=workspace.parent,
+                              stdin=subprocess.PIPE, cwd=workspace.parent.parent,
                               creationflags=subprocess.CREATE_NO_WINDOW)
     worker.stdin.write((json.dumps(plan, ensure_ascii=True) + "\n").encode("ascii"))
     worker.stdin.flush()

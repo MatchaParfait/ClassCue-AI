@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 from uuid import uuid4
 from zipfile import ZipFile
@@ -180,7 +181,8 @@ class WindowsDesktop:
         pytest.fail(f"未在隔离桌面看到 {text}，最近标题和控件：{[(title, self.elements(hwnd)) for hwnd,title,_ in recent]!r}")
 
     def click(self, hwnd, label):
-        item=next(((child,text) for child,text,kind in self.elements(hwnd) if text==label and "BUTTON" in kind.upper()), None)
+        item=next(((child,text) for child,text,kind in self.elements(hwnd)
+                   if text.replace("&","")==label and "BUTTON" in kind.upper()), None)
         assert item, (label,self.elements(hwnd))
         child=item[0]
         identifier=self.u.GetDlgCtrlID(w.HWND(child)) & 0xffff
@@ -190,8 +192,24 @@ class WindowsDesktop:
         assert self.u.PostMessageW(w.HWND(hwnd),0x111,identifier,0)
 
     def close(self):
+        owners = {}
         for hwnd, _, _ in self.elements():
+            try:
+                proc=self.owner_process(hwnd)
+                if proc.pid in owners:
+                    proc.close()
+                else:
+                    owners[proc.pid]=proc
+            except OSError:
+                pass  # the observed fixture window has already closed
             self.u.PostMessageW(w.HWND(hwnd),0x10,0,0)
+        for proc in owners.values():
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                proc.close()
         self.u.CloseDesktop(w.HANDLE(self.handle))
 
 
@@ -199,7 +217,7 @@ class WindowsDesktop:
 @pytest.mark.parametrize(("channel","action"), [
     ("zip","complete"), ("zip","preserve"), ("zip","cancel"), ("zip","migrated"),
     ("setup","complete"), ("setup","preserve"), ("setup","cancel"),
-    ("setup","silent"), ("setup","legacy"),
+    ("setup","silent"), ("setup","legacy"), ("setup","corrupt"),
 ])
 def test_real_external_uninstall(tmp_path, external_bundle, channel, action, capsys):
     import winreg
@@ -220,6 +238,8 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
         assert Path(entry) == root / "unins000.exe"
         if action == "legacy":
             legacy_receipt.unlink()
+        elif action == "corrupt":
+            legacy_receipt.write_bytes(b"bad receipt, not authorized for removal")
     settings = put(root/"data/desktop_settings.json", b"{}")
     library = put(root/"data/library/project.db")
     library.unlink()
@@ -263,14 +283,30 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
         if action == "silent":
             assert proc.wait(timeout=65)==0
         elif action == "legacy":
-            hwnd,_=control.window("常规卸载",classic=True)
-            control.message(hwnd,1)
-            hwnd,_=control.window("Are you sure",classic=True)
-            control.message(hwnd,6)
+            hwnd,items=control.window("Windows 常规卸载",classic=True)
+            yes=next(text.replace("&","") for _,text,kind in items
+                     if "BUTTON" in kind.upper() and text.replace("&","") in {"Yes","是","是(Y)"})
+            control.click(hwnd,yes)
             assert proc.wait(timeout=65)==0
         else:
             hwnd, items=control.window("彻底卸载 ClassCue-AI")
             assert "仅卸载程序，保留课程、设置和模型" not in {title for _,title,_ in items}
+            if action == "corrupt":
+                control.click(hwnd,"继续彻底卸载")
+                hwnd,items=control.window("Windows 安装回执无效",classic=True)
+                owner=control.owner_process(hwnd)
+                try:
+                    ok=next(text.replace("&","") for _,text,kind in items
+                            if "BUTTON" in kind.upper() and text.replace("&","") in {"OK","确定"})
+                    control.click(hwnd,ok)
+                    assert owner.wait(timeout=20)==1
+                finally:
+                    owner.close()
+                assert owned.is_file() and course.is_file() and library.is_file() and not (root/core.PENDING).exists()
+                assert legacy_receipt.read_bytes()==b"bad receipt, not authorized for removal"
+                with capsys.disabled():
+                    print("ClassCue external uninstall: setup / corrupt receipt refused")
+                return
             if action == "preserve":
                 control.click(hwnd,"高级选项…")
                 control.window("仅卸载程序，保留课程、设置和模型")
@@ -331,23 +367,30 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
         with capsys.disabled():
             print(f"ClassCue external uninstall: {channel} / {action} verified")
     finally:
-        control.close()
-        if proc is not None:
-            try:
-                if proc.poll() is None:
+        original_error=sys.exc_info()[1]
+        try:
+            control.close()
+            if proc is not None:
+                try:
+                    proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
                     proc.terminate()
                     proc.wait(timeout=15)
-            finally:
-                proc.close()
-        # An intentionally cancelled Setup or failed test may still be installed.
-        # Only clean this fixture, never another user's installation.
-        if channel=="setup" and Path(entry).is_file() and (root/"unins000.dat").is_file():
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags) as key:
-                    fixture_location=Path(winreg.QueryValueEx(key,"InstallLocation")[0])
-            except FileNotFoundError:
-                pass
-            else:
-                if fixture_location==root and not (root/core.PENDING).exists():
-                    subprocess.run([entry,"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],
-                                   cwd=tmp_path,check=True,timeout=70)
+                finally:
+                    proc.close()
+            # Only clean this fixture's installation, after its processes
+            # have exited. Never conceal the primary assertion with cleanup.
+            if channel=="setup" and Path(entry).is_file() and (root/"unins000.dat").is_file():
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags) as key:
+                        fixture_location=Path(winreg.QueryValueEx(key,"InstallLocation")[0])
+                except FileNotFoundError:
+                    pass
+                else:
+                    if fixture_location==root and not (root/core.PENDING).exists():
+                        subprocess.run([entry,"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],
+                                       cwd=tmp_path,check=True,timeout=70)
+        except Exception as cleanup_error:
+            if original_error is None:
+                raise
+            original_error.add_note(f"Isolated Windows fixture cleanup: {cleanup_error}")

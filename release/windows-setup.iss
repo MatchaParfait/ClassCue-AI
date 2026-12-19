@@ -28,6 +28,9 @@ RestartApplications=no
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "{#Messages}"
 
+[Messages]
+chinesesimplified.ConfirmUninstall=是否继续 Windows 常规卸载？此操作会移除程序和快捷方式，保留课程、数据库、设置和已下载的模型。
+
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 #ifdef UninstallBridgeSHA
@@ -89,13 +92,6 @@ begin
   end;
 end;
 
-function LegacyUninstall: Boolean;
-begin
-  MsgBox('此副本没有可用的彻底卸载回执。继续 Windows 常规卸载会移除程序和快捷方式、保留课程、数据库、设置和模型。',
-    mbInformation, MB_OK);
-  Result := True; // Inno owns the ordinary final confirmation.
-end;
-
 #ifdef UninstallBridgeSHA
 function UninstallProcessId: LongWord;
   external 'GetCurrentProcessId@kernel32.dll stdcall uninstallonly';
@@ -136,21 +132,23 @@ begin
 #ifdef UninstallBridgeSHA
   Root := ExpandConstant('{app}');
   Bridge := AddBackslash(Root) + '.classcue-inno-uninstall.exe';
-  if not FileExists(AddBackslash(Root) + '.classcue-inno-registration') or not FileExists(Bridge) then
+  if not FileExists(AddBackslash(Root) + '.classcue-inno-registration') then
   begin
-    Result := LegacyUninstall;
+    Result := True; // Inno shows its own data-preserving confirmation.
     Exit;
   end;
+  Result := False;
   try
-    if CompareText(GetSHA256OfFile(Bridge), '{#UninstallBridgeSHA}') <> 0 then
-    begin
-      Result := LegacyUninstall;
-      Exit;
-    end;
+    if not FileExists(Bridge) then
+      MsgBox('此安装的卸载助手缺失。没有删除任何内容。', mbError, MB_OK)
+    else if CompareText(GetSHA256OfFile(Bridge), '{#UninstallBridgeSHA}') <> 0 then
+      MsgBox('此安装的卸载助手校验失败。没有删除任何内容。', mbError, MB_OK)
+    else
+      Result := True; // allow the handoff logic below, not native removal
   except
-    Result := LegacyUninstall;
-    Exit;
+    MsgBox('无法核实此安装的卸载助手。没有删除任何内容。', mbError, MB_OK);
   end;
+  if not Result then Exit;
   // Inno owns unins000.dat exclusively during this callback; transfer without
   // mutating files or registry. The bridge binds both handles, then waits for
   // Inno to exit before opening the real user-facing uninstaller.
@@ -179,7 +177,7 @@ begin
   end;
   if Failure <> '' then MsgBox(Failure, mbError, MB_OK);
 #else
-  Result := LegacyUninstall;
+  Result := True; // Inno shows its own data-preserving confirmation.
 #endif
 end;
 
