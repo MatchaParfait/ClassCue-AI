@@ -19,7 +19,6 @@ $Keep = $false
 $Complete = $false
 $Pins = $null
 $Guard = $null
-$GuardPath = Join-Path $PSScriptRoot 'in-use'
 $DbLease = $null
 $SetupDone = $false
 $Committed = $false
@@ -168,11 +167,9 @@ try {
     # Ownership starts before publishing even an unarmed recovery receipt.
     # A second Resume never reads a stale snapshot or removes this helper's
     # marker/PIN while the owner is waiting, arming or applying cleanup.
-    try {
-        $Guard = [IO.FileStream]::new($GuardPath,'OpenOrCreate','ReadWrite','None',4096,
-                     [IO.FileOptions]::DeleteOnClose)
-    } catch [IO.IOException] {
-        $Keep = $true
+    $Keep = $true  # no receipt or fixture file may be deleted without ownership
+    $Guard = [ClassCueEntries]::TryLockWorkspace($PSScriptRoot)
+    if (!$Guard) {
         $busy = '此卸载仍在进行。当前窗口不会修改标记或恢复记录。请返回原卸载窗口。'
         [Console]::Error.WriteLine($busy)
         if (!$QuietResult -and [Environment]::UserInteractive) {
@@ -181,6 +178,11 @@ try {
         exit 3
     }
     if ($DesktopPid -gt 0) {
+        if (@($Ready,$Retry,$Receipt,($Receipt+'.tmp'),($Receipt+'.old'),(Join-Path $PSScriptRoot 'armed')) |
+            Where-Object { Test-Path -LiteralPath $_ }) {
+            throw '此恢复目录已经有另一份事务。不会删除或覆盖它。'
+        }
+        $Keep = $false
         $DesktopProcess = [Diagnostics.Process]::GetProcessById($DesktopPid)
         $null = $DesktopProcess.Handle  # bind before acknowledging the *live* launcher
         $Bootloader = $null
@@ -338,11 +340,16 @@ try {
             }
         }
         if (!$Keep -and $Guard) {
-            # Make the receipt impossible to replay while we still own the lock.
-            # Keep neither a replay window nor an 'in-use' file on success.
+            # Make the receipt impossible to replay while we still own the
+            # mutex. The mutex never creates, opens or deletes a disk file.
             foreach ($f in @($Receipt,($Receipt+'.tmp'),($Receipt+'.old'),$Retry,$Ready,
                              (Join-Path $PSScriptRoot 'armed'),(Join-Path $PSScriptRoot 'uninstall_entries.cs'),$PSCommandPath)) {
-                if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
+                if ([IO.File]::Exists($f)) {
+                    try {
+                        $id = [ClassCueEntries]::FileId($f)
+                        if ($id) { [ClassCueEntries]::Verified($f,'',$id,$true) }
+                    } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+                }
             }
         }
     } finally {

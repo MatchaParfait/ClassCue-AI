@@ -6,6 +6,10 @@ using System.IO;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -83,6 +87,66 @@ public static class ClassCueEntries
             if (Identity(root) != expected) throw new IOException("Installation changed");
             return pins;
         } catch { foreach (var h in pins) h.Dispose(); throw; }
+    }
+    // Use a Windows kernel object, not a lock file. Name it by actual
+    // directory identity plus the user SID (not spelling/mapped path), so
+    // the same user cannot run two recovery workers from different sessions.
+    public sealed class WorkspaceLock : IDisposable {
+        readonly Mutex gate;
+        readonly List<SafeFileHandle> pins;
+        internal WorkspaceLock(Mutex gate, List<SafeFileHandle> pins) {
+            this.gate = gate;
+            this.pins = pins;
+        }
+        public void Dispose() {
+            try { gate.ReleaseMutex(); }
+            finally {
+                gate.Dispose();
+                foreach (var h in pins) h.Dispose();
+            }
+        }
+    }
+    public static WorkspaceLock TryLockWorkspace(string workspace) {
+        string id = Identity(workspace);
+        var pins = Pin(workspace, id);
+        Mutex gate = null;
+        bool held = false, passed = false;
+        try {
+            SecurityIdentifier sid;
+            using (var user = WindowsIdentity.GetCurrent()) sid = user.User;
+            string label;
+            using (var hash = SHA256.Create()) {
+                label = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(sid.Value + ":" + id)))
+                    .Replace('/', '_').Replace('+', '-');
+            }
+            var policy = new MutexSecurity();
+            policy.SetOwner(sid);
+            policy.SetAccessRuleProtection(true, false);
+            policy.AddAccessRule(new MutexAccessRule(sid, MutexRights.FullControl, AccessControlType.Allow));
+            bool created;
+            gate = new Mutex(false, @"Global\ClassCue-AI.Uninstall." + label, out created, policy);
+            var actual = gate.GetAccessControl();
+            var rules = actual.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            if (!sid.Equals(actual.GetOwner(typeof(SecurityIdentifier))) || rules.Count != 1)
+                throw new UnauthorizedAccessException("Uninstall transaction mutex has unexpected ownership.");
+            var ownerRule = rules[0] as MutexAccessRule;
+            if (ownerRule == null || !sid.Equals(ownerRule.IdentityReference) || ownerRule.IsInherited
+                    || ownerRule.AccessControlType != AccessControlType.Allow
+                    || ownerRule.MutexRights != MutexRights.FullControl)
+                throw new UnauthorizedAccessException("Uninstall transaction mutex has unexpected access.");
+            try { held = gate.WaitOne(0); }
+            catch (AbandonedMutexException) { held = true; } // re-read the durable record while holding it
+            if (!held) return null;
+            var result = new WorkspaceLock(gate, pins);
+            passed = true;
+            return result;
+        } finally {
+            if (!passed) {
+                if (held) gate.ReleaseMutex();
+                if (gate != null) gate.Dispose();
+                foreach (var h in pins) h.Dispose();
+            }
+        }
     }
     public static SafeFileHandle Lease(string p) {
         SafeFileHandle handle = null;

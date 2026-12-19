@@ -605,7 +605,7 @@ def arm_external_uninstall(root, plan, confirm, *, launcher_parent=0, quiet=Fals
                     error.add_note(f"若待处理标记仍在，可运行本机恢复程序：{workspace / 'Retry.cmd'}")
             if workspace and not marked:
                 for name in ("uninstall_worker.ps1", "uninstall_entries.cs", "ready", "armed", "pending.bin",
-                             "pending.bin.tmp", "pending.bin.old", "in-use", "Retry.cmd"):
+                             "pending.bin.tmp", "pending.bin.old", "Retry.cmd"):
                     (workspace / name).unlink(missing_ok=True)
                 if workspace.is_dir():
                     workspace.rmdir()

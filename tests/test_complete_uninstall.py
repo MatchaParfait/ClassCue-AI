@@ -527,6 +527,8 @@ def test_windows_preview_pipe_abrupt_eof_releases_own_pending_only(tmp_path,inst
     plan=u.build_plan(install,include_data=False)
     workspace=tmp_path/"ClassCue-Uninstall-eof-fixture"
     workspace.mkdir()
+    unowned = put(workspace/"in-use",b"an ordinary user file, not a lock")
+    outside = put(tmp_path/"outside"/"in-use",b"untouched outside")
     for name in ("uninstall_worker.ps1","uninstall_entries.cs"):
         shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,workspace/name)
     host=subprocess.Popen([sys.executable,"-c","input()"],stdin=subprocess.PIPE)
@@ -548,7 +550,8 @@ def test_windows_preview_pipe_abrupt_eof_releases_own_pending_only(tmp_path,inst
         host.terminate(); host.wait(timeout=10)
         assert worker.wait(timeout=20)==0,worker.stderr.read()
         assert program.is_file() and library.is_file()
-        assert not workspace.exists()
+        assert list(workspace.iterdir()) == [unowned]
+        assert unowned.read_bytes()==b"an ordinary user file, not a lock" and outside.read_bytes()==b"untouched outside"
         marker=install/u.PENDING
         if owned:
             assert not marker.exists()
@@ -558,3 +561,21 @@ def test_windows_preview_pipe_abrupt_eof_releases_own_pending_only(tmp_path,inst
         for proc in (host,worker):
             if proc is not None and proc.poll() is None:
                 proc.terminate(); proc.wait(timeout=10)
+
+
+@pytest.mark.skipif(os.name != "nt",reason="native recovery lock and DPAPI")
+def test_windows_invalid_receipt_does_not_delete_unmanaged_workspace_or_outside(tmp_path):
+    import shutil
+    workspace=tmp_path/"ClassCue-Uninstall-invalid-receipt"
+    workspace.mkdir()
+    receipt=put(workspace/"pending.bin",b"an invalid receipt")
+    unowned=put(workspace/"in-use",b"an ordinary user file, not a lock")
+    outside=put(tmp_path/"outside"/"in-use",b"untouched outside")
+    for name in ("uninstall_worker.ps1","uninstall_entries.cs"):
+        shutil.copyfile(Path(__file__).resolve().parents[1]/"scripts"/name,workspace/name)
+    result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-STA","-ExecutionPolicy","Bypass",
+                           "-File",str(workspace/"uninstall_worker.ps1"),"0","-QuietResult"],
+                          cwd=tmp_path,capture_output=True,timeout=30)
+    assert result.returncode==1 and b"Unprotect" in result.stderr, result.stderr
+    assert receipt.read_bytes()==b"an invalid receipt"
+    assert unowned.read_bytes()==b"an ordinary user file, not a lock" and outside.read_bytes()==b"untouched outside"
