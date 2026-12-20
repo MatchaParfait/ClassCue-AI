@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createBrowserRouter, RouterProvider, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, type Location } from "react-router-dom";
-import { MATERIALS_ENABLED } from "./featureFlags";
+import { MATERIALS_ENABLED, TABLET_TRANSFER_ENABLED } from "./featureFlags";
 import { createLibraryFolder, deleteLibraryFolder, deleteSelectedVideos, deleteVideo, getLatestBatch, getLatestLibraryUndo, getLatestLibraryRedo, getLibrary, getPausedJobs, getVideos, getLibraryStatus, moveLibraryFolder, moveVideoToFolder, renameLibraryFolder, renameVideoFile, reorderLibrary, undoLibraryEdit, redoLibraryEdit } from "./api/client";
 import type { LibraryFolder, LibraryOrderItem } from "./api/client";
 import { GlobalSearchProvider, GlobalSearchButton } from "./components/GlobalSearch";
@@ -1247,8 +1247,11 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
             {trashBusyKey === `folder-${item.folder.id}` ? <LoaderCircle className="spin" size={16} /> : <Trash2 size={16} />}
           </button>
           <button className="icon-button device-folder-send" type="button" title="发送到平板" aria-label={`发送文件夹“${item.folder.name}”到平板`}
-            disabled={id === null || count === 0 || !libraryId} onPointerDown={event => event.stopPropagation()}
-            onClick={event => { event.stopPropagation(); if (id !== null) openDeviceTransfer({ title: item.folder.name, folderId: id }); }}>
+            aria-haspopup="dialog" disabled={TABLET_TRANSFER_ENABLED && (id === null || count === 0 || !libraryId)}
+            onPointerDown={event => event.stopPropagation()} onClick={event => {
+              event.stopPropagation();
+              openDeviceTransfer(id === null ? undefined : { title: item.folder.name, folderId: id });
+            }}>
             <Cable size={16} />
           </button>
           <span className="drag-handle" title={movingFolders.has(item.key) ? "正在移动文件夹" : "拖到文件夹中央移入，拖到边缘排序"}>

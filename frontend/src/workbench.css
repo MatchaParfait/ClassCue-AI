@@ -430,6 +430,12 @@ body[data-library-pointer-drag="true"] * { cursor: grabbing !important; user-sel
 @media (min-width: 1100px) { .folder-window-list.library-grid-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 1400px) { .library-grid-list { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1700px) { .library-grid-list { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.tablet-notice-backdrop { z-index: 70; }
+.tablet-notice { display: grid; gap: 16px; }
+.tablet-notice h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; }
+.tablet-notice h2 svg { color: var(--ui-accent-strong); }
+.tablet-notice p { margin: 0; line-height: 1.65; }
+.tablet-notice button { justify-self: end; }
 .study-share-backdrop { z-index: 65; }
 .study-share-dialog {
   box-sizing: border-box; width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 64px);
