@@ -4685,6 +4685,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api.include_router(retired_vectors_router(
         DIRECTORY_PROJECT_ROOT, provider, jobs, ensure_file_changes_allowed, updating, recovery_needs_restart,
     ))
+    from api.study_bundles import router as study_bundle_router
+    api.include_router(study_bundle_router(provider, jobs._lock, share_block_reason))
     from api.desktop_links import router as desktop_links_router
     api.include_router(desktop_links_router(DIRECTORY_PROJECT_ROOT, provider, jobs))
     from classcue.desktop.frontend_host import mount_frontend

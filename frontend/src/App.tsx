@@ -65,6 +65,7 @@ import { RecallSelectionScope, RecallSelectionSync, useRecallSelection } from ".
 import { WorkbenchPanel } from "./components/WorkbenchPanel";
 import { ToolbarMenu } from "./components/ToolbarMenu";
 import { VideoMoveMenu } from "./components/VideoMoveMenu";
+import { FolderStudyBundleButton } from "./components/FolderStudyBundleButton";
 import { StudyShareExportMenuItem, StudyShareImportButton } from "./components/StudyShareControls";
 import { DeviceTransferButton, DeviceTransferSendMenuItem } from "./components/DeviceTransferControls";
 import { openDeviceTransfer } from "./api/deviceTransfers";
@@ -1511,7 +1512,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           breadcrumbs={folderBreadcrumbs}
           onNavigate={(id) => { clearDragState(); if (id) setFolderId(id); else closeFolder(); }}
           onCreateFolder={() => { setCreateError(null); setIsCreatingFolder(true); }}
-          toolbarActions={<>{libraryHistoryControls}{libraryId && <button type="button" className="icon-button" title="本文件夹书签" aria-label="本文件夹书签" aria-haspopup="dialog"
+          toolbarActions={<>{libraryHistoryControls}{libraryId && activeFolder && parseFolderId(folderId) != null &&
+            <FolderStudyBundleButton key={`${libraryId}:${folderId}`} libraryId={libraryId}
+              folderId={parseFolderId(folderId)!} folderName={activeFolder.name} />}{libraryId && <button type="button" className="icon-button" title="本文件夹书签" aria-label="本文件夹书签" aria-haspopup="dialog"
             onClick={() => setBookmarkScope({ title: activeFolder?.name ?? "文件夹", folderId: parseFolderId(folderId) ?? undefined })}><Bookmark size={16} /></button>}</>}
           outsideDropLabel={activeFolder?.parentId ? "移至上一级文件夹" : "移至一级目录"}
           sortMode={folderSortMode} onSortChange={setFolderSortMode} onClose={closeFolder}

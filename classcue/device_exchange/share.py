@@ -7,6 +7,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -27,6 +29,10 @@ class ShareError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+class ShareMetadataMismatch(ShareError):
+    """The verified file hash matches the package but its size or recorded duration does not."""
 
 
 class ShareModel(BaseModel):
@@ -153,9 +159,11 @@ def verify_video(store: VideoStore, video, expected: ShareVideo | None = None) -
         raise ShareError("视频文件在校验期间发生变化，请重试", 409)
     if digest != video["content_hash"]:
         raise ShareError("本地视频内容已变化，请先重新导入视频", 409)
-    if expected and (digest != expected.sha256 or after.st_size != expected.size
-                     or video["duration_ms"] != expected.duration_ms):
+    if expected and digest != expected.sha256:
         raise ShareError("分享包与本地视频不匹配，未导入任何资料", 409)
+    if expected and (after.st_size != expected.size or video["duration_ms"] != expected.duration_ms):
+        # Keep the original v1 message/HTTP status; the bundle can distinguish this diagnostic.
+        raise ShareMetadataMismatch("分享包与本地视频不匹配，未导入任何资料", 409)
 
 
 BUILTIN_NAMES = {
@@ -164,12 +172,18 @@ BUILTIN_NAMES = {
 }
 
 
-def export_package(store: VideoStore, video_id: int, *, transfer: bool = False) -> bytes:
+SnapshotGuard = Callable[[sqlite3.Connection, sqlite3.Row], None]
+
+
+def export_package(store: VideoStore, video_id: int, *, transfer: bool = False,
+                   validate_source: SnapshotGuard | None = None) -> bytes:
     with store.connect() as connection:
         connection.execute("BEGIN")
         video = connection.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
         if video is None:
             raise ShareError("视频不存在", 404)
+        if validate_source is not None:
+            validate_source(connection, video)
         if video["status"] != "review_ready":
             raise ShareError("请等待视频处理完成后再导出分享包", 409)
         verify_video(store, video)
@@ -243,8 +257,8 @@ def import_block_reason(connection, video_id: int) -> str | None:
     return None
 
 
-def preview_package(store: VideoStore, package: StudyPackage, blocked: str | None = None) -> dict:
-    video = target_video(store, package)
+def preview_package(store: VideoStore, package: StudyPackage, blocked: str | None = None, *, target=None) -> dict:
+    video = target_video(store, package) if target is None else target
     verify_video(store, video, package.video)
     digest = package_digest(package)
     with store.connect() as connection:
@@ -267,7 +281,8 @@ def preview_package(store: VideoStore, package: StudyPackage, blocked: str | Non
     }
 
 
-def import_package(store: VideoStore, package: StudyPackage, *, expected_hash: str, expected_video_id: int) -> int:
+def import_package(store: VideoStore, package: StudyPackage, *, expected_hash: str, expected_video_id: int,
+                   validate_target: SnapshotGuard | None = None) -> int:
     digest = package_digest(package)
     video = target_video(store, package)
     if digest != expected_hash or video["id"] != expected_video_id:
@@ -278,6 +293,8 @@ def import_package(store: VideoStore, package: StudyPackage, *, expected_hash: s
         current = connection.execute("SELECT * FROM videos WHERE id = ?", (video["id"],)).fetchone()
         if current is None or current["content_hash"] != package.video.sha256:
             raise ShareError("视频已改变，请重新预览", 409)
+        if validate_target is not None:
+            validate_target(connection, current)
         receipt = connection.execute(
             "SELECT 1 FROM video_share_imports WHERE video_id = ? AND package_hash = ?", (video["id"], digest),
         ).fetchone()
