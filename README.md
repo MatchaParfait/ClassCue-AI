@@ -53,6 +53,7 @@ AI 筛选可能遗漏重点或产生误判，请结合原视频、课程大纲�
 ## 安卓平板版（开发中）
 
 日常复习请使用 Windows 版，暂不建议安装安卓版。电脑和平板之间的 USB 传课、考点和题目修改同步还不能稳定配合使用。
+本仓库的默认开发构建中，「连接平板」和「发送到平板」只显示开发提示，不会连接设备。电脑上的复习和学习包导入导出不受影响。
 想帮忙测试或开发？欢迎到[安卓仓库](https://github.com/MatchaParfait/ClassCue-AI-Android)了解进展，也可以在 [Issues](https://github.com/MatchaParfait/ClassCue-AI-Android/issues) 告诉我们你用的平板型号和遇到的问题。
 
 ## 用 MCP 和 Skill 找课与讲题
