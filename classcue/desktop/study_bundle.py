@@ -40,6 +40,24 @@ def _sources(store, folder_id):
         yield video, group_labels(folders, video["library_folder_id"], folder_id)
 
 
+def _has_attached_question(conn, video_id):
+    """Any actual question evidence makes this whole course ineligible for the v1 bundle."""
+    owners = "SELECT id FROM video_markers WHERE video_id=?"
+    for table in ("question_visuals", "question_captures", "question_analyses"):
+        if conn.execute(f"SELECT 1 FROM {table} WHERE marker_id IN ({owners}) LIMIT 1", (video_id,)).fetchone():
+            return True
+    for row in conn.execute(f"SELECT payload_json FROM question_materials WHERE marker_id IN ({owners})", (video_id,)):
+        from classcue.question_evidence.models import QuestionMaterial
+        try:
+            material = QuestionMaterial.model_validate_json(row["payload_json"])
+        except ValueError:
+            raise Omit("invalid") from None
+        # Saving and clearing an empty question editor does not disqualify the course.
+        if material.text or material.slide_ids or material.capture_ids:
+            return True
+    return False
+
+
 def _check_source(conn, video, folder_id):
     vid = video["id"]
     if not _scoped(conn, folder_id, video["content_hash"]):
@@ -51,7 +69,7 @@ def _check_source(conn, video, folder_id):
     # A manual question can exist without a question extraction run at all.
     if "question_extraction" in runs or conn.execute(
         "SELECT 1 FROM video_markers WHERE video_id = ? AND analysis_mode = 'question_extraction' LIMIT 1",
-        (vid,)).fetchone():
+        (vid,)).fetchone() or _has_attached_question(conn, vid):
         raise Omit("question")
     if not (0 < video["duration_ms"] <= share.MAX_TIME_MS and 0 < Path(video["video_path"]).stat().st_size <= 1024**3):
         raise Omit("video_limits")

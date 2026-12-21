@@ -141,7 +141,7 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
               onClick={() => { if (value !== mode) { reset(); setMode(value); } }}>{name}</button>)}
         </div>
         {mode === "export" ? <>
-          <p>只分享已完成的字幕和考点。不含视频、PPT、题目、书签或学习进度；含题目的视频会整条列为不可导出。</p>
+          <p>只分享已完成的字幕和考点。不含视频、PPT、题目、书签或学习进度；含题目的视频会整条列为不可导出，包括在普通考点上另加了题干、题图或解答的视频。</p>
           <button className="secondary-button compact" type="button" disabled={working} onClick={() => void scan()}>预检导出</button>
         </> : <>
           <p>只在此文件夹内按原片完整内容（SHA-256）配对；改名也能匹配，同名不代表同一视频。不会覆盖个人结果。</p>
