@@ -19,8 +19,9 @@ function TabletDevelopmentNotice({ onClose, returnFocus }: { onClose: () => void
     }}>
       <AnimatedPopup ref={dialog} className="settings-dialog tablet-notice" role="dialog" aria-modal="true"
         aria-labelledby="tablet-notice-title" aria-describedby="tablet-notice-description" tabIndex={-1}>
-        <h2 id="tablet-notice-title"><Cable size={21} aria-hidden="true" />连接平板</h2>
-        <p id="tablet-notice-description">正在开发当中，也欢迎其他开发者一起来开发</p>
+        <h2 id="tablet-notice-title"><Cable size={21} aria-hidden="true" />平板连接还在开发中</h2>
+        <p id="tablet-notice-description">暂时不能向平板传课程或同步考点，不用换线重试。在电脑上看课、复习都不受影响。</p>
+        <p>欢迎到项目仓库提问题、参与开发。如果 ClassCue 帮到了你，也欢迎分享给同学。多些人搭把手，平板就有机会早一点连上。</p>
         <button ref={confirm} type="button" className="primary-button" onClick={onClose}>知道了</button>
       </AnimatedPopup>
     </AnimatedOverlay>, document.body,

@@ -38,6 +38,7 @@ async function main() {
           items: [...folders.filter(f => f.parent_id === id).map(folder => ({ type: "folder", folder })),
             ...videos.filter(v => v.folder_id === id).map(video => ({ type: "video", video }))] });
       }
+      if (p === "/api/videos/imports") return json([]);
       if (p === "/api/videos") return json(videos);
       if (p === "/api/videos/1") return json(videos[0]);
       if (p === "/api/settings/recall-selection") return json({ library_id: "tablet-qa", initialized: true, revision: 1, analysis_modes: ["medium_recall"] });
@@ -48,18 +49,20 @@ async function main() {
       return json({});
     });
     const btn = name => page.getByRole("button", { name, exact: true });
-    const dialog = page.getByRole("dialog", { name: "连接平板", exact: true });
+    const dialog = page.getByRole("dialog", { name: "平板连接还在开发中", exact: true });
     const confirm = dialog.getByRole("button", { name: "知道了" });
     async function verify(name, open, back, keyboard = false) {
       await open();
-      await dialog.getByText("正在开发当中，也欢迎其他开发者一起来开发", { exact: true }).waitFor();
+      await dialog.getByText(/暂时不能向平板传课程或同步考点/).waitFor();
+      await dialog.getByText(/参与开发.*分享给同学/).waitFor();
       assert.equal(await confirm.evaluate(el => el === document.activeElement), true, name + " focus");
       assert.equal(await dialog.getByRole("button").count(), 1, name + ": no device or sync controls");
       if (!checked.length) {
         await page.keyboard.press("Tab");
         assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
         await fs.mkdir(output, { recursive: true });
-        await page.screenshot({ path: path.join(output, "desktop-tablet-notice.png") });
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: path.join(output, "desktop-tablet-notice.png"), animations: "disabled" });
         await page.waitForTimeout(2100); // longer than the real dialog's status poll interval
       }
       if (keyboard) await page.keyboard.press("Escape"); else await confirm.click();
