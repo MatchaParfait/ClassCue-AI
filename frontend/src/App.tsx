@@ -1391,7 +1391,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
             {libraryId && <button type="button" role="menuitem" onClick={() => {
               setBookmarkScope({ title: video.display_name, videoId: video.id, positionMs: null, create: true });
             }}><BookmarkPlus size={15} />添加复习提醒</button>}
-            <StudyShareExportMenuItem video={video} blockReason={renameBlockReason} />
+            <StudyShareExportMenuItem key={`${scope}:${video.id}`} video={video} libraryId={libraryId} blockReason={renameBlockReason} />
             <DeviceTransferSendMenuItem selection={{ title: video.display_name || video.filename, videoIds: [video.id] }} disabled={Boolean(renameBlockReason) || !libraryId} />
             <VideoMoveMenu currentFolder={parseFolderId(libraryState.assignments[String(video.id)] ?? null)}
               onMove={(id) => void moveVideo(video.id, id === null ? "" : `folder-${id}`)} />

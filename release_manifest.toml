@@ -138,6 +138,7 @@ files = [
     "classcue/storage/sqlite_connection.py",
     "classcue/storage/storage_migration.py",
     "classcue/device_exchange/share.py",
+    "classcue/device_exchange/single_share.py",
     "classcue/video_import/managed_library.py",
     "classcue/video_import/__init__.py",
     "classcue/video_import/execution.py",

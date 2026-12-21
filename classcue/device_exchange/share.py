@@ -7,6 +7,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from os import stat_result
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -20,7 +24,8 @@ from classcue.video_store import VideoStore
 MAX_SHARE_BYTES = 32 * 1024 * 1024
 MAX_TIME_MS = 3_600_000
 TimeMs = Annotated[int, Field(strict=True, ge=0, le=MAX_TIME_MS + 1)]
-Mode = Annotated[str, Field(pattern=r"^(high_recall|medium_recall|low_recall|strict_exam_intent|custom_[a-zA-Z0-9_-]{1,80})$")]
+V1_MODE = r"(high_recall|medium_recall|low_recall|strict_exam_intent|custom_[a-zA-Z0-9_-]{1,80})"
+Mode = Annotated[str, Field(pattern=rf"^{V1_MODE}$")]
 
 
 class ShareError(ValueError):
@@ -141,7 +146,7 @@ def package_digest(package: StudyPackage) -> str:
     return hashlib.sha256(encode_package(package)).hexdigest()
 
 
-def verify_video(store: VideoStore, video, expected: ShareVideo | None = None) -> None:
+def verify_video(store: VideoStore, video, expected: ShareVideo | None = None) -> stat_result:
     path = Path(video["video_path"])
     try:
         before = path.stat()
@@ -156,6 +161,7 @@ def verify_video(store: VideoStore, video, expected: ShareVideo | None = None) -
     if expected and (digest != expected.sha256 or after.st_size != expected.size
                      or video["duration_ms"] != expected.duration_ms):
         raise ShareError("分享包与本地视频不匹配，未导入任何资料", 409)
+    return after
 
 
 BUILTIN_NAMES = {
@@ -164,7 +170,18 @@ BUILTIN_NAMES = {
 }
 
 
-def export_package(store: VideoStore, video_id: int, *, transfer: bool = False) -> bytes:
+@dataclass
+class ExportSource:
+    video: sqlite3.Row
+    media: stat_result
+    segments: list[sqlite3.Row]
+    runs: list[sqlite3.Row]
+    markers: list[sqlite3.Row]
+
+
+@contextmanager
+def export_source(store: VideoStore, video_id: int):
+    """Read the original file identity and all result rows from one library snapshot."""
     with store.connect() as connection:
         connection.execute("BEGIN")
         video = connection.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
@@ -172,7 +189,7 @@ def export_package(store: VideoStore, video_id: int, *, transfer: bool = False) 
             raise ShareError("视频不存在", 404)
         if video["status"] != "review_ready":
             raise ShareError("请等待视频处理完成后再导出分享包", 409)
-        verify_video(store, video)
+        media = verify_video(store, video)
         segments = connection.execute(
             "SELECT * FROM video_transcript_segments WHERE video_id = ? ORDER BY start_ms, segment_id",
             (video_id,),
@@ -180,43 +197,53 @@ def export_package(store: VideoStore, video_id: int, *, transfer: bool = False) 
         runs = connection.execute(
             """SELECT r.*, s.name AS scheme_name FROM video_analysis_runs r
             LEFT JOIN recall_schemes s ON s.id = r.analysis_mode
-            WHERE r.video_id = ? AND r.status = 'completed' ORDER BY r.analysis_mode""", (video_id,),
+            WHERE r.video_id = ? ORDER BY r.analysis_mode""", (video_id,),
         ).fetchall()
-        if transfer:
-            runs = [row for row in runs if re.fullmatch(
-                r"(high_recall|medium_recall|low_recall|strict_exam_intent|custom_[a-zA-Z0-9_-]{1,80})",
-                row["analysis_mode"])]
-            if not runs:
-                # A question-only video can still deliver subtitles through the v1 channel.
-                runs = [{"analysis_mode": "medium_recall", "scheme_name": "中召回", "scheme_revision": 0}]
-        modes = {row["analysis_mode"] for row in runs}
         markers = connection.execute(
-            "SELECT * FROM video_markers WHERE video_id = ? AND review_status != 'excluded' ORDER BY start_ms, id",
-            (video_id,),
+            "SELECT * FROM video_markers WHERE video_id = ? ORDER BY start_ms, id", (video_id,),
         ).fetchall()
-        payload = {
+        yield connection, ExportSource(video, media, segments, runs, markers)
+
+
+def v1_package(source: ExportSource, runs, markers) -> StudyPackage:
+    """Shared strict v1 writer. The caller chooses actual transferable rows, never wire fields."""
+    video = source.video
+    try:
+        return StudyPackage.model_validate({
             "format": "classroom-study-share", "version": 1,
-            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "exported_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             "video": {"sha256": video["content_hash"], "name": video["display_name"] or video["filename"],
-                      "size": Path(video["video_path"]).stat().st_size, "duration_ms": video["duration_ms"]},
+                      "size": source.media.st_size, "duration_ms": video["duration_ms"]},
             "transcription_model": video["transcription_model"],
             "subtitles": [
                 {"id": s["segment_id"], "start_ms": s["start_ms"], "end_ms": s["end_ms"], "text": s["text"],
-                 "words": json.loads(s["words_json"] or "[]")} for s in segments
+                 "words": json.loads(s["words_json"] or "[]")} for s in source.segments
             ],
-            "markers": [
-                {key: m[key] for key in ShareMarker.model_fields} for m in markers if m["analysis_mode"] in modes
-            ],
+            "markers": [{key: m[key] for key in ShareMarker.model_fields} for m in markers],
             "analysis_runs": [
                 {"analysis_mode": r["analysis_mode"],
                  "name": r["scheme_name"] or BUILTIN_NAMES.get(r["analysis_mode"], "自定义方案"),
                  "scheme_revision": r["scheme_revision"]} for r in runs
             ],
-        }
-    try:
-        package = StudyPackage.model_validate(payload)
-    except (ValidationError, ValueError) as exc:
+        })
+    except (ValidationError, ValueError, TypeError, RecursionError) as exc:
         raise ShareError("视频的完整字幕或已完成考点记录不可分享，请检查处理结果", 409) from exc
+
+
+def export_package(store: VideoStore, video_id: int, *, transfer: bool = False) -> bytes:
+    with export_source(store, video_id) as (connection, source):
+        if not transfer:
+            # Direct callers, including legacy desktop downloads, cannot silently omit questions.
+            from classcue.device_exchange.single_share import desktop_snapshot
+            return desktop_snapshot(connection, source, library_id="").download()
+        runs = [r for r in source.runs if r["status"] == "completed"
+                and re.fullmatch(V1_MODE, r["analysis_mode"])]
+        if not runs:
+            # The existing USB v1 channel can deliver subtitles for a question-only video.
+            runs = [{"analysis_mode": "medium_recall", "scheme_name": "中召回", "scheme_revision": 0}]
+        modes = {r["analysis_mode"] for r in runs}
+        markers = [m for m in source.markers if m["review_status"] != "excluded" and m["analysis_mode"] in modes]
+        package = v1_package(source, runs, markers)
     data = encode_package(package)
     if len(data) > MAX_SHARE_BYTES:
         raise ShareError("分享资料超过 32 MB，无法导出", 413)

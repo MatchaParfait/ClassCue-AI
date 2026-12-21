@@ -24,6 +24,7 @@ import type {
   StorageMigrationPlan,
   ApplicationDataPlan,
   StudySharePreview,
+  StudyShareExportPlan,
   SecondaryView,
 } from "../types";
 
@@ -56,13 +57,26 @@ export function importStudyShare(file: File, preview: StudySharePreview): Promis
   });
 }
 
-export async function downloadStudyShare(video: Video): Promise<void> {
-  const response = await fetch(`${API_BASE}/api/videos/${video.id}/study-share`);
+export function previewStudyShareExport(videoId: number, libraryId?: string, signal?: AbortSignal): Promise<StudyShareExportPlan> {
+  const scope = libraryId ? `?library_id=${encodeURIComponent(libraryId)}` : "";
+  return request(`/api/videos/${videoId}/study-share/preview${scope}`, { signal, cache: "no-store" });
+}
+
+export async function downloadStudyShare(video: Video, plan: StudyShareExportPlan, allowOmittingQuestions = false, signal?: AbortSignal): Promise<void> {
+  if (!plan.can_export || !plan.snapshot_id || plan.video_id !== video.id || (plan.requires_consent && !allowOmittingQuestions)) {
+    throw new Error("请先预检并确认导出范围");
+  }
+  const response = await fetch(`${API_BASE}/api/videos/${video.id}/study-share`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    body: JSON.stringify({ library_id: plan.library_id, snapshot_id: plan.snapshot_id, allow_omitting_questions: allowOmittingQuestions }),
+  });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Error(payload?.detail || `导出失败：HTTP ${response.status}`);
   }
-  const url = URL.createObjectURL(await response.blob());
+  const blob = await response.blob();
+  if (signal?.aborted) return;
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = `${(video.display_name || video.filename).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 160)}.studyshare`;
