@@ -1,5 +1,17 @@
 # V06 平板连接、传输与学习同步
 
+## 当前默认构建：平板入口暂停
+
+视频库的「连接平板」、文件夹快捷键和视频菜单内的「发送到平板」都只打开开发提示，不能扫描设备、传输或同步考点。内部窗口事件也走同一入口。键盘应能关掉提示并回到原按钮；不能影响本机学习包及复习。
+
+```powershell
+node tests/run_validation.cjs --build --serve -- node tests/frontend_tablet_paused.cjs
+```
+
+## 保留的实际连接实现（仅显式启用的开发构建）
+
+以下为恢复前的兼容性验收，不属于默认构建已通过的能力。只在隔离测试构建设置 `VITE_ENABLE_TABLET_TRANSFER=true` 后运行旧版浏览器流程，默认发布构建不要设置。真实硬件还需按代表机型验证连接、权限、传输中断恢复及双向修改冲突。
+
 检查点 [cfece78](https://github.com/MatchaParfait/ClassCue-AI/commit/cfece785f9485196ba0ad2bec284a6cf864816b9)，原分支基于 `b9cff70`，Round 1 不含此分支。以下命令从本卡 SHA 的独立 checkout 运行，集成后换成 Round 2 的确切 HEAD 重跑。读出设备能力和连接状态与实际外发不同。
 
 ## 用户入口与动作

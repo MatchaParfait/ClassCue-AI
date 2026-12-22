@@ -7,7 +7,7 @@ import * as api from "./api/client";
 import type { Video } from "./types";
 
 const materialFeature = vi.hoisted(() => ({ enabled: false, render: vi.fn() }));
-vi.mock("./featureFlags", () => ({ get MATERIALS_ENABLED() { return materialFeature.enabled; } }));
+vi.mock("./featureFlags", async importOriginal => ({ ...await importOriginal<typeof import("./featureFlags")>(), get MATERIALS_ENABLED() { return materialFeature.enabled; } }));
 vi.mock("./pages/MaterialsPage", () => ({ MaterialsPage: () => {
   materialFeature.render();
   return <div data-materials-page>Materials fixture</div>;
