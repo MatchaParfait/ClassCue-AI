@@ -173,6 +173,16 @@ jobs:
           gh release create "$env:RELEASE_TAG" --verify-tag --target "$Commit" --draft --title "$env:RELEASE_TAG" --notes-file release/notes.md $Artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Draft only. Review its assets before dispatching finalize."
+      # One-release acceptance metadata only; draft binaries stay in the GitHub draft.
+      - name: Retain signed v0.4.0 upgrade feed for acceptance
+        if: success() && github.event_name == 'push' && github.ref == 'refs/tags/v0.4.0'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: classcue-v0.4.0-signed-preflight-feed
+          path: .runtime/feed-preflight.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: true
       - name: Verify Reviewed Assets And Finalize
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'finalize'
         env:
