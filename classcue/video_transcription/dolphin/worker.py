@@ -46,10 +46,10 @@ class DolphinWorker(ResidentWorker):
 
     def transcribe(self, audio_path: str | Path, paths: dict, progress, should_stop=None,
                    *, batch_size=None, cpu_threads=None):
-        from tempfile import TemporaryDirectory
+        from classcue.storage.business_temp import WorkDirectory
         from classcue.video_transcription.transcript_events import transcript_preview_requested
 
-        with TemporaryDirectory(prefix="dolphin-job-") as temporary:
+        with WorkDirectory("timeline.wav") as temporary:
             try:
                 request = {"audio_path": str(Path(audio_path).resolve()),
                            "recognizer": str(paths["recognizer"]), "vad": str(paths["vad"]),

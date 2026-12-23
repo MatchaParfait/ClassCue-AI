@@ -262,7 +262,13 @@ def _native_error_capture(system, on_phase=None):
 def _temporary_audio_directory(parent):
     from tempfile import TemporaryDirectory
 
-    temporary = TemporaryDirectory(prefix="firered-", dir=parent)
+    from classcue.storage.business_temp import WorkDirectory, is_timeline_workspace
+
+    # The managed parent already owns the WAV, even if this worker is killed.
+    if parent is not None and is_timeline_workspace(parent):
+        yield str(parent)
+        return
+    temporary = WorkDirectory("timeline.wav") if parent is None else TemporaryDirectory(prefix="firered-", dir=parent)
     try:
         yield temporary.name
     finally:

@@ -10,11 +10,11 @@ const methods = ["get_study_export_directory", "choose_study_export_directory", 
 function studyExportHost(api: DesktopAPI | null) {
   if (api) {
     if (methods.every(m => typeof api[m] === "function")) return { kind: "desktop" as const, api: api as StudyExportAPI };
-    return { kind: "unavailable" as const, hint: "当前桌面版本不支持保存到学习包导出目录。请更新桌面应用后再试。" };
+    return { kind: "unavailable" as const, hint: "当前桌面版本不支持保存到固定导出目录。请更新桌面应用后再试。" };
   }
   // In the Windows shell, WebView2 is visible before pywebview finishes injecting its methods.
   if (window.pywebview || (window as Window & { chrome?: { webview?: unknown } }).chrome?.webview)
-    return { kind: "connecting" as const, hint: "正在连接桌面应用，连接后即可保存学习包。" };
+    return { kind: "connecting" as const, hint: "正在连接桌面应用，连接后即可保存文件。" };
   return { kind: "browser" as const };
 }
 

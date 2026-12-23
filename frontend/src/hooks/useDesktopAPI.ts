@@ -6,6 +6,7 @@ export type StartupLibraryView = { library_id: string; scroll_y: number; anchor:
 export type StudyExportDirectory = { directory: string; is_default: boolean };
 export type StudyExportSpec = { library_id: string; request_id: string; filename_stem: string } & (
   { kind: "single"; video_id: number; snapshot_id: string; allow_omitting_questions: boolean }
+  | { kind: "slide_pdf"; video_id: number; mode: "preferred_pages" | "timeline_states" }
   | { kind: "folder"; folder_id: number; plan_hash: string; allow_partial: boolean });
 export interface StudyExportAPI {
   get_study_export_directory(): Promise<StudyExportDirectory>;

@@ -14,7 +14,7 @@ export function exportBridge() {
     choose_study_export_directory: vi.fn<StudyExportAPI["choose_study_export_directory"]>(async () => current = selected),
     reset_study_export_directory: vi.fn(async () => current = defaultLocation),
     save_study_export: vi.fn<StudyExportAPI["save_study_export"]>(async spec => ({
-      path: current.directory + "/" + spec.filename_stem + " (2)." + (spec.kind === "single" ? "studyshare" : "studybundle"),
+      path: current.directory + "/" + spec.filename_stem + " (2)." + ({ single: "studyshare", folder: "studybundle", slide_pdf: "pdf" }[spec.kind]),
       receipt: "receipt-" + spec.request_id,
     })),
     open_study_export_folder: vi.fn<StudyExportAPI["open_study_export_folder"]>(async () => ({ ok: true })),

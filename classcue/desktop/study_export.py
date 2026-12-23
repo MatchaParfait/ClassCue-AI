@@ -49,6 +49,17 @@ class _Single(_Selection):
                 ".studyshare", MAX_SHARE_BYTES)
 
 
+class _SlidePDF(_Selection):
+    kind: Literal["slide_pdf"]
+    video_id: _ROW_ID
+    mode: Literal["preferred_pages", "timeline_states"]
+
+    def download(self):
+        # PDF was already a streamed GET. Never transfer it through the WebView.
+        return (f"/api/videos/{self.video_id}/slides/export",
+                {"mode": self.mode, "library_id": self.library_id}, ".pdf", 2**63 - 1)
+
+
 class _Folder(_Selection):
     kind: Literal["folder"]
     folder_id: _ROW_ID
@@ -216,14 +227,17 @@ def _discard_temp(stage, dir_fd):
 
 
 @contextmanager
-def _staging(directory, dir_fd):
+def _staging(directory, dir_fd, *, project=None, directory_stat=None):
     # Never remove a glob, a collision candidate, or a replacement at our former temp name.
     leaf = ".classcue-" + secrets.token_hex(16) + ".part"
     ref = directory / leaf if dir_fd is None else leaf
     fd = os.open(ref, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as file:
         stage = _Stage(ref, file, os.fstat(fd))
+        ticket = None
         try:
+            if project is not None:
+                ticket = ownership.record_stage(project, directory / leaf, directory_stat, stage.identity)
             yield stage
         finally:
             # NT rename consumed the old name. Do not stat or unlink it after commitment.
@@ -232,6 +246,8 @@ def _staging(directory, dir_fd):
                     file.close()
                 # On POSIX keep the fd open until after unlink so its inode cannot be recycled.
                 _discard_temp(stage, dir_fd)
+            if ticket is not None:
+                ownership.retire_stage(ticket, project, directory / leaf, stage.identity)
 
 
 def _publish(directory, dir_fd, temp, identity, stem, suffix):
@@ -257,9 +273,10 @@ def _publish(directory, dir_fd, temp, identity, stem, suffix):
 
 
 @contextmanager
-def _package(origin, endpoint, payload, limit, check):
+def _package(origin, endpoint, payload, limit, check, *, pdf=False):
     # No renderer URL, environment proxy, redirects, or alternative generation path.
-    with httpx.stream("POST", origin + endpoint, json=payload, headers={"Accept-Encoding": "identity"},
+    method, arguments = ("GET", {"params": payload}) if pdf else ("POST", {"json": payload})
+    with httpx.stream(method, origin + endpoint, **arguments, headers={"Accept-Encoding": "identity"},
                       trust_env=False, follow_redirects=False, timeout=httpx.Timeout(1800, connect=5)) as response:
         check()
         if response.status_code != 200:
@@ -275,19 +292,20 @@ def _package(origin, endpoint, payload, limit, check):
                 pass
             raise RuntimeError(detail if isinstance(detail, str) else f"导出预检未通过（HTTP {response.status_code}），请重新预检。")
         length = response.headers.get("content-length", "")
-        if (response.headers.get("content-type", "").split(";")[0] != "application/octet-stream"
-                or not length.isascii() or not length.isdigit() or len(length) > 10 or not 0 < int(length) <= limit):
-            raise RuntimeError("本机服务没有返回有效的学习包，未保存文件。")
+        expected = "application/pdf" if pdf else "application/octet-stream"
+        if (response.headers.get("content-type", "").split(";")[0] != expected
+                or not length.isascii() or not length.isdigit() or len(length) > 19 or not 0 < int(length) <= limit):
+            raise RuntimeError("本机服务没有返回有效的导出文件，未保存文件。")
         def blocks():
             written = 0
             for block in response.iter_bytes(256 * 1024):
                 check()
                 written += len(block)
                 if written > int(length):
-                    raise RuntimeError("学习包超出预期大小，未保存文件。")
+                    raise RuntimeError("导出文件超出预期大小，未保存文件。")
                 yield block
             if written != int(length):
-                raise RuntimeError("学习包传输不完整，未保存文件。")
+                raise RuntimeError("导出文件传输不完整，未保存文件。")
         yield blocks()
 
 
@@ -298,7 +316,7 @@ class _Task:
 
     def check(self):
         if self.stop.is_set():
-            raise RuntimeError("本次导出已取消，未保存学习包。")
+            raise RuntimeError("本次导出已取消，未保存文件。")
 
 
 class StudyExports:
@@ -385,7 +403,8 @@ class StudyExports:
 
     def save(self, raw):
         try:
-            model = _Single if isinstance(raw, dict) and raw.get("kind") == "single" else _Folder
+            kind = raw.get("kind") if isinstance(raw, dict) else None
+            model = _Single if kind == "single" else _SlidePDF if kind == "slide_pdf" else _Folder
             spec = model.model_validate(raw)
         except ValidationError:
             raise ValueError("导出参数或预检凭据无效，请重新预检。") from None
@@ -421,11 +440,13 @@ class StudyExports:
                     task.cancel_scan = (origin, spec.scan())
             # Heavy hashing happens on the backend before headers are returned. Do not leave
             # a temp file or lock the user's folder while that cancellable scan is pending.
-            with _package(origin, endpoint, payload, limit, task.check) as blocks, \
+            stream = (_package(origin, endpoint, payload, limit, task.check, pdf=True) if isinstance(spec, _SlidePDF)
+                      else _package(origin, endpoint, payload, limit, task.check))
+            with stream as blocks, \
                     _destination(project, library, directory, before, task, self.check_page) as (before, fd):
                 self.check_page()
                 _check_identity(directory, before, fd)
-                with _staging(directory, fd) as stage:
+                with _staging(directory, fd, project=project if selected is None else None, directory_stat=before) as stage:
                     output = stage.output
                     for block in blocks:
                         output.write(block)
@@ -465,9 +486,9 @@ class StudyExports:
                 return saved
             if isinstance(exc, httpx.HTTPError):
                 task.check()
-                raise RuntimeError("学习包传输失败，未保存文件。请检查本机服务后重试。") from exc
+                raise RuntimeError("导出文件传输失败，未保存文件。请检查本机服务后重试。") from exc
             if isinstance(exc, OSError):
-                raise RuntimeError("无法保存学习包，请检查导出目录是否可用、磁盘空间和写入权限。") from exc
+                raise RuntimeError("无法保存导出文件，请检查导出目录是否可用、磁盘空间和写入权限。") from exc
             raise
         finally:
             with self.lock:

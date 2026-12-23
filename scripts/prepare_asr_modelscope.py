@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import httpx
 
+from classcue.storage.business_temp import temp_root
 from classcue.video_transcription.models import (
     HUB_ALLOW_PATTERNS, ROOT, _managed_path, checked_asset_name, component_paths, get_model,
     model_directory, model_operation,
@@ -95,7 +96,7 @@ def _aria_download(command, report, size, *, timeout=7200):
     secret = uuid.uuid4().hex
     command = command + ["--enable-rpc=true", "--rpc-listen-all=false",
                          f"--rpc-listen-port={port}", f"--rpc-secret={secret}"]
-    with tempfile.TemporaryFile() as log, httpx.Client(trust_env=False, timeout=.5) as client:
+    with tempfile.TemporaryFile(dir=temp_root(ROOT)) as log, httpx.Client(trust_env=False, timeout=.5) as client:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
             creationflags=(subprocess.CREATE_NO_WINDOW | 4) if os.name == "nt" else 0)
         owned_job = None

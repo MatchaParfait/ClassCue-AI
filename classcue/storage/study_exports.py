@@ -48,6 +48,11 @@ def _id(s):
     return [s.st_dev, s.st_ino]
 
 
+def _creation(s):
+    # Up through Python 3.11 Windows exposes creation time as st_ctime.
+    return getattr(s, "st_birthtime_ns", s.st_ctime_ns if os.name == "nt" else None)
+
+
 def _fingerprint(s):
     return [*_id(s), s.st_size, s.st_mtime_ns, getattr(s, "st_birthtime_ns", None)]
 
@@ -56,7 +61,7 @@ def _leaf(name):
     return (isinstance(name, str) and 0 < len(name) < 256 and Path(name).name == name
             and PureWindowsPath(name).name == name and not PureWindowsPath(name).drive
             and not re.search(r'[\x00-\x1f\x7f<>:"/\\|?*]', name)
-            and Path(name).suffix in (".studyshare", ".studybundle"))
+            and Path(name).suffix in (".studyshare", ".studybundle", ".pdf"))
 
 
 def _bytes(obj):
@@ -85,6 +90,7 @@ def _write(project, directory, directory_stat, obj):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    return receipt
 
 
 def record_default_directory(project: Path, directory: Path, *, directory_stat: os.stat_result):
@@ -101,6 +107,51 @@ def record_default_export(project: Path, path: Path, *, directory_stat: os.stat_
         raise ValueError("成品的文件身份或大小已变化")
     _write(project, path.parent, directory_stat, {"kind": "package", "name": path.name,
                                                   "file": _fingerprint(s), "sha256": sha256})
+
+
+def record_stage(project, path, directory_stat, file_stat):
+    """Witness the default stage *before* any large write. Never register an external target."""
+    if path.parent != _standard(project):
+        return None
+    name = path.name
+    if (not re.fullmatch(r"\.classcue-[a-f0-9]{32}\.part", name)
+            or not os.path.samestat(_plain(path), file_stat) or not stat.S_ISREG(file_stat.st_mode)):
+        raise ValueError("导出中间文件的身份已变化。")
+    birth = _creation(file_stat)
+    ticket = _write(project, path.parent, directory_stat, {"kind": "stage", "name": name,
+                    "file": [*_id(file_stat), birth]})
+    if birth is None:
+        # Without a birth timestamp an inode may be reused. A second name pins the
+        # original inode without consuming a second copy of the file's contents.
+        os.link(path, ticket.with_suffix(".pin"), follow_symlinks=False)
+    return ticket, _identity_for_stage(ticket.stat())
+
+
+def _identity_for_stage(st):
+    return [*_id(st), _creation(st)]
+
+
+def retire_stage(ticket, project, path, file_stat):
+    if ticket is None:
+        return
+    record, original = ticket
+    if _identity_for_stage(_plain(record)) != original:
+        return
+    row, _ = _read_record(record, _id(_plain(project)), _id(_plain(record.parent)))
+    if row.get("kind") != "stage" or row.get("name") != path.name or row.get("file") != _identity_for_stage(file_stat):
+        return
+    # If the original .part is still there, e.g. a transient NT lock, keep the ticket.
+    try:
+        if os.path.samestat(_plain(path), file_stat):
+            return
+    except FileNotFoundError:
+        pass
+    pin = record.with_suffix(".pin")
+    if _creation(file_stat) is None:
+        if not os.path.samestat(_plain(pin), file_stat):
+            return
+        pin.unlink()
+    record.unlink()
 
 
 @dataclass
@@ -128,7 +179,7 @@ def _read_record(path, project_id, ledger_id):
     if (type(row) is not dict or record["checksum"] != hashlib.sha256(_bytes(row)).hexdigest()
             or row["format"] != _FORMAT or row["installation"] != project_id or row["ledger"] != ledger_id
             or row["receipt"] != _id(before) or row["token"] != path.stem
-            or row["kind"] not in {"created-directory", "package"}
+            or row["kind"] not in {"created-directory", "package", "stage"}
             or not isinstance(row["directory"], list) or len(row["directory"]) != 2
             or any(type(n) is not int for n in row["directory"])):
         raise ValueError("回执不能证明本次安装的归属")
@@ -137,6 +188,12 @@ def _read_record(path, project_id, ledger_id):
             or any(type(n) is not int for n in row["file"][:4])
             or row["file"][4] is not None and type(row["file"][4]) is not int):
         raise ValueError("无效的成品归属记录")
+    if row["kind"] == "stage" and (row.get("scope") != _LOCAL
+            or not isinstance(row.get("name"), str) or not re.fullmatch(r"\.classcue-[a-f0-9]{32}\.part", row["name"])
+            or not isinstance(row.get("file"), list) or len(row["file"]) != 3
+            or any(type(n) is not int for n in row["file"][:2])
+            or row["file"][2] is not None and type(row["file"][2]) is not int):
+        raise ValueError("无效的导出中间文件记录")
     return row, hashlib.sha256(raw).hexdigest()
 
 
@@ -155,7 +212,11 @@ def inspect_default_exports(project: Path, *, local_exclusive: bool) -> Ownershi
         current_id = None
     try:
         root_id = _id(_plain(project)); ledger_id = _id(_plain(ledger))
+        pins = set()
         for p in ledger.iterdir():
+            if p.suffix == ".pin":
+                pins.add(p)
+                continue
             try:
                 row, checksum = _read_record(p, root_id, ledger_id)
                 scope = row["scope"]
@@ -166,7 +227,32 @@ def inspect_default_exports(project: Path, *, local_exclusive: bool) -> Ownershi
                         raise ValueError("无效的外部位置")
                     out.outside.add(scope)
                 elif current_id is not None and row["directory"] == current_id:
-                    if row["kind"] == "created-directory":
+                    if row["kind"] == "stage":
+                        # Never trust an arbitrary path in a ticket. A pin is in the
+                        # installation ledger, never in another volume or user's directory.
+                        stage = directory / row["name"]
+                        pin = p.with_suffix(".pin")
+                        ident = row["file"]
+                        pinned = False
+                        if ident[2] is None:
+                            try:
+                                ps = _plain(pin)
+                                pinned = stat.S_ISREG(ps.st_mode) and _identity_for_stage(ps) == ident
+                            except FileNotFoundError:
+                                pass
+                        from classcue.updates.security import digest
+                        if pinned:
+                            out.records[pin] = digest(pin)
+                        try:
+                            st = _plain(stage)
+                            if (stat.S_ISREG(st.st_mode) and _identity_for_stage(st) == ident
+                                    and (pinned or ident[2] is not None)):
+                                out.packages[stage] = out.records[pin] if pinned else digest(stage)
+                            else:
+                                out.retained.add(stage)
+                        except FileNotFoundError:
+                            pass
+                    elif row["kind"] == "created-directory":
                         out.created = True
                     else:
                         package = directory / row["name"]
@@ -182,6 +268,8 @@ def inspect_default_exports(project: Path, *, local_exclusive: bool) -> Ownershi
                 out.records[p] = checksum
             except (ValueError, OSError, TypeError, KeyError, RecursionError):
                 out.retained.add(ledger)
+        if pins - out.records.keys():
+            out.retained.add(ledger)
     except FileNotFoundError:
         pass
     except (ValueError, OSError):

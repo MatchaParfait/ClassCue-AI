@@ -2,8 +2,8 @@ import { FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { StudyExportResult } from "../hooks/useStudyExport";
 
-export function StudyExportFeedback({ result, summary, menu = false }: {
-  result: StudyExportResult; summary?: string; menu?: boolean;
+export function StudyExportFeedback({ result, summary, menu = false, label = "学习包" }: {
+  result: StudyExportResult; summary?: string; menu?: boolean; label?: string;
 }) {
   const lock = useRef(false), pathButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -22,7 +22,7 @@ export function StudyExportFeedback({ result, summary, menu = false }: {
     } finally { lock.current = false; setOpening(false); }
   };
   return <div className={menu ? "share-menu-feedback" : "study-export-feedback"}>
-    <span role="status">{result.kind === "saved" ? "已保存学习包。"
+    <span role="status">{result.kind === "saved" ? `已保存${label}。`
       : result.kind === "download" ? "已向浏览器请求下载。保存位置由浏览器决定，可在下载记录中查看。"
       : "已取消本次导出。"} {result.kind !== "cancelled" && summary}</span>
     {result.kind === "saved" && <><br />打开所在文件夹：

@@ -270,6 +270,12 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         # No library, configuration, credentials, models or runtime/cache
         # directories are inventoried in the retain path.
         return result(name for name in ("data", "models", ".runtime", ".env") if (root/name).exists())
+    # Confirmed complete uninstall only: independently witnessed single scratch files.
+    from classcue.storage.business_temp import inspect_scratch
+    scratch_files, scratch_retained = inspect_scratch(root)
+    for path in scratch_files:
+        user_file(path, digest(path))
+    changed.update(p.relative_to(root).as_posix() for p in scratch_retained)
     for name in STATE:
         add(runtime / name)
     from classcue.desktop.install_receipt import NAME, PROFILE_RECORD, owned, owned_profile
