@@ -49,9 +49,7 @@ export function VideoLibraryLocation({ path, libraryId, move, migrating, refresh
               aria-label={`在文件资源管理器中打开视频库：${path}`} disabled={opening}
               onClick={() => void openFolder()}><FolderOpen size={14} aria-hidden="true" /> <bdi>{path}</bdi></button>
           : <code className="video-library-path"><bdi>{path}</bdi></code>} 文件夹中找到导入的{move ? "视频原文件。" : "视频副本；原文件保留在原位置。"}</p>
-        <small>浏览器上传只在这里存一份副本，不删除上传端原文件。</small>
-        {native ? <small>点击路径，在本机打开文件夹。</small>
-          : <small>当前页面不能直接打开本机文件夹。{typeof navigator.clipboard?.writeText === "function"
+        {!native && <small>当前页面不能直接打开本机文件夹。{typeof navigator.clipboard?.writeText === "function"
             ? <>可<button type="button" className="video-library-copy" onClick={() => void copy()}>复制路径</button>后在本机打开。</>
             : "可选中路径手动复制。"}</small>}
         {copyStatus?.path === path && !native && <small role="status">{copyStatus.message}</small>}

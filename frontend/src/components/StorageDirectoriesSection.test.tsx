@@ -155,6 +155,7 @@ it("uses an accessible zero-argument native action and reports shell errors", as
   act(() => window.dispatchEvent(new Event("pywebviewready")));
   const button = container.querySelector<HTMLButtonElement>('[aria-label^="在文件资源管理器中打开视频库"]')!;
   expect(button.textContent?.trim()).toBe(data.video_library_dir);
+  expect(container.querySelector(".video-library-location")?.textContent).not.toContain("点击路径，在本机打开文件夹");
   render({ ...data, busy: true }); // Looking up a path is safe during an unrelated processing job.
   expect(button.matches(":disabled")).toBe(false);
   button.focus(); expect(document.activeElement).toBe(button);
@@ -176,7 +177,7 @@ it("does not offer to open Explorer in a browser; can copy or manually select th
   render();
   const current = container.querySelector<HTMLElement>('[aria-label="导入视频的位置"]')!;
   expect(current.textContent).toContain("不能直接打开");
-  expect(current.textContent).toContain("浏览器上传只在这里存一份副本，不删除上传端原文件");
+  expect(current.textContent).not.toContain("浏览器上传只在这里存一份副本");
   expect(current.querySelector("button.video-library-path")).toBeNull();
   expect(current.querySelector("code")?.textContent).toBe(data.video_library_dir);
   const copy = current.querySelector<HTMLButtonElement>("button.video-library-copy")!;
