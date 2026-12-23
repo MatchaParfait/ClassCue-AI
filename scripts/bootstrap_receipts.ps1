@@ -33,10 +33,17 @@ function Read-BootstrapProof($Step, [string]$Path) {
     } catch { return } # unknown or incomplete after power loss: do not adopt it
 }
 
-function Start-BootstrapInventory([string[]]$Keys) {
+function Initialize-BootstrapInventory {
     if (!(Test-Path -LiteralPath (Join-Path $ProjectRoot '.release-install.json') -PathType Leaf) -or
-        (Test-Path -LiteralPath (Join-Path $ProjectRoot '.git'))) { return }
-    if (!('ClassCueEntries' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'uninstall_entries.cs') -ErrorAction Stop }
+        (Test-Path -LiteralPath (Join-Path $ProjectRoot '.git'))) { return $false }
+    if (!('ClassCueEntries' -as [type])) {
+        Add-Type -Path ([IO.Path]::Combine($PSScriptRoot, 'uninstall_entries.cs')) -ErrorAction Stop
+    }
+    return $true
+}
+
+function Start-BootstrapInventory([string[]]$Keys) {
+    if (!(Initialize-BootstrapInventory)) { return }
     $ledger = Join-Path $RuntimeRoot 'bootstrap-receipts'
     foreach ($key in $Keys) {
         if ($key -notin @('bin','python','venv')) { throw 'Not a bootstrap component.' }

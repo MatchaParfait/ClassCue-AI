@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).ProviderPath
 if (Test-Path -LiteralPath (Join-Path $ProjectRoot '.classcue-uninstall-pending')) { throw 'ClassCue-AI uninstall is pending.' }
 $RuntimeRoot = Join-Path $ProjectRoot ".runtime"
 $UvBin = Join-Path $RuntimeRoot "bin"
@@ -77,9 +77,18 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
     . (Join-Path $PSScriptRoot 'bootstrap_receipts.ps1')
+    # Windows PowerShell 5 compiles Add-Type with .NET Framework CodeDOM. Load it
+    # *before* redirecting TEMP/TMP to uv's deeper, potentially non-ASCII staging path.
+    # Keep the compiler failure separate from an actual native ownership error.
+    try { $trackBootstrap = Initialize-BootstrapInventory }
+    catch {
+        $trackBootstrap = $false
+        Write-Warning ("Cannot initialize first-launch inventory at {0}: {1}" -f $_.InvocationInfo.PositionMessage,$_.Exception.Message)
+    }
     function Begin-Inventory([string[]]$Keys) {
+        if (!$trackBootstrap) { return }
         try { Start-BootstrapInventory $Keys }
-        catch { Write-Warning "Cannot track first-launch ownership: $_" }
+        catch { Write-Warning ("Cannot track first-launch ownership at {0}: {1}" -f $_.InvocationInfo.PositionMessage,$_.Exception.Message) }
     }
     if (Test-Path -LiteralPath $OwnerPath -PathType Leaf) {
         if ((Get-Content -LiteralPath $OwnerPath -Raw).Trim() -ne $OwnerText) {

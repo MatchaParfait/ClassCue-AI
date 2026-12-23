@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT = "scripts/Uninstall.exe"
@@ -34,7 +35,11 @@ def managed_reference(work, catalog, source, *, uv=None):
     if len(distributions)!=1:
         raise RuntimeError("Expected one clean x64 managed CPython 3.12 distribution")
     dist=distributions[0]
-    subprocess.run([uv, "venv", "--offline", "--no-project", "--python", str(dist/"python.exe"), str(venv)],
+    # `uv sync` renders the signed project's name into its activation scripts;
+    # `uv venv` without this argument would catalog a different, empty prompt.
+    project_name=tomllib.loads((source/"pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+    subprocess.run([uv, "venv", "--offline", "--no-project", "--prompt", project_name,
+                    "--managed-python", "--python", "3.12", str(venv)],
                    cwd=work, env=env, check=True, timeout=90)
     subprocess.run([sys.executable, "-c",
                     "from pathlib import Path;import sys;from classcue.desktop.bootstrap_provenance "

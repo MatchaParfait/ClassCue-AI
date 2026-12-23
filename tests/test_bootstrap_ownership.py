@@ -135,7 +135,12 @@ function Invoke-RestMethod { return '[IO.File]::Copy($env:CLASSCUE_TEST_UV, (Joi
     # Pre-existing user venv, even if empty, cannot be claimed by this installer.
     pre=root/".runtime/venv"; pre.mkdir(parents=True)
     first=ps(["-File",str(wrapper)],env=dict(env, CLASSCUE_TEST_PASS="one"))
-    assert first.returncode != 0
+    # The first intentional failure is the fixture uv's nonzero sync, NOT a failure
+    # to load the native helper / get a DOS path / start the offline installer.
+    diagnostic=first.stdout+"\n"+first.stderr
+    assert "Cannot initialize first-launch inventory" not in diagnostic, diagnostic
+    assert "Cannot track first-launch ownership" not in diagnostic, diagnostic
+    assert first.returncode != 0 and "Python setup failed" in diagnostic, diagnostic
     base=root/".runtime/python"; uv=root/".runtime/bin/uv.exe"; lib=base/"cpython-3.12.10-windows-x86_64-none/Lib"; early=lib/"managed-one.py"
     first_files, first_dirs=bi.inventory(root)
     assert {uv, early} <= first_files and pre not in first_dirs, (first.stdout, first.stderr, first_files)
@@ -203,6 +208,16 @@ def test_even_mid_install_files_require_trusted_wheel_or_reference(install, tmp_
     assert real not in bi.inventory(root)[0]
 
 
+def test_known_activation_script_requires_pristine_template_in_our_venv(tmp_path):
+    reference=tmp_path/"release/venv"; actual=tmp_path/"课堂 示例/.runtime/venv"
+    rel="@venv/Scripts/activate"
+    def script(base, extra=b""):
+        return put(base/"Scripts/activate", b"VIRTUAL_ENV='"+str(base).encode()+b"'\nPROMPT=classroom-video-study\n"+extra)
+    expected=bp._catalog_id(rel,script(reference))
+    assert bp._catalog_id(rel,script(actual)) == expected
+    assert bp._catalog_id(rel,script(actual,b"# my custom activation\n")) != expected
+
+
 @pytest.mark.skipif(os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
                     or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
                     reason="real uv-managed Windows CPython and removal only on disposable hosted Windows")
@@ -212,6 +227,7 @@ def test_managed_windows_cpython_and_wheel_leave_no_known_payload(install, tmp_p
     import io
     import sys
     import time
+    import tomllib
     import zipfile
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from classcue.updates.security import digest, sign
@@ -235,7 +251,8 @@ def test_managed_windows_cpython_and_wheel_leave_no_known_payload(install, tmp_p
     payload[f"{di}/RECORD"]=rows.getvalue().encode()
     with zipfile.ZipFile(wheel,"w") as z:
         for n,b in payload.items(): z.writestr(n,b)
-    (root/"pyproject.toml").write_text('[project]\nname="fixture-root"\nversion="1.0"\nrequires-python=">=3.12,<3.13"\n'
+    project_name=tomllib.loads((ROOT/"pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+    (root/"pyproject.toml").write_text(f'[project]\nname="{project_name}"\nversion="1.0"\nrequires-python=">=3.12,<3.13"\n'
                                       'dependencies=["example-cue @ '+wheel.as_uri()+'"]\n',encoding="utf-8")
     (root/"uv.lock").unlink()  # synthetic placeholder only
     runtime=root/".runtime"; runtime.mkdir()
@@ -278,6 +295,8 @@ Finish-BootstrapInventory $steps $true
     dist=runtime/"python"/reference_distribution.name; venv=runtime/"venv"
     targets={dist/"python.exe",dist/"python312.dll",dist/"Lib/encodings/__init__.py",
              venv/"Lib/site-packages/example_cue/__init__.py",venv/"pyvenv.cfg"}
+    targets.update(venv/"Scripts"/leaf for leaf in ("activate", "activate.bat", "activate.csh", "activate.fish",
+                                               "activate.nu", "activate.ps1", "activate.xsh", "activate_this.py"))
     assert all(f.is_file() for f in targets)
     private_files={runtime/"python/lecture.txt",venv/"Lib/site-packages/example_cue/personal.py"}
     plan=uninstall.build_plan(root)
@@ -313,7 +332,9 @@ Finish-BootstrapInventory $steps $true
     assert all(p.read_bytes()==b"hand-placed" for p in private_files)
     with capsys.disabled():
         leftovers=[p for base in (runtime/"python",venv) if base.exists() for p in base.rglob("*") if p.is_file()]
-        print("ClassCue Windows: managed interpreter, DLL, stdlib and locked wheel physically removed; "
+        uv_version=subprocess.check_output([uv, "--version"],text=True).strip()
+        print(f"ClassCue Windows {uv_version}, {reference_distribution.name}: "
+              "managed interpreter, DLL, stdlib, standard activation scripts and locked wheel physically removed; "
               f"two hand-placed files preserved; remaining {len(leftovers)} files, "
               f"{sum(p.stat().st_size for p in leftovers)} bytes. "
               f"Sample remaining: {[str(p.relative_to(runtime)) for p in leftovers[:12]]}")

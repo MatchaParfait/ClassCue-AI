@@ -21,6 +21,13 @@ _PYTHON = re.compile(r"cpython-3\.12(?:\.\d+)?-windows-(?:x86_64|aarch64|i686)-[
 _BUILTINS = {"python.exe", "pythonw.exe", "python3.dll", "python312.dll", "vcruntime140.dll",
              "vcruntime140_1.dll", "license.txt", "news.txt"}
 _TEXT = {".py", ".txt", ".cfg", ".tcl", ".h", ".ps1", ".bat", ".pth", ".pyi"}
+# uv activation templates (including extensionless POSIX variants) embed the local
+# venv root. Only these precise scaffold names get path normalization; unknown
+# scripts never become eligible by sharing a suffix with them.
+_ACTIVATION = {"@venv/scripts/"+leaf for leaf in
+               ("activate", "activate.bat", "activate.csh", "activate.fish", "activate.nu",
+                "activate.ps1", "activate.xsh", "activate_this.py", "deactivate.bat")}
+
 _LIMIT = 128 * 1024 * 1024
 
 
@@ -29,9 +36,9 @@ def _catalog_id(relative, file):
         return ""
     h = hashlib.sha256(relative.casefold().encode() + b"\0")
     with file.open("rb") as stream:
-        if file.suffix.lower() in _TEXT and file.stat().st_size <= 8 * 1024 * 1024:
+        if (file.suffix.lower() in _TEXT or relative.casefold() in _ACTIVATION) and file.stat().st_size <= 8 * 1024 * 1024:
             data=stream.read().replace(b"\r\n", b"\n")
-            if relative.startswith("@venv/"):
+            if relative.casefold() in _ACTIVATION:
                 parts=relative.removeprefix("@venv/").split("/")
                 anchor=file.parents[len(parts)-1]
                 for variant in {str(anchor),anchor.as_posix(),str(anchor).replace("\\","\\\\")}:
