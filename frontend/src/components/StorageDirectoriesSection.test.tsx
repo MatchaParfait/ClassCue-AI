@@ -236,29 +236,29 @@ it("preserves copy-only mode when editing directories and reverting drafts", asy
   expect(save().disabled).toBe(true);
 });
 
-it("defaults a missing import preference to copy and preserves it when saving another directory", async () => {
+it("shows move for an unset preference without writing a preference when editing another directory", async () => {
   const { delete_source_after_import: _savedPreference, ...missingPreference } = data;
   render(missingPreference);
-  expect(mode("copy").checked).toBe(true);
-  expect(mode("move").checked).toBe(false);
+  expect(mode("move").checked).toBe(true);
+  expect(mode("copy").checked).toBe(false);
   expect(save().disabled).toBe(true);
   expect(saveStorageDirectories).not.toHaveBeenCalled();
   await choose("诊断日志目录", "E:\\new-logs");
-  expect(mode("copy").checked).toBe(true);
-  const result = { ...missingPreference, log_dir: "E:\\new-logs", delete_source_after_import: false };
+  expect(mode("move").checked).toBe(true);
+  const result = { ...missingPreference, log_dir: "E:\\new-logs", delete_source_after_import: true };
   vi.mocked(getStorageDirectories).mockResolvedValue(result);
   onSuccess.mockImplementation(value => render(value));
   await act(async () => save().click());
   await settle(() => expect(container.textContent).toContain("确认迁移范围"));
   expect(previewStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
-    log_dir: "E:\\new-logs", delete_source_after_import: false,
+    log_dir: "E:\\new-logs", delete_source_after_import: undefined,
   }));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes("开始迁移"))!.click());
   await settle(() => expect(onSuccess).toHaveBeenCalledWith(result));
   expect(startStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
-    log_dir: "E:\\new-logs", delete_source_after_import: false,
+    log_dir: "E:\\new-logs", delete_source_after_import: undefined,
   }));
-  expect(mode("copy").checked).toBe(true);
+  expect(mode("move").checked).toBe(true);
   expect(save().disabled).toBe(true);
 });
 

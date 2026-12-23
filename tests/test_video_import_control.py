@@ -49,12 +49,14 @@ def state(library, operation):
     return response.json()
 
 
-def test_controlled_path_import_defaults_to_copy_and_keeps_queryable_result(library):
+def test_controlled_path_import_defaults_to_move_and_keeps_queryable_result(library):
+    original = library.source.read_bytes()
     operation = reserve(library)
     response = send(library, operation)
     assert response.status_code == 200, response.text
     result = response.json()
-    assert library.source.read_bytes() == Path(result["video"]["video_path"]).read_bytes()
+    assert Path(result["video"]["video_path"]).read_bytes() == original
+    assert not library.source.exists()
     assert state(library, operation)["status"] == "succeeded"
     assert state(library, operation)["result"] == result
     pending = library.client.get("/api/videos/imports").json()
@@ -69,6 +71,19 @@ def test_controlled_path_import_defaults_to_copy_and_keeps_queryable_result(libr
     assert again.status_code == 409
     assert len(library.store.list_videos()) == 1
     assert state(library, operation)["result"] == result
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+def test_invalid_display_name_is_rejected_before_moving_source(library, controlled):
+    operation = reserve(library) if controlled else None
+    response = library.client.post("/api/videos/register", json={
+        "path": str(library.source), "display_name": "   ",
+        **({"operation_id": operation.id} if operation else {}),
+    })
+    assert response.status_code == 422
+    assert library.source.read_bytes() == b"synthetic video"
+    assert not library.store.list_videos()
+    assert not list(library.root.rglob("*.mp4"))
 
 
 def test_cancel_before_copy_prevents_late_request_from_starting(library):
@@ -156,14 +171,15 @@ def test_cancel_waits_for_safe_boundary_and_preserves_only_committed_video(libra
         response = future.result(timeout=15)
     final = state(library, operation)
     assert not list(library.root.rglob("*.part"))
-    assert library.source.is_file()
     assert unrelated.read_bytes() == b"do not remove"
     if phase == "commit":
         assert response.status_code == 200, response.text
         assert final["status"] == "succeeded"
         assert len(library.store.list_videos()) == 1
-        assert Path(final["result"]["video"]["video_path"]).read_bytes() == library.source.read_bytes()
+        assert Path(final["result"]["video"]["video_path"]).read_bytes() == b"synthetic video"
+        assert not library.source.exists()
     else:
+        assert library.source.is_file()
         assert response.status_code == 409, response.text
         assert final["status"] == "cancelled"
         assert final["result"] is None
@@ -362,6 +378,7 @@ def test_post_commit_receipt_error_then_retry_preserves_the_video_and_learning(l
 
 
 def test_missing_file_recovery_preserves_identity_folder_and_learning_results(library):
+    backup = library.source.read_bytes()
     first = send(library, reserve(library)).json()
     video_id = first["video_id"]
     folder_id = library.store.create_folder("synthetic course")
@@ -369,6 +386,8 @@ def test_missing_file_recovery_preserves_identity_folder_and_learning_results(li
     library.store.update_video_display_name(video_id, "saved name")
     library.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "synthetic transcript")])
     Path(first["video"]["video_path"]).unlink()
+    assert not library.source.exists()
+    library.source.write_bytes(backup)  # User supplies a fresh source for recovery.
     operation = reserve(library)
     response = send(library, operation)
     assert response.status_code == 200, response.text

@@ -2,6 +2,7 @@ import { LoaderCircle, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { useVideoImport } from "../hooks/useVideoImport";
+import { LocalImportNotice } from "./LocalImportNotice";
 import { VideoImportFeedback } from "./VideoImportFeedback";
 
 function hasFiles(event: DragEvent) {
@@ -96,6 +97,7 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
     {enabled && hovered && <div className="library-file-drop-overlay" role="status">
       {importer.busy ? <LoaderCircle className="spin" size={36} /> : <Upload size={36} />}
       <strong>{importer.busy ? "正在导入，请稍候" : "松开即可导入视频"}</strong>
+      {!importer.busy && (window.pywebview?.api ? <LocalImportNotice /> : <span>浏览器上传会保留电脑上的原文件。</span>)}
     </div>}
   </div>;
 }

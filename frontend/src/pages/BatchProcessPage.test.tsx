@@ -12,11 +12,12 @@ vi.mock("../api/client", () => ({
   processBatch: vi.fn(), resumeJob: vi.fn(), getPausedJobs: vi.fn(),
   getAsrSelection: vi.fn(), getAsrResourceProfile: vi.fn(), getAsrModelStatus: vi.fn(),
   previewBatch: vi.fn(), getLatestBatch: vi.fn(), retryBatch: vi.fn(),
-  getAiSettings: vi.fn(),
+  getAiSettings: vi.fn(), getStorageDirectories: vi.fn(),
   getRecallSchemes: vi.fn(),
 }));
 
 beforeEach(() => {
+  vi.mocked(api.getStorageDirectories).mockResolvedValue({ delete_source_after_import: true } as Awaited<ReturnType<typeof api.getStorageDirectories>>);
   window.localStorage.removeItem(`${RECALL_SELECTION_KEY}:default`);
   vi.mocked(api.getRecallSchemes).mockResolvedValue([]);
   vi.mocked(api.getAiSettings).mockResolvedValue({
@@ -59,6 +60,7 @@ describe("resource-paused batch", () => {
         </QueryClientProvider>,
       ));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+      expect(container.textContent).toContain("校验入库后会删除原文件");
       for (const label of ["关键词预筛选", "排除的公式文本", "过滤低信息字幕"]) {
         expect(container.textContent).not.toContain(label);
       }

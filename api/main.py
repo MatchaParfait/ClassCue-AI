@@ -334,6 +334,8 @@ class VideoRegisterPayload(BaseModel):
         value = (self.path or self.video_path or "").strip()
         if not value:
             raise ValueError("请提供本机视频路径")
+        if self.display_name is not None and not self.display_name.strip():
+            raise ValueError("视频显示名称不能为空")
         self.path = value
         return self
 

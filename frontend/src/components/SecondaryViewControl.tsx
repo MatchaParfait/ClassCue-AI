@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { ArrowLeftRight, Check, LoaderCircle, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import {
   acknowledgeVideoImport, createPicker, getSecondaryView, importSecondaryView, listVideoImports,
@@ -6,6 +6,7 @@ import {
   setSecondaryViewAudio, setSecondaryViewOffset, startSecondaryAlignment, uploadSecondaryView,
   type SecondarySetting, type VideoImportState,
 } from "../api/client";
+import { localImportNotice, useLocalImportMode } from "./LocalImportNotice";
 import { useDesktopAPI } from "../hooks/useDesktopAPI";
 import { readAutoAlignSecondary } from "../secondaryViewPreferences";
 import type { SecondaryView } from "../types";
@@ -29,6 +30,8 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
   onBeforeRemove, onRemoved, onSaveSetting }: Props) {
   const id = useId();
   const desktop = useDesktopAPI();
+  const localPicker = !demo && !secondary && Boolean(desktop);
+  const SwitchButton = localPicker ? LocalSecondaryImportButton : "button";
   const containerRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -230,8 +233,9 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
           await importSource(signal => uploadSecondaryView(videoId, file, signal));
         });
       }} />
-    <button className={`secondary-view-button secondary-view-switch${active ? " is-active" : ""}`} type="button"
-      aria-label={label} aria-pressed={active} title={demo ? "演示模式暂不支持导入副视角" : label}
+    <SwitchButton className={`secondary-view-button secondary-view-switch${active ? " is-active" : ""}`} type="button"
+      aria-label={label} aria-pressed={active} aria-description={!demo && !secondary && !desktop ? "浏览器上传会保留电脑上的原文件。" : undefined}
+      title={demo ? "演示模式暂不支持导入副视角" : secondary ? label : "浏览器上传会保留电脑上的原文件。"}
       disabled={demo || loading || busy || switching || (!secondary && pending !== null)}
       onClick={() => {
         setError(null);
@@ -245,8 +249,8 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
         else fileRef.current?.click();
       }}>
       {busy || loading || switching ? <LoaderCircle className="spin" size={13} /> : <ArrowLeftRight size={14} />}
-      <span>{secondary ? "切换视角" : "添加副视角"}</span>
-    </button>
+      {!localPicker && <span>{secondary ? "切换视角" : demo ? "添加副视角" : "添加副视角 · 保留原片"}</span>}
+    </SwitchButton>
     {transfer?.videoId === videoId && <button className="secondary-view-button" type="button" disabled={transfer.cancelling} onClick={() => {
       setTransfer({ ...transfer, cancelling: true });
       transfer.controller.abort();
@@ -323,6 +327,14 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
       {error && <span className="secondary-view-error" role="alert">{error}</span>}
     </AnimatedPopup>}</AnimatePresence>
   </div>;
+}
+
+function LocalSecondaryImportButton({ children, ...props }: ComponentProps<"button">) {
+  const move = useLocalImportMode(true);
+  const notice = localImportNotice(move);
+  return <button {...props} title={notice} aria-description={notice}>
+    {children}<span>添加副视角 · {move === true ? "移动原片" : move === false ? "保留原片" : "可能移动原片"}</span>
+  </button>;
 }
 
 function message(failure: unknown) {

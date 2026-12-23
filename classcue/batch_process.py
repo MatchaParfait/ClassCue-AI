@@ -31,7 +31,7 @@ def load_trigger_groups() -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="在后台批量处理本机课堂视频")
-    parser.add_argument("--videos", help="视频文件夹，会递归扫描 mp4/mov/mkv/avi")
+    parser.add_argument("--videos", help="递归导入本机视频并沿用应用的导入设置；默认移动，新视频校验入库后会删除原文件。要保留原件请先在应用中选择「复制到视频库」")
     parser.add_argument("--provider", choices=list(PROVIDER_LABELS), help="兼容旧版供应商配置；默认使用统一接口配置")
     parser.add_argument("--api-key", help="当前 AI 服务的 API Key；也可使用环境变量或本机记忆")
     parser.add_argument("--base-url", help="OpenAI 兼容 API 根地址，通常以 /v1 结尾")

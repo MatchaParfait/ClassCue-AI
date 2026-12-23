@@ -6,12 +6,12 @@ import { LibraryFileImport } from "./LibraryFileImport";
 import { VideoImportReady } from "../hooks/useVideoImport";
 import {
   acknowledgeVideoImport, cancelVideoImport, createVideoImport, getVideoImport, importVideoPath, listVideoImports,
-  retryVideoImportCleanup, uploadVideo, type VideoImportState,
+  getStorageDirectories, retryVideoImportCleanup, uploadVideo, type VideoImportState,
 } from "../api/client";
 import type { Video } from "../types";
 
 vi.mock("../api/client", () => ({
-  uploadVideo: vi.fn(), importVideoPath: vi.fn(), createVideoImport: vi.fn(),
+  getStorageDirectories: vi.fn(), uploadVideo: vi.fn(), importVideoPath: vi.fn(), createVideoImport: vi.fn(),
   getVideoImport: vi.fn(), cancelVideoImport: vi.fn(), retryVideoImportCleanup: vi.fn(),
   listVideoImports: vi.fn(), acknowledgeVideoImport: vi.fn(),
 }));
@@ -26,6 +26,7 @@ const operation = (status: VideoImportState["status"], patch: Partial<VideoImpor
 beforeEach(async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  vi.mocked(getStorageDirectories).mockResolvedValue({ delete_source_after_import: true } as Awaited<ReturnType<typeof getStorageDirectories>>);
   vi.mocked(uploadVideo).mockResolvedValue({ video: saved, existed: false });
   vi.mocked(createVideoImport).mockResolvedValue(operation("ready"));
   vi.mocked(getVideoImport).mockResolvedValue(operation("failed"));
@@ -66,6 +67,8 @@ function expectIssue(filename: string, message: string) {
 it("highlights external files, keeps nested transitions stable, and clears on leaving or cancel", () => {
   expect(drag("dragenter").transfer.dropEffect).toBe("copy");
   expect(container.textContent).toContain("松开即可导入视频");
+  expect(container.textContent).toContain("浏览器上传会保留电脑上的原文件");
+  expect(getStorageDirectories).not.toHaveBeenCalled();
   drag("dragleave", [], container.querySelector("strong")!, ["Files"], container.querySelector("button")!);
   expect(container.querySelector(".library-file-drop-overlay")).not.toBeNull();
   drag("dragleave");
@@ -219,6 +222,8 @@ function nativeDrop(files: { name: string; path?: string }[]) {
 }
 it("imports native drop paths in order without uploading browser copies and retains duplicate notices", async () => {
   await nativeImporter();
+  drag("dragenter");
+  await settle(() => expect(container.textContent).toContain("校验入库后会删除原文件"));
   vi.mocked(importVideoPath).mockResolvedValueOnce({ video: saved, existed: false })
     .mockResolvedValueOnce({ video: { ...saved, storage_warning: "重复视频已复用，来源已保留" }, existed: true });
   expect(drag("drop", [video()]).event.defaultPrevented).toBe(true);

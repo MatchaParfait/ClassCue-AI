@@ -72,6 +72,7 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
     onError: (error) => { setPlan(null); onError(error); },
   });
   const form = draft ?? data;
+  const moveOnImport = form?.delete_source_after_import ?? true;
   const savedMediaRoot = data?.media_storage_root ?? (data && parentPath(data.video_library_dir) === parentPath(data.audio_cache_dir)
     ? parentPath(data.video_library_dir) : "");
   const mediaRoot = mediaRootDraft ?? savedMediaRoot;
@@ -80,7 +81,7 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
   const pathsChanged = Boolean(mediaChanged || data && form && DIRECTORY_FIELDS.some(({ key }) => form[key].trim() !== data[key]));
   const changed = Boolean(data && form && (
     mediaChanged || DIRECTORY_FIELDS.some(({ key }) => form[key].trim() !== data[key]) ||
-    (form.delete_source_after_import ?? false) !== (data.delete_source_after_import ?? false)
+    moveOnImport !== (data.delete_source_after_import ?? true)
   ));
   const valid = Boolean(form && DIRECTORY_FIELDS.every(({ key }) => form[key].trim())
     && (mediaRootDraft === null || mediaRoot.trim()));
@@ -88,14 +89,14 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
     if (!form) return;
     setPlan(null);
     if (key === "media_storage_root") { setMediaRootDraft(String(value)); return; }
-    setDraft({ asr_storage_root: form.asr_storage_root, audio_cache_dir: form.audio_cache_dir, log_dir: form.log_dir, video_library_dir: form.video_library_dir, delete_source_after_import: form.delete_source_after_import ?? false, [key]: value });
+    setDraft({ asr_storage_root: form.asr_storage_root, audio_cache_dir: form.audio_cache_dir, log_dir: form.log_dir, video_library_dir: form.video_library_dir, delete_source_after_import: form.delete_source_after_import, [key]: value });
   };
   const values = () => ({
     asr_storage_root: form!.asr_storage_root.trim(), log_dir: form!.log_dir.trim(),
     ...(mediaRootDraft !== null ? { media_storage_root: mediaRoot.trim() } : {
       audio_cache_dir: data!.audio_cache_dir, video_library_dir: data!.video_library_dir,
     }),
-    delete_source_after_import: form!.delete_source_after_import ?? false, library_id: data!.library_id,
+    delete_source_after_import: form!.delete_source_after_import, library_id: data!.library_id,
   });
   const clearUnsaved = useUnsavedDraft({ label: "存储与导入", dirty: changed && !migrating,
     busy: save.isPending || preview.isPending || start.isPending || Boolean(pickerKey),
@@ -140,12 +141,12 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
               <legend>本机视频导入方式</legend>
               <div className="storage-import-options settings-choice-options">
                 <label>
-                  <input type="radio" name={importModeName} value="copy" checked={!(form.delete_source_after_import ?? false)}
+                  <input type="radio" name={importModeName} value="copy" checked={!moveOnImport}
                     onChange={() => update("delete_source_after_import", false)} />
                   <span><strong>复制到视频库</strong><small>保留原文件</small></span>
                 </label>
                 <label>
-                  <input type="radio" name={importModeName} value="move" checked={form.delete_source_after_import ?? false}
+                  <input type="radio" name={importModeName} value="move" checked={moveOnImport}
                     onChange={() => update("delete_source_after_import", true)} />
                   <span><strong>移动到视频库</strong><small>校验成功后删除原文件</small></span>
                 </label>

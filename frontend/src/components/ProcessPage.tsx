@@ -49,6 +49,7 @@ import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hoo
 import { useTaskStatus } from "../hooks/useTaskStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 import { useVideoImport } from "../hooks/useVideoImport";
+import { LocalImportNotice } from "./LocalImportNotice";
 import { VideoImportFeedback } from "./VideoImportFeedback";
 
 const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"];
@@ -480,7 +481,6 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <p className="eyebrow">单视频处理</p>
             <h1 tabIndex={-1}>{registeredVideo ? "处理视频" : "导入视频"}</h1>
             {spacePreference !== "off" && currentJob && !spaceOpen && <button className="text-button" type="button" onClick={() => setSpaceOpen(true)}><Sparkles size={16} />打开字幕空间</button>}
-            {!registeredVideo && <p>视频将保存到视频库，是否保留原文件取决于设置中的“本机视频导入方式”。</p>}
           </div>
           {!guided && (embedded ? <button className="secondary-button panel-return" onClick={onClose}>返回视频库</button>
             : <Link className="secondary-button" to="/"><ArrowRight size={16} /> 返回视频库</Link>)}
@@ -499,6 +499,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <div><p className="eyebrow">当前视频库</p><h2><CharacterEye heading />视频选择</h2></div>
             <span className="process-section-step">1</span>
           </div>}
+          {!registeredVideo && <p className="local-import-notice"><LocalImportNotice active={active} /></p>}
           {!registeredVideo && <div className="path-picker-row">
             <div className={`video-file-picker${videoPath.trim() ? " has-chosen-file" : ""}`} aria-busy={pickerBusy}>
               <FileVideo className="video-file-picker-icon" size={36} aria-hidden="true" />

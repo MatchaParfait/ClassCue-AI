@@ -27,6 +27,7 @@ import { hasActivePreparation, ModelPreparationProgress } from "../components/Mo
 import { RecallModeControl } from "../components/RecallModeControl";
 import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hooks/useAsrStatus";
 import { useTaskStatus } from "../hooks/useTaskStatus";
+import { LocalImportNotice } from "../components/LocalImportNotice";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 
 const EMPTY_FORM: ProcessForm = {
@@ -205,7 +206,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
           <div>
             <p className="eyebrow">批量处理</p>
             <h1 tabIndex={-1}>导入文件夹</h1>
-          <p>每个课程目录分别归档。</p>
+            <p>每个课程目录分别归档。</p>
           </div>
           {embedded ? <button className="secondary-button panel-return" onClick={onClose}>返回视频库</button>
             : <Link className="secondary-button" to="/"><ArrowLeft size={16} /> 返回视频库</Link>}
@@ -215,6 +216,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
           <div className="section-heading compact">
             <div><p className="eyebrow">步骤 1</p><h2><CharacterEye heading />选择视频文件夹</h2></div>
           </div>
+          <p className="local-import-notice"><LocalImportNotice active={active} /></p>
           <div className="batch-folder-list">
             {folders.map((folder, index) => (
               <div className="batch-folder-row" key={index}>

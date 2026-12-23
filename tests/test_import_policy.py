@@ -34,10 +34,12 @@ def policy(library, move):
     assert library.client.put("/api/settings/directories", json=payload).status_code == 200
 
 
-@pytest.mark.parametrize("move", [False, True])
+@pytest.mark.parametrize("move", [None, False, True], ids=["unset", "copy", "move"])
 @pytest.mark.parametrize("entry", ["single", "secondary", "legacy"])
 def test_local_entries_share_the_same_import_policy(library, tmp_path, move, entry):
-    policy(library, move)
+    if move is not None:
+        policy(library, move)
+    asr_storage.initialize_import_preference(library.project, library.data)
     source = tmp_path / "camera.mp4"
     source.write_bytes(b"synthetic camera")
     if entry == "legacy":
@@ -57,7 +59,7 @@ def test_local_entries_share_the_same_import_policy(library, tmp_path, move, ent
         path = Path(response.json()["video"]["video_path"])
     assert path.is_relative_to(library.data / "videos")
     assert path.read_bytes() == b"synthetic camera"
-    assert source.exists() is not move
+    assert source.exists() is (move is False)
     assert bool(library.store.get_video(identity)["is_secondary"]) is (entry == "secondary")
 
 
@@ -99,15 +101,15 @@ def test_upload_never_consumes_the_users_original(library, tmp_path, move):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_unsaved_import_preference_copies_regardless_of_existing_database(tmp_path, existing):
+def test_unsaved_import_preference_moves_regardless_of_existing_database(tmp_path, existing):
     project, data = tmp_path / "application", tmp_path / "library"
     if existing:
         VideoStore(data / "project.db")
     asr_storage.initialize_import_preference(project, data)
-    assert asr_storage.delete_source_after_import(project, data) is False
+    assert asr_storage.delete_source_after_import(project, data) is True
     VideoStore(data / "project.db")
     asr_storage.initialize_import_preference(project, data)
-    assert asr_storage.delete_source_after_import(project, data) is False
+    assert asr_storage.delete_source_after_import(project, data) is True
 
 
 def test_native_bridge_forwards_actual_paths_checks_origin_and_unbinds():

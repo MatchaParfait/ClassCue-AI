@@ -194,8 +194,8 @@ it.each([true, false])("confirms existing storage with delete_source_after_impor
   vi.mocked(api.getStorageDirectories).mockResolvedValue({ ...directories, delete_source_after_import: deleteSource });
   await mount(undefined, "/settings");
   await settle(() => expect(button("继续", tip()!).disabled).toBe(false));
-  expect(tip()?.textContent).not.toContain("删除原文件");
-  expect(tip()?.textContent).not.toContain("保留原文件");
+  expect(tip()?.textContent?.includes("校验入库后会删除原文件")).toBe(deleteSource);
+  expect(tip()?.textContent?.includes("改选「复制到视频库」")).toBe(deleteSource);
   expect(api.saveStorageDirectories).not.toHaveBeenCalled();
   await click("继续", tip()!);
   await settle(() => expect(title()).toBe("准备字幕模型"));

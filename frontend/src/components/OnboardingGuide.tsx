@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, LoaderCircle, RefreshCw } from "lucide-re
 import { getAiSettings, getAsrModelStatus, getAsrSelection, getStorageDirectories, getVideos } from "../api/client";
 import { asrModelReadiness, asrStatusOptions } from "../hooks/useAsrStatus";
 import { useNavigationLock, useUnsavedLeave } from "./UnsavedChanges";
+import { localImportNotice } from "./LocalImportNotice";
 import { OnboardingSpotlight } from "./OnboardingSpotlight";
 import type { AsrModel } from "../types";
 
@@ -158,6 +159,9 @@ export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
     <p className="eyebrow">首次使用 · {index + 1} / {steps.length}</p>
     <h2 id="onboarding-title">{step.label}</h2>
     <p id="onboarding-description">{description}</p>
+    {step.key === "storage" && <p className="onboarding-agent-note">
+      {localImportNotice(storage.isSuccess ? storage.data.delete_source_after_import : undefined)}
+    </p>}
     {!inSettings && step.key === "storage" && <p className="onboarding-agent-note">
       想省一步？可以让你的 Agent <a href={agentSetupUrl} target="_blank" rel="noopener noreferrer">帮你准备字幕模型</a>。
     </p>}
