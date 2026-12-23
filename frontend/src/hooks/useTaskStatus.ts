@@ -6,6 +6,15 @@ export function isTaskTerminal(job: Job) {
   return ["completed", "failed", "interrupted", "resource_paused", "awaiting_api", "cancelled", "canceled"].includes(job.status);
 }
 
+// A recovered folder queue can mix registered videos and source paths. If it
+// does not report its entries, an ordinary browser must not start it blindly.
+export function batchMayImportVideos(job: Job | undefined, action: "retry" | "resume" | "skip") {
+  const entries = job?.batch_entries;
+  return !entries?.length || entries.some(entry => !entry.video_id
+    && !["completed", "skipped"].includes(entry.status)
+    && (action === "retry" || entry.status !== "failed"));
+}
+
 export function videoFileChangeBlockReason(video: Video, jobs: Job[]): string | null {
   for (const job of jobs) {
     if (!["queued", "running", "resource_paused"].includes(job.status)) continue;

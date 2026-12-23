@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, LoaderCircle, RefreshCw } from "lucide-re
 import { getAiSettings, getAsrModelStatus, getAsrSelection, getStorageDirectories, getVideos } from "../api/client";
 import { asrModelReadiness, asrStatusOptions } from "../hooks/useAsrStatus";
 import { useNavigationLock, useUnsavedLeave } from "./UnsavedChanges";
+import { useCanImportLocalVideo } from "../hooks/useDesktopAPI";
 import { localImportNotice } from "./LocalImportNotice";
 import { OnboardingSpotlight } from "./OnboardingSpotlight";
 import type { AsrModel } from "../types";
@@ -50,6 +51,7 @@ function isModelReady(model: AsrModel | undefined) {
 }
 
 export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
+  const desktopImport = useCanImportLocalVideo();
   const location = useLocation();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -159,7 +161,7 @@ export function OnboardingGuide({ active, scope, onActiveChange }: Props) {
     <p className="eyebrow">首次使用 · {index + 1} / {steps.length}</p>
     <h2 id="onboarding-title">{step.label}</h2>
     <p id="onboarding-description">{description}</p>
-    {step.key === "storage" && <p className="onboarding-agent-note">
+    {desktopImport && step.key === "storage" && <p className="onboarding-agent-note">
       {localImportNotice(storage.isSuccess ? storage.data.delete_source_after_import : undefined)}
     </p>}
     {!inSettings && step.key === "storage" && <p className="onboarding-agent-note">

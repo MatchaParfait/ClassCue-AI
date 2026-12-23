@@ -81,6 +81,7 @@ function importState(id: string, status: api.VideoImportState["status"]): api.Vi
 }
 
 it("offers cleanup before older reservations and checks the current binding after recovery", async () => {
+  vi.stubGlobal("pywebview", { api: bridge() });
   const ready = importState("ready", "ready");
   const cleanup = importState("cleanup", "cleanup_failed");
   const failed = { ...importState("failed", "failed"), error: "上一次导入未完成绑定" };
@@ -102,6 +103,7 @@ it("offers cleanup before older reservations and checks the current binding afte
 });
 
 it("keeps recovery available if refreshing the binding fails, and releases an expired operation", async () => {
+  vi.stubGlobal("pywebview", { api: bridge() });
   vi.mocked(api.listVideoImports).mockResolvedValueOnce([importState("old", "ready")]);
   const resolve = vi.spyOn(api, "resolveSecondaryViewImport").mockResolvedValueOnce({
     operationId: "old", video, secondary_view: secondary,
@@ -138,30 +140,43 @@ it("uses the desktop picker and sends only the local path", async () => {
   await mount();
   await vi.waitFor(() => expect(importButton().textContent).toContain("移动原片"));
   expect(importButton().title).toContain("校验入库后会删除原文件");
-  const pickerClick = vi.spyOn(container.querySelector<HTMLInputElement>('input[type="file"]')!, "click");
+  expect(container.querySelector('input[type="file"]')).toBeNull();
   await act(async () => importButton().click());
   expect(api.createPicker).toHaveBeenCalledWith("file");
   expect(api.pollPicker).toHaveBeenCalledWith("camera-picker", 15 * 60_000);
   expect(api.importSecondaryView).toHaveBeenCalledWith(1, "D:/synthetic/camera.mp4", expect.any(AbortSignal));
   expect(onChange).toHaveBeenCalledWith(secondary);
-  expect(pickerClick).not.toHaveBeenCalled();
   expect(api.uploadSecondaryView).not.toHaveBeenCalled();
   expect(api.startSecondaryAlignment).not.toHaveBeenCalled();
 });
 
-it.each(["desktop", "browser"] as const)("discloses source retention for %s copying before selecting the secondary file", async entry => {
-  if (entry === "desktop") vi.stubGlobal("pywebview", { api: bridge() });
+it("discloses the saved copy mode before selecting a local secondary file", async () => {
+  vi.stubGlobal("pywebview", { api: bridge() });
   vi.mocked(api.getStorageDirectories).mockResolvedValue({ delete_source_after_import: false } as Awaited<ReturnType<typeof api.getStorageDirectories>>);
   await mount();
   await vi.waitFor(() => expect(importButton().textContent).toContain("保留原片"));
-  expect(importButton().title).toContain(entry === "desktop" ? "当前使用「复制到视频库」" : "浏览器上传");
+  expect(importButton().title).toContain("当前使用「复制到视频库」");
   expect(api.createPicker).not.toHaveBeenCalled();
+});
+
+it("shows the desktop-only hint in a browser without file input, reservation checks, or transfer", async () => {
+  vi.mocked(api.listVideoImports).mockResolvedValue([importState("active-desktop-import", "ready")]);
+  await mount();
+  expect(container.querySelector('input[type="file"]')).toBeNull();
+  await act(async () => importButton().click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("请在 ClassCue-AI 桌面应用中导入视频");
+  expect(api.createPicker).not.toHaveBeenCalled();
+  expect(api.importSecondaryView).not.toHaveBeenCalled();
+  expect(api.uploadSecondaryView).not.toHaveBeenCalled();
+  expect(api.listVideoImports).not.toHaveBeenCalled();
+  expect(api.acknowledgeVideoImport).not.toHaveBeenCalled();
 });
 
 it("handles a desktop bridge that becomes ready after mounting", async () => {
   await mount();
   vi.stubGlobal("pywebview", { api: bridge() });
-  act(() => window.dispatchEvent(new Event("pywebviewready")));
+  await act(async () => window.dispatchEvent(new Event("pywebviewready")));
+  await vi.waitFor(() => expect(importButton().disabled).toBe(false));
   await act(async () => importButton().click());
   expect(api.importSecondaryView).toHaveBeenCalledOnce();
 });
@@ -248,25 +263,14 @@ it("aligns the imported video after changing videos without updating the new pla
   expect(api.startSecondaryAlignment).toHaveBeenCalledWith(1, secondary);
 });
 
-it.each(["desktop", "browser"] as const)("aligns a successful %s import after leaving the player without updating it", async entry => {
+it("aligns a successful desktop import after leaving the player without updating it", async () => {
   saveAutoAlignSecondary(true);
   let resolveImport!: (value: { secondary_view: SecondaryView; video: Video }) => void;
   const pending = new Promise<{ secondary_view: SecondaryView; video: Video }>(resolve => { resolveImport = resolve; });
-  if (entry === "desktop") {
-    vi.stubGlobal("pywebview", { api: bridge() });
-    vi.mocked(api.importSecondaryView).mockReturnValue(pending);
-  } else {
-    vi.mocked(api.uploadSecondaryView).mockReturnValue(pending);
-  }
+  vi.stubGlobal("pywebview", { api: bridge() });
+  vi.mocked(api.importSecondaryView).mockReturnValue(pending);
   await mount();
-  await act(async () => {
-    if (entry === "desktop") importButton().click();
-    else {
-      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-      Object.defineProperty(input, "files", { value: [new File(["synthetic camera"], "camera.mp4")] });
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  });
+  await act(async () => importButton().click());
   act(() => root.render(null));
   await act(async () => resolveImport({ secondary_view: secondary, video }));
   expect(api.startSecondaryAlignment).toHaveBeenCalledOnce();
@@ -274,8 +278,8 @@ it.each(["desktop", "browser"] as const)("aligns a successful %s import after le
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it("keeps switching an existing secondary view independent of file selection", async () => {
-  vi.stubGlobal("pywebview", { api: bridge() });
+it.each(["browser", "desktop"])("switches an existing secondary view in the %s without importing", async entry => {
+  if (entry === "desktop") vi.stubGlobal("pywebview", { api: bridge() });
   await mount(secondary);
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="切换到副视角"]')!.click());
   expect(onSwitch).toHaveBeenCalledOnce();
@@ -298,32 +302,20 @@ function AlignmentPlayer({ initialView = secondary }: { initialView?: SecondaryV
     onChange={next => { onChange(next); setView(next); }} onSwitch={onSwitch} />;
 }
 
-it.each(["desktop", "browser"] as const)("automatically aligns a successful %s import when enabled", async entry => {
+it("automatically aligns a successful desktop import just once when enabled", async () => {
   saveAutoAlignSecondary(true);
-  if (entry === "desktop") vi.stubGlobal("pywebview", { api: bridge() });
-  else vi.mocked(api.uploadSecondaryView).mockResolvedValue({ secondary_view: secondary, video });
+  vi.stubGlobal("pywebview", { api: bridge() });
   await mount();
-  await act(async () => {
-    if (entry === "desktop") {
-      importButton().click();
-      importButton().click();
-    } else {
-      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-      Object.defineProperty(input, "files", { value: [new File(["synthetic camera"], "camera.mp4")] });
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  });
+  await act(async () => { importButton().click(); importButton().click(); });
   expect(api.startSecondaryAlignment).toHaveBeenCalledOnce();
   expect(api.startSecondaryAlignment).toHaveBeenCalledWith(1, secondary);
   expect(onChange).toHaveBeenLastCalledWith({ ...secondary, alignment_job_id: "alignment" });
 });
 
-it("keeps browser imports manual when automatic alignment is disabled", async () => {
-  vi.mocked(api.uploadSecondaryView).mockResolvedValue({ secondary_view: secondary, video });
+it("keeps desktop imports manual when automatic alignment is disabled", async () => {
+  vi.stubGlobal("pywebview", { api: bridge() });
   await mount();
-  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(input, "files", { value: [new File(["synthetic camera"], "camera.mp4")] });
-  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await act(async () => importButton().click());
   expect(onChange).toHaveBeenCalledWith(secondary);
   expect(api.startSecondaryAlignment).not.toHaveBeenCalled();
 });

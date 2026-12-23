@@ -26,8 +26,9 @@ import { FireRedResourceProfile, FireRedResourceStatus } from "../components/Fir
 import { hasActivePreparation, ModelPreparationProgress } from "../components/ModelPreparationProgress";
 import { RecallModeControl } from "../components/RecallModeControl";
 import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hooks/useAsrStatus";
-import { useTaskStatus } from "../hooks/useTaskStatus";
+import { batchMayImportVideos, useTaskStatus } from "../hooks/useTaskStatus";
 import { LocalImportNotice } from "../components/LocalImportNotice";
+import { DESKTOP_VIDEO_IMPORT_HINT, useCanImportLocalVideo } from "../hooks/useDesktopAPI";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 
 const EMPTY_FORM: ProcessForm = {
@@ -47,6 +48,7 @@ function localFileHref(root: string, relative: string) {
 export function BatchProcessPage({ embedded = false, active = true, onClose, onJob }: {
   embedded?: boolean; active?: boolean; onClose?: () => void; onJob?: (id: string | number) => void;
 }) {
+  const canImportLocal = useCanImportLocalVideo();
   const queryClient = useQueryClient();
   const [folders, setFolders] = useState<string[]>([""]);
   const [formOptions, setForm] = useState<ProcessForm>(EMPTY_FORM);
@@ -60,9 +62,9 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   const [stopping, setStopping] = useState(false);
   const pausedJobs = useQuery({ queryKey: ["paused-jobs"], queryFn: getPausedJobs, enabled: active, staleTime: 15_000 });
   const latest = useQuery({ queryKey: ["batch-latest"], queryFn: getLatestBatch, enabled: active, staleTime: 15_000 });
-  const selection = useQuery({ queryKey: ["settings", "asr", "selection"], queryFn: getAsrSelection, enabled: active, staleTime: 30_000 });
-  const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: getAiSettings, enabled: active, staleTime: 30_000 });
-  const asrStatus = useAsrStatus(active ? selection.data : undefined);
+  const selection = useQuery({ queryKey: ["settings", "asr", "selection"], queryFn: getAsrSelection, enabled: active && canImportLocal, staleTime: 30_000 });
+  const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: getAiSettings, enabled: active && canImportLocal, staleTime: 30_000 });
+  const asrStatus = useAsrStatus(active && canImportLocal ? selection.data : undefined);
   const asrUnprepared = !asrStatus.isFetching && !asrStatus.isError && asrModelReadiness(asrStatus.data) === false;
   useEffect(() => {
     if (jobId !== null) return;
@@ -157,7 +159,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   const preview = useQuery({
     queryKey: ["batch-preview", checkedFolders],
     queryFn: () => previewBatch(checkedFolders),
-    enabled: active && checkedFolders.length > 0 && !isBusy,
+    enabled: active && canImportLocal && checkedFolders.length > 0 && !isBusy,
     retry: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
@@ -167,6 +169,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
     && preview.isSuccess && !preview.isFetching && preview.data.valid;
 
   const chooseFolder = async (index: number) => {
+    if (!canImportLocal) { setError(DESKTOP_VIDEO_IMPORT_HINT); return; }
     setPickerIndex(index);
     setError(null);
     try {
@@ -183,6 +186,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
   };
 
   const start = (importOnly = false) => {
+    if (!canImportLocal) { setError(DESKTOP_VIDEO_IMPORT_HINT); return; }
     setError(null);
     if (!canImport) {
       setError("请先选择通过检查的视频文件夹");
@@ -193,6 +197,14 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
 
   const currentJob = job.data;
   const retryable = currentJob?.can_retry;
+  const recover = (action: "retry" | "resume" | "skip") => {
+    if (!canImportLocal && batchMayImportVideos(currentJob, action)) {
+      setQueueError(DESKTOP_VIDEO_IMPORT_HINT);
+      return;
+    }
+    if (action === "retry") retryMutation.mutate();
+    else resumeMutation.mutate(action === "skip");
+  };
   useEffect(() => {
     if (!notice || !active) return;
     const timer = window.setTimeout(() => setNotice(null), 4000);
@@ -212,6 +224,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
             : <Link className="secondary-button" to="/"><ArrowLeft size={16} /> 返回视频库</Link>}
         </div>
 
+        {canImportLocal ? <>
         <section className="process-section process-video-section">
           <div className="section-heading compact">
             <div><p className="eyebrow">步骤 1</p><h2><CharacterEye heading />选择视频文件夹</h2></div>
@@ -297,6 +310,7 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
           {error && <p className="field-error"><AlertCircle size={14} />{error}</p>}
           </div>
         </section>
+        </> : <p className="local-import-notice" role="status">{DESKTOP_VIDEO_IMPORT_HINT}</p>}
 
         <section className="process-section process-status-section">
           <div className="section-heading compact"><div><h2><CharacterEye heading />队列状态</h2></div><span className="count-pill">{validFolders.length || currentJob?.folders?.length || 0} 个文件夹</span></div>
@@ -318,11 +332,11 @@ export function BatchProcessPage({ embedded = false, active = true, onClose, onJ
             }}
           >
             {currentJob.status === "resource_paused" && <>
-              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => resumeMutation.mutate(false)}><RotateCcw size={16} />{currentJob.retranscription_warning ? "确认并继续队列" : "继续队列"}</button>
-              <button className="secondary-button" type="button" disabled={isBusy || stopping} onClick={() => resumeMutation.mutate(true)}><SkipForward size={16} />{currentJob.skip_retranscription_warning ? "确认并跳过当前文件" : "跳过当前文件"}</button>
+              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => recover("resume")}><RotateCcw size={16} />{currentJob.retranscription_warning ? "确认并继续队列" : "继续队列"}</button>
+              <button className="secondary-button" type="button" disabled={isBusy || stopping} onClick={() => recover("skip")}><SkipForward size={16} />{currentJob.skip_retranscription_warning ? "确认并跳过当前文件" : "跳过当前文件"}</button>
             </>}
             {retryable && <>
-              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => retryMutation.mutate()}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : currentJob.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
+              <button className="primary-button" type="button" disabled={isBusy || stopping} onClick={() => recover("retry")}><RotateCcw size={16} />{retryMutation.isPending ? "正在提交…" : currentJob.retranscription_warning ? "确认并重试" : "重试未完成视频"}</button>
               {currentJob.status === "awaiting_api" && <Link className="secondary-button" to="/settings?section=ai"><Settings2 size={15} /> AI 服务设置</Link>}
             </>}
           </BatchJobStatus> : <div className="job-empty"><FolderOpen size={18} /><span>暂无批处理任务</span></div>}

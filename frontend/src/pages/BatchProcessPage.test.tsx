@@ -17,6 +17,8 @@ vi.mock("../api/client", () => ({
 }));
 
 beforeEach(() => {
+  window.pywebview = { api: { describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(),
+    set_close_behavior: vi.fn(), hide_to_tray: vi.fn(), exit_application: vi.fn(), open_logs: vi.fn() } };
   vi.mocked(api.getStorageDirectories).mockResolvedValue({ delete_source_after_import: true } as Awaited<ReturnType<typeof api.getStorageDirectories>>);
   window.localStorage.removeItem(`${RECALL_SELECTION_KEY}:default`);
   vi.mocked(api.getRecallSchemes).mockResolvedValue([]);
@@ -32,7 +34,7 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { delete window.pywebview; vi.resetAllMocks(); });
 
 describe("resource-paused batch", () => {
   it("hides screening controls and disables low-information filtering for new batches", async () => {
@@ -222,6 +224,59 @@ async function pause(ms: number) {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, Math.min(20, remaining))); });
   }
 }
+
+describe("browser folder import restrictions", () => {
+  it("shows the app hint on direct access and never previews, chooses a folder or starts importing; a late desktop bridge restores inputs", async () => {
+    const desktop = window.pywebview!;
+    delete window.pywebview;
+    const view = await mountBatch();
+    try {
+      expect(view.container.querySelector(".local-import-notice")?.textContent).toBe("请在 ClassCue-AI 桌面应用中导入视频");
+      expect(view.container.querySelector(".batch-folder-row, .batch-import-actions")).toBeNull();
+      expect(api.previewBatch).not.toHaveBeenCalled();
+      expect(api.openPicker).not.toHaveBeenCalled();
+      expect(api.processBatch).not.toHaveBeenCalled();
+      act(() => { window.pywebview = desktop; window.dispatchEvent(new Event("pywebviewready")); });
+      expect(view.container.querySelector(".batch-folder-row input")).not.toBeNull();
+    } finally { await view.dispose(); }
+  });
+
+  it.each(["retry", "resume", "skip"])("refuses %s when a queue still needs to import new source files", async action => {
+    delete window.pywebview;
+    const saved = { id: "folder-batch", status: action === "retry" ? "failed" : "resource_paused", can_retry: action === "retry",
+      batch_entries: [{ video_id: null, status: "pending_import" }, { video_id: null, status: "pending_import" }] };
+    vi.mocked(api.getLatestBatch).mockResolvedValue(saved);
+    vi.mocked(api.getJob).mockResolvedValue(saved);
+    const view = await mountBatch();
+    const label = action === "retry" ? "重试未完成视频" : action === "resume" ? "继续队列" : "跳过当前文件";
+    try {
+      await vi.waitFor(() => expect(view.container.textContent).toContain(label));
+      const button = [...view.container.querySelectorAll("button")].find(x => x.textContent?.includes(label))!;
+      act(() => button.click());
+      expect(view.container.querySelector('.batch-queue-controls [role="alert"]')?.textContent).toContain("请在 ClassCue-AI 桌面应用中导入视频");
+      expect(api.retryBatch).not.toHaveBeenCalled();
+      expect(api.resumeJob).not.toHaveBeenCalled();
+    } finally { await view.dispose(); }
+  });
+
+  it("keeps queue status and retry for already registered videos on the web", async () => {
+    delete window.pywebview;
+    const saved = { id: "known-batch", status: "failed", can_retry: true,
+      batch_entries: [{ video_id: 14, status: "failed", label: "已登记的课" }] };
+    vi.mocked(api.getLatestBatch).mockResolvedValue(saved);
+    vi.mocked(api.getJob).mockResolvedValue(saved);
+    vi.mocked(api.retryBatch).mockResolvedValue({ id: "continued", status: "queued" });
+    const view = await mountBatch();
+    try {
+      await vi.waitFor(() => expect(view.container.textContent).toContain("重试未完成视频"));
+      const button = [...view.container.querySelectorAll("button")].find(x => x.textContent?.includes("重试未完成视频"))!;
+      await act(async () => button.click());
+      expect(api.retryBatch).toHaveBeenCalledWith("known-batch");
+      expect(api.processBatch).not.toHaveBeenCalled();
+      expect(api.previewBatch).not.toHaveBeenCalled();
+    } finally { await view.dispose(); }
+  });
+});
 
 describe("directory checks and persistent retries", () => {
   it("shows the add-folder action only after the first path is filled", async () => {

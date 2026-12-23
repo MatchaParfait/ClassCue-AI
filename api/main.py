@@ -25,7 +25,7 @@ from tempfile import SpooledTemporaryFile, TemporaryDirectory, mkdtemp
 from typing import Annotated, Any, Callable, Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -234,6 +234,13 @@ def _untrusted_request_reason(request: Request) -> str | None:
         if not top_level_navigation:
             return "本机服务不接受其他网页的嵌入请求"
     return None
+
+
+async def _check_video_upload_channel(request: Request) -> None:
+    # Desktop WebViews import by path. Normal browser uploads include both
+    # metadata fields; Node fetch sends Sec-Fetch-Mode alone. Not authentication.
+    if "sec-fetch-site" in request.headers and "sec-fetch-dest" in request.headers:
+        raise HTTPException(status_code=403, detail="请在 ClassCue-AI 桌面应用中导入视频")
 
 
 class MarkerPatch(BaseModel):
@@ -2836,7 +2843,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return import_operation_response(state)
 
-    @api.post("/api/videos/upload")
+    @api.post("/api/videos/upload", dependencies=[Depends(_check_video_upload_channel)])
     async def upload_video(
         request: Request, filename: str = Query(min_length=1, max_length=200),
         secondary_for: int | None = Query(default=None, gt=0, le=MAX_SQLITE_INTEGER),

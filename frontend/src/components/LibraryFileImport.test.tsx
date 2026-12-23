@@ -17,17 +17,18 @@ vi.mock("../api/client", () => ({
 }));
 let container: HTMLDivElement, root: Root, client: QueryClient;
 const saved = { id: 3, filename: "lesson.mp4", video_path: "videos/lesson.mp4" } as Video;
+const browserHint = "请在 ClassCue-AI 桌面应用中导入视频";
 const video = (name = "lesson.mp4") => new File(["video"], name, { type: "video/mp4" });
 const operation = (status: VideoImportState["status"], patch: Partial<VideoImportState> = {}): VideoImportState => ({
   id: "synthetic-operation", status, cancel_requested: false, result: null, error: null,
   cleanup_errors: [], remaining_bytes: 0, ...patch,
 });
 
-beforeEach(async () => {
+beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
   vi.mocked(getStorageDirectories).mockResolvedValue({ delete_source_after_import: true } as Awaited<ReturnType<typeof getStorageDirectories>>);
-  vi.mocked(uploadVideo).mockResolvedValue({ video: saved, existed: false });
+  vi.mocked(importVideoPath).mockResolvedValue({ video: saved, existed: false });
   vi.mocked(createVideoImport).mockResolvedValue(operation("ready"));
   vi.mocked(getVideoImport).mockResolvedValue(operation("failed"));
   vi.mocked(cancelVideoImport).mockResolvedValue(operation("cancelling", { cancel_requested: true }));
@@ -38,8 +39,6 @@ beforeEach(async () => {
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render();
-  await settle(() => expect(drag("dragover").transfer.dropEffect).toBe("copy"));
-  act(() => window.dispatchEvent(new Event("blur")));
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); client.clear(); delete window.pywebview; });
 
@@ -66,8 +65,8 @@ function expectIssue(filename: string, message: string) {
 
 it("highlights external files, keeps nested transitions stable, and clears on leaving or cancel", () => {
   expect(drag("dragenter").transfer.dropEffect).toBe("copy");
-  expect(container.textContent).toContain("松开即可导入视频");
-  expect(container.textContent).toContain("浏览器上传会保留电脑上的原文件");
+  expect(container.querySelector('.library-file-drop-overlay[role="status"]')?.textContent).toBe(browserHint);
+  expect(container.textContent).not.toContain("松开即可导入视频");
   expect(getStorageDirectories).not.toHaveBeenCalled();
   drag("dragleave", [], container.querySelector("strong")!, ["Files"], container.querySelector("button")!);
   expect(container.querySelector(".library-file-drop-overlay")).not.toBeNull();
@@ -86,54 +85,71 @@ it("ignores internal card and text drags", () => {
 });
 
 it("imports multiple files sequentially, blocks overlapping drops, and refreshes library data", async () => {
+  await nativeImporter();
   let finish!: (result: { video: Video; existed: boolean }) => void;
-  vi.mocked(uploadVideo).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  vi.mocked(importVideoPath).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  drag("drop", [video("one.MP4"), video("two.mkv")]);
+  dropLocal("one.MP4", "two.mkv");
   expect(container.querySelector(".library-import-stage")?.textContent).toContain("正在导入 1/2");
   expect(container.querySelector(".library-import-filename")?.textContent).toBe("one.MP4");
   expect(container.querySelector(".library-file-drop-overlay")).toBeNull();
-  drag("drop", [video("ignored.mp4")]);
-  await settle(() => expect(uploadVideo).toHaveBeenCalledTimes(1));
+  dropLocal("ignored.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledTimes(1));
   await act(async () => finish({ video: saved, existed: false }));
   await settle(() => expect(container.textContent).toContain("已导入 2 个文件，剩余 0 个文件未导入"));
-  expect(uploadVideo).toHaveBeenCalledTimes(2);
+  expect(importVideoPath).toHaveBeenCalledTimes(2);
   expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
     ["videos"], ["library"], ["library-status"], ["library-undo-latest"], ["library-redo-latest"],
   ]);
 });
 
-it("reports unsupported, empty, oversized files and directories without making requests", async () => {
-  const huge = video("huge.mp4");
-  Object.defineProperty(huge, "size", { value: 1024 * 1024 * 1024 + 1 });
-  drag("drop", [video("notes.txt"), new File([], "empty.mp4"), huge]);
-  await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 3 个文件未导入"));
-  expectIssue("notes.txt", "不支持的格式");
-  expectIssue("empty.mp4", "文件为空");
-  expectIssue("huge.mp4", "文件超过 1GB");
-  expect(uploadVideo).not.toHaveBeenCalled();
-  drag("drop", []);
-  expect(container.textContent).toContain("不支持文件夹");
+it("blocks a browser drop before reading file data or touching any import or recovery operation", () => {
+  const files = vi.fn(() => [video()]);
+  const items = vi.fn(() => []);
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: Object.defineProperties(
+      { types: ["Files"], dropEffect: "none" }, { files: { get: files }, items: { get: items } },
+    ) });
+    act(() => container.querySelector(".empty-library")!.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  }
+  expect(container.querySelector('.library-import-feedback[role="status"]')?.textContent).toBe(browserHint);
+  expect(files).not.toHaveBeenCalled();
+  expect(items).not.toHaveBeenCalled();
+  for (const operation of [createVideoImport, uploadVideo, importVideoPath, listVideoImports,
+    getVideoImport, cancelVideoImport, acknowledgeVideoImport, retryVideoImportCleanup]) {
+    expect(operation).not.toHaveBeenCalled();
+  }
+});
+
+it("rejects unsupported native filenames before reserving an import", async () => {
+  await nativeImporter();
+  dropLocal("notes.txt");
+  await settle(() => expectIssue("notes.txt", "不支持的格式"));
+  expect(createVideoImport).not.toHaveBeenCalled();
+  expect(importVideoPath).not.toHaveBeenCalled();
 });
 
 it("preserves partial successes and retries only failed files", async () => {
-  vi.mocked(uploadVideo)
+  await nativeImporter();
+  vi.mocked(importVideoPath)
     .mockResolvedValueOnce({ video: saved, existed: false })
     .mockRejectedValueOnce(new Error("磁盘空间不足"));
-  const second = video("second.mp4");
-  drag("drop", [video(), second]);
+  dropLocal("lesson.mp4", "second.mp4");
   await settle(() => expectIssue("second.mp4", "磁盘空间不足"));
   expect(container.textContent).toContain("已导入 1 个文件，剩余 1 个文件未导入");
   const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "重试失败项")!;
   act(() => retry.click());
-  await settle(() => expect(uploadVideo).toHaveBeenCalledTimes(3));
-  expect(uploadVideo).toHaveBeenLastCalledWith(second, expect.objectContaining({ signal: expect.any(AbortSignal), onProgress: expect.any(Function) }));
+  await settle(() => expect(importVideoPath).toHaveBeenCalledTimes(3));
+  expect(importVideoPath).toHaveBeenLastCalledWith("D:/synthetic/second.mp4", expect.any(AbortSignal), "synthetic-operation");
   expect(container.querySelector(".library-import-issues")).toBeNull();
 });
 
 it("reports existing files, keeps storage warnings visible and allows dismissing results", async () => {
-  vi.mocked(uploadVideo).mockResolvedValue({ video: { ...saved, storage_warning: "存储提醒" }, existed: true });
-  drag("drop", [video()]);
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockResolvedValue({ video: { ...saved, storage_warning: "存储提醒" }, existed: true });
+  dropLocal("lesson.mp4");
   await settle(() => expect(container.textContent).toContain("1 个文件已在库中"));
   expect(container.textContent).toContain("存储提醒");
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="关闭导入结果"]')!.click());
@@ -149,39 +165,38 @@ it("rejects file drops while hidden or behind a modal", () => {
   expect(uploadVideo).not.toHaveBeenCalled();
 });
 
-it("shows byte progress separately from server validation", async () => {
+it("reports native file verification without claiming upload progress or success", async () => {
+  await nativeImporter();
   let finish!: (result: { video: Video; existed: boolean }) => void;
-  vi.mocked(uploadVideo).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  drag("drop", [video()]);
-  expect(container.textContent).toContain("正在连接…");
-  await settle(() => expect(uploadVideo).toHaveBeenCalledOnce());
-  const options = vi.mocked(uploadVideo).mock.calls[0][1]!;
-  act(() => options.onProgress(2, 5));
-  expect(container.textContent).toContain("上传 40%");
-  act(() => options.onProgress(5, 5));
-  expect(container.textContent).toContain("已上传，正在校验入库…");
+  vi.mocked(importVideoPath).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  dropLocal("lesson.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledOnce());
+  expect(container.querySelector(".library-import-stage")?.textContent).toContain("正在校验入库");
+  expect(container.textContent).not.toContain("已导入");
+  expect(uploadVideo).not.toHaveBeenCalled();
   await act(async () => finish({ video: saved, existed: false }));
   await settle(() => expect(container.textContent).toContain("已导入 1 个文件"));
   expect(container.textContent).not.toContain("取消导入");
 });
 
 it("keeps the cancel spinner and blocks imports until backend cleanup is confirmed", async () => {
+  await nativeImporter();
   let cleaned!: (state: VideoImportState) => void;
   vi.mocked(getVideoImport).mockImplementationOnce(() => new Promise(resolve => { cleaned = resolve; }));
-  vi.mocked(uploadVideo).mockImplementationOnce((_file, options) => new Promise((_resolve, reject) => {
-    options!.signal.addEventListener("abort", () => reject(new Error("transport stopped")));
+  vi.mocked(importVideoPath).mockImplementationOnce((_path, signal) => new Promise((_resolve, reject) => {
+    signal!.addEventListener("abort", () => reject(new Error("transport stopped")));
   }));
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  drag("drop", [video("first.mp4"), video("queued.mp4")]);
-  await settle(() => expect(uploadVideo).toHaveBeenCalledOnce());
+  dropLocal("first.mp4", "queued.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledOnce());
   const stop = [...container.querySelectorAll("button")].find(button => button.textContent === "取消导入")!;
   await act(async () => stop.click());
   expect(stop.textContent).toBe("正在取消");
   expect((stop as HTMLButtonElement).disabled).toBe(true);
   expect(stop.querySelector(".spin")).not.toBeNull();
   expect(cancelVideoImport).toHaveBeenCalledWith("synthetic-operation");
-  drag("drop", [video("blocked.mp4")]);
-  expect(uploadVideo).toHaveBeenCalledTimes(1);
+  dropLocal("blocked.mp4");
+  expect(importVideoPath).toHaveBeenCalledTimes(1);
   expect(container.textContent).not.toContain("已导入");
   await act(async () => cleaned(operation("cancelled", { cancel_requested: true })));
   await settle(() => expect(container.textContent).toContain("已导入 0 个文件，剩余 2 个文件未导入"));
@@ -190,22 +205,27 @@ it("keeps the cancel spinner and blocks imports until backend cleanup is confirm
   expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([
     ["videos"], ["library"], ["library-status"], ["library-undo-latest"], ["library-redo-latest"],
   ]);
-  drag("drop", [video("new.mp4")]);
+  dropLocal("new.mp4");
   await settle(() => expect(container.textContent).toContain("已导入 1 个文件"));
-  expect(uploadVideo).toHaveBeenCalledTimes(2);
+  expect(importVideoPath).toHaveBeenCalledTimes(2);
 });
 
-it("aborts an outstanding upload when the importer unmounts", async () => {
-  vi.mocked(uploadVideo).mockImplementationOnce((_file, options) => new Promise((_resolve, reject) => {
-    options!.signal.addEventListener("abort", () => reject(new Error("stopped")));
+it("aborts an outstanding native import when the importer unmounts", async () => {
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockImplementationOnce((_path, signal) => new Promise((_resolve, reject) => {
+    signal!.addEventListener("abort", () => reject(new Error("stopped")));
   }));
-  drag("drop", [video()]);
-  await settle(() => expect(uploadVideo).toHaveBeenCalledOnce());
-  const signal = vi.mocked(uploadVideo).mock.calls[0][1]!.signal;
+  dropLocal("lesson.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledOnce());
+  const signal = vi.mocked(importVideoPath).mock.calls[0][1]!;
   await act(async () => root.render(null));
   expect(signal.aborted).toBe(true);
   expect(cancelVideoImport).toHaveBeenCalledWith("synthetic-operation");
 });
+
+function dropLocal(...names: string[]) {
+  nativeDrop(names.map(name => ({ name, path: `D:/synthetic/${name}` })));
+}
 
 async function nativeImporter() {
   window.pywebview = { api: {
@@ -213,7 +233,10 @@ async function nativeImporter() {
     bind_video_drop: vi.fn().mockResolvedValue("drop-token"), unbind_video_drop: vi.fn().mockResolvedValue(undefined),
   } as unknown as NonNullable<typeof window.pywebview>["api"] };
   act(() => window.dispatchEvent(new Event("pywebviewready")));
-  await settle(() => expect(window.pywebview!.api.bind_video_drop).toHaveBeenCalled());
+  await settle(() => {
+    expect(window.pywebview!.api.bind_video_drop).toHaveBeenCalled();
+    expect(listVideoImports).toHaveBeenCalled();
+  });
 }
 function nativeDrop(files: { name: string; path?: string }[]) {
   act(() => window.dispatchEvent(new CustomEvent("classcue-video-drop", {
@@ -234,6 +257,18 @@ it("imports native drop paths in order without uploading browser copies and reta
   expect(uploadVideo).not.toHaveBeenCalled();
   expect(container.textContent).toContain("来源已保留");
 });
+it("does not touch desktop receipts while browsing; the real bridge-ready event enables recovery later", async () => {
+  vi.mocked(listVideoImports).mockResolvedValueOnce([operation("succeeded", { result: { video: saved, existed: false } })]);
+  drag("drop", [video()]);
+  expect(container.textContent).toContain(browserHint);
+  expect(listVideoImports).not.toHaveBeenCalled();
+  expect(acknowledgeVideoImport).not.toHaveBeenCalled();
+  await nativeImporter();
+  await settle(() => expect(acknowledgeVideoImport).toHaveBeenCalledWith("synthetic-operation"));
+  expect(container.textContent).not.toContain(browserHint);
+  expect(createVideoImport).not.toHaveBeenCalled();
+});
+
 it("rejects missing native paths and disabled native drops without silently uploading", async () => {
   await nativeImporter();
   nativeDrop([{ name: "lesson.mp4" }]);
@@ -258,8 +293,9 @@ it("keeps native file paths when retrying a failed import", async () => {
 });
 
 it("retains a cleanup failure, retries cleanup and then releases the import queue", async () => {
-  vi.mocked(uploadVideo).mockImplementationOnce((_file, options) => new Promise((_resolve, reject) => {
-    options!.signal.addEventListener("abort", () => reject(new Error("transport stopped")));
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockImplementationOnce((_path, signal) => new Promise((_resolve, reject) => {
+    signal!.addEventListener("abort", () => reject(new Error("transport stopped")));
   }));
   vi.mocked(getVideoImport).mockResolvedValueOnce(operation("cleanup_failed", {
     cancel_requested: true, remaining_bytes: 4096,
@@ -267,14 +303,14 @@ it("retains a cleanup failure, retries cleanup and then releases the import queu
   }));
   let complete!: (state: VideoImportState) => void;
   vi.mocked(retryVideoImportCleanup).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
-  drag("drop", [video("partial.mp4"), video("queued.mp4")]);
-  await settle(() => expect(uploadVideo).toHaveBeenCalledOnce());
+  dropLocal("partial.mp4", "queued.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledOnce());
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "取消导入")!.click());
   await settle(() => expect(container.textContent).toContain("清理未完成"));
   expect(container.textContent).toContain("partial.part：文件被占用");
   expect(container.querySelector('[aria-label="关闭导入结果"]')).toBeNull();
-  drag("drop", [video("blocked.mp4")]);
-  expect(uploadVideo).toHaveBeenCalledOnce();
+  dropLocal("blocked.mp4");
+  expect(importVideoPath).toHaveBeenCalledOnce();
   const retry = [...container.querySelectorAll("button")].find(button => button.textContent === "重试清理")!;
   await act(async () => retry.click());
   expect(retry.textContent).toBe("正在取消");
@@ -285,34 +321,36 @@ it("retains a cleanup failure, retries cleanup and then releases the import queu
 });
 
 it("queries an unknown response before enabling retry and preserves an already imported video", async () => {
-  vi.mocked(uploadVideo).mockRejectedValueOnce(new Error("connection lost"));
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockRejectedValueOnce(new Error("connection lost"));
   vi.mocked(getVideoImport).mockRejectedValueOnce(new Error("offline"));
-  drag("drop", [video()]);
+  dropLocal("lesson.mp4");
   await settle(() => expect(container.textContent).toContain("导入结果待确认"));
   expect(container.textContent).not.toContain("重试失败项");
-  drag("drop", [video("blocked.mp4")]);
-  expect(uploadVideo).toHaveBeenCalledOnce();
+  dropLocal("blocked.mp4");
+  expect(importVideoPath).toHaveBeenCalledOnce();
   vi.mocked(getVideoImport).mockResolvedValueOnce(operation("succeeded", { result: { video: saved, existed: false } }));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "重新查询")!.click());
   await settle(() => expect(container.textContent).toContain("已导入 1 个文件，剩余 0 个文件未导入"));
-  expect(uploadVideo).toHaveBeenCalledOnce();
+  expect(importVideoPath).toHaveBeenCalledOnce();
 });
 
-it("closes an unused reservation after a rejected upload and preserves the error for a deliberate retry", async () => {
-  vi.mocked(uploadVideo).mockRejectedValueOnce(new Error("fixture upload unavailable"));
+it("closes an unused reservation after a rejected import and preserves the error for a deliberate retry", async () => {
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockRejectedValueOnce(new Error("fixture import unavailable"));
   vi.mocked(getVideoImport).mockResolvedValueOnce(operation("ready"));
   vi.mocked(cancelVideoImport).mockResolvedValueOnce(operation("cancelled", { cancel_requested: true }));
-  drag("drop", [video()]);
-  await settle(() => expectIssue("lesson.mp4", "fixture upload unavailable"));
+  dropLocal("lesson.mp4");
+  await settle(() => expectIssue("lesson.mp4", "fixture import unavailable"));
   expect(cancelVideoImport).toHaveBeenCalledWith("synthetic-operation");
   expect(acknowledgeVideoImport).toHaveBeenCalledOnce();
   expect(container.textContent).toContain("重试失败项");
   act(() => [...container.querySelectorAll("button")].find(button => button.textContent === "重试失败项")!.click());
   await settle(() => expect(container.textContent).toContain("已导入 1 个文件，剩余 0 个文件未导入"));
-  expect(uploadVideo).toHaveBeenCalledTimes(2);
+  expect(importVideoPath).toHaveBeenCalledTimes(2);
 });
 
-it("counts a committed video as imported even when cancellation wins the browser response", async () => {
+it("counts a committed video as imported even when cancellation wins the registration response", async () => {
   vi.mocked(importVideoPath).mockImplementationOnce((_path, signal) => new Promise((_resolve, reject) => {
     signal!.addEventListener("abort", () => reject(new Error("transport stopped")));
   }));
@@ -328,17 +366,16 @@ it("counts a committed video as imported even when cancellation wins the browser
   expect(uploadVideo).not.toHaveBeenCalled();
 });
 
-it("does not claim success when upload reaches 100 percent but validation fails", async () => {
-  vi.mocked(uploadVideo).mockImplementationOnce(async (_file, options) => {
-    options!.onProgress(5, 5);
-    throw new Error("副本校验失败");
-  });
-  drag("drop", [video()]);
+it("does not claim success when native verification fails", async () => {
+  await nativeImporter();
+  vi.mocked(importVideoPath).mockRejectedValueOnce(new Error("副本校验失败"));
+  dropLocal("lesson.mp4");
   await settle(() => expect(container.textContent).toContain("副本校验失败"));
   expect(container.textContent).toContain("已导入 0 个文件，剩余 1 个文件未导入");
 });
 
 async function freshPage(states: VideoImportState[]) {
+  await nativeImporter();
   act(() => root.unmount());
   client.clear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -350,13 +387,14 @@ async function freshPage(states: VideoImportState[]) {
   });
 }
 
-it("rediscovers a cleanup failure after a full page reload and does not retransmit missing browser files", async () => {
+it("rediscovers a cleanup failure after a full desktop page reload and does not reimport missing sources", async () => {
   await freshPage([operation("cleanup_failed", {
     filename: "previous-upload.mp4", cancel_requested: true, remaining_bytes: 4096,
     cleanup_errors: [{ filename: "partial.part", bytes: 4096, error: "locked" }],
   })]);
   await settle(() => expect(container.textContent).toContain("重试清理"));
-  drag("drop", [video("blocked.mp4")]);
+  dropLocal("blocked.mp4");
+  expect(importVideoPath).not.toHaveBeenCalled();
   expect(uploadVideo).not.toHaveBeenCalled();
   vi.mocked(retryVideoImportCleanup).mockResolvedValueOnce(operation("cancelled", { cancel_requested: true }));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "重试清理")!.click());
@@ -366,14 +404,15 @@ it("rediscovers a cleanup failure after a full page reload and does not retransm
   expect(uploadVideo).not.toHaveBeenCalled();
 });
 
-it("recovers an in-flight upload after reload, allows cancellation, and waits until the backend finishes", async () => {
+it("recovers an in-flight import after a desktop reload, allows cancellation, and waits until the backend finishes", async () => {
   let finish!: (state: VideoImportState) => void;
   vi.mocked(getVideoImport).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await freshPage([operation("running", { filename: "partial-upload.mp4" })]);
   await settle(() => expect(container.textContent).toContain("partial-upload.mp4"));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "取消导入")!.click());
   expect(container.textContent).toContain("正在取消");
-  drag("drop", [video("blocked.mp4")]);
+  dropLocal("blocked.mp4");
+  expect(importVideoPath).not.toHaveBeenCalled();
   expect(uploadVideo).not.toHaveBeenCalled();
   await settle(() => expect(getVideoImport).toHaveBeenCalled());
   await act(async () => finish(operation("cancelled", { cancel_requested: true })));
@@ -391,6 +430,7 @@ it("recovers the completed result of an unknown response after reload without an
 });
 
 it("shares recovery across two mounted entry surfaces and acknowledges each result only once", async () => {
+  await nativeImporter();
   act(() => root.unmount());
   client.clear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -409,10 +449,11 @@ it("shares recovery across two mounted entry surfaces and acknowledges each resu
 });
 
 it("publishes the whole batch before acknowledging any completed file, without waiting for acknowledgement responses", async () => {
+  await nativeImporter();
   let second!: (result: { video: Video; existed: boolean }) => void;
   vi.mocked(createVideoImport).mockResolvedValueOnce(operation("ready", { id: "first-operation" }))
     .mockResolvedValueOnce(operation("ready", { id: "second-operation" }));
-  vi.mocked(uploadVideo).mockResolvedValueOnce({ video: saved, existed: false })
+  vi.mocked(importVideoPath).mockResolvedValueOnce({ video: saved, existed: false })
     .mockImplementationOnce(() => new Promise(resolve => { second = resolve; }));
   const receipts: ((state: VideoImportState) => void)[] = [];
   vi.mocked(acknowledgeVideoImport).mockImplementation(() => {
@@ -420,8 +461,8 @@ it("publishes the whole batch before acknowledging any completed file, without w
     expect(container.textContent).not.toContain("正在导入");
     return new Promise(resolve => { receipts.push(resolve); });
   });
-  drag("drop", [video("first.mp4"), video("second.mp4")]);
-  await settle(() => expect(uploadVideo).toHaveBeenCalledTimes(2));
+  dropLocal("first.mp4", "second.mp4");
+  await settle(() => expect(importVideoPath).toHaveBeenCalledTimes(2));
   expect(acknowledgeVideoImport).not.toHaveBeenCalled();
   await act(async () => second({ video: saved, existed: false }));
   await settle(() => expect(acknowledgeVideoImport).toHaveBeenCalledTimes(2));
@@ -458,9 +499,11 @@ function resetPage() {
 }
 
 it("waits for the video library to be ready before querying recovery or accepting a dropped file", async () => {
+  await nativeImporter();
   resetPage();
   renderImport(false);
-  drag("drop", [video()]);
+  await act(async () => {});
+  dropLocal("lesson.mp4");
   expect(listVideoImports).not.toHaveBeenCalled();
   expect(createVideoImport).not.toHaveBeenCalled();
   vi.mocked(listVideoImports).mockResolvedValueOnce([operation("succeeded", { result: { video: saved, existed: false } })]);
@@ -472,6 +515,7 @@ it("waits for the video library to be ready before querying recovery or acceptin
 });
 
 it("does not acknowledge a late recovery response after the last observer leaves", async () => {
+  await nativeImporter();
   resetPage();
   let previous!: (states: VideoImportState[]) => void;
   vi.mocked(listVideoImports).mockImplementationOnce(() => new Promise(resolve => { previous = resolve; }))
@@ -489,6 +533,7 @@ it("does not acknowledge a late recovery response after the last observer leaves
 });
 
 it("does not cancel a recovered active operation when the last observer leaves", async () => {
+  await nativeImporter();
   resetPage();
   let previous!: (state: VideoImportState) => void;
   vi.mocked(listVideoImports).mockResolvedValueOnce([operation("running")]).mockResolvedValueOnce([]);

@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
+import * as desktop from "../hooks/useDesktopAPI";
+import type { Job } from "../types";
 import { TopBar } from "./TopBar";
 import { taskDestination } from "./TaskCenter";
 
@@ -12,7 +14,7 @@ vi.mock("../featureFlags", () => ({ get MATERIALS_ENABLED() { return materialFea
 
 vi.mock("../api/client", async original => ({
   ...await original<typeof import("../api/client")>(), getRecentJobs: vi.fn(), getJob: vi.fn(),
-  cancelJob: vi.fn(), retryBatch: vi.fn(),
+  cancelJob: vi.fn(), retryBatch: vi.fn(), resumeJob: vi.fn(),
 }));
 vi.mock("./Announcements", () => ({ Announcements: () => null }));
 vi.mock("./GlobalSearch", () => ({ GlobalSearchButton: () => null }));
@@ -92,9 +94,10 @@ it("keeps PPT CUDA preparation progress and stopping without an unrelated settin
   expect(api.cancelJob).toHaveBeenCalledWith("slide-prepare");
 });
 
-it("retries an ended batch flagged by the backend", async () => {
+it("retries an ended batch of registered videos in the browser", async () => {
   const ended = { id: "partial", status: "completed", job_type: "batch_video_process", can_retry: true,
-    batch_summary: { total: 2, completed: 1, skipped: 0, failed: 1, awaiting_ai: 0, pending_asr: 0 } };
+    batch_summary: { total: 2, completed: 1, skipped: 0, failed: 1, awaiting_ai: 0, pending_asr: 0 },
+    batch_entries: [{ video_id: 2, status: "completed" }, { video_id: 3, status: "failed" }] };
   const successor = { ...ended, id: "successor", status: "queued", can_retry: false };
   vi.mocked(api.getRecentJobs).mockImplementation(async () =>
     vi.mocked(api.retryBatch).mock.calls.length > 0 ? [successor, ended] : [ended]);
@@ -111,7 +114,8 @@ it("retries an ended batch flagged by the backend", async () => {
   expect(dialog.textContent).not.toContain("重试未完成视频");
 });
 
-it("shows the old batch warning before submitting the confirmed retry", async () => {
+it("allows the desktop to confirm and retry a legacy batch without per-video information", async () => {
+  vi.spyOn(desktop, "useCanImportLocalVideo").mockReturnValue(true);
   const ended = { id: "legacy", status: "interrupted", job_type: "batch_video_process", can_retry: true,
     retranscription_warning: { message: "继续可能覆盖现有字幕及关联复习结果。", confirmation: "a".repeat(64) } };
   vi.mocked(api.getRecentJobs).mockResolvedValue([ended]);
@@ -125,6 +129,24 @@ it("shows the old batch warning before submitting the confirmed retry", async ()
   const retry = [...dialog.querySelectorAll("button")].find(button => button.textContent?.includes("确认并重试"))!;
   await act(async () => retry.click());
   expect(api.retryBatch).toHaveBeenCalledWith(ended.id, ended.retranscription_warning.confirmation);
+});
+
+it.each(["retry", "resume"] as const)("does not %s a folder batch containing a new source from the browser task center", async action => {
+  const job: Job = { id: "pending-source", status: action === "retry" ? "interrupted" : "resource_paused",
+    job_type: "batch_video_process", can_retry: action === "retry",
+    batch_entries: [{ video_id: 7, status: "pending_asr" }, { video_id: null, status: "pending_import" }] };
+  vi.mocked(api.getRecentJobs).mockResolvedValue([job]);
+  vi.mocked(api.getJob).mockResolvedValue(job);
+  await mount();
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="查看任务详情"]')!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const label = action === "retry" ? "重试未完成视频" : "继续任务";
+  await settle(() => expect(dialog.textContent).toContain(label));
+  const button = [...dialog.querySelectorAll("button")].find(el => el.textContent?.includes(label))!;
+  await act(async () => button.click());
+  await settle(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(desktop.DESKTOP_VIDEO_IMPORT_HINT));
+  expect(api.retryBatch).not.toHaveBeenCalled();
+  expect(api.resumeJob).not.toHaveBeenCalled();
 });
 
 it("retains failed batch details when the backend says the batch cannot be retried", async () => {

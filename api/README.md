@@ -46,14 +46,16 @@ implementation and tests are linked in the [library search module](../classcue/l
 
 ## 视频导入控制
 
-普通路径导入和浏览器上传可以先 `POST /api/videos/imports?filename=...`，
+桌面路径导入和本机程序化客户端传送视频字节时，可以先 `POST /api/videos/imports?filename=...`，
 再将返回的操作 ID 作为 `POST /api/videos/register` 的 `operation_id` 字段，
 或 `POST /api/videos/upload` 的同名查询参数。创建操作不代表文件已导入。
 
 导入副视角时，在创建操作的请求中添加 `secondary_for=<主视频 ID>`。本机路径通过
 `POST /api/videos/{主视频 ID}/secondary-view/import` 提交 `operation_id`；
-浏览器上传通过 `/api/videos/upload` 提交 `operation_id` 和 `secondary_for`。
+程序化客户端传送文件时，通过 `/api/videos/upload` 提交 `operation_id` 和 `secondary_for`。
 预留时指定的主视频必须与提交目标一致，成功回执包含 `secondary_view`。
+
+普通浏览器的产品界面不创建新视频，文件上传请求会提示改用桌面应用。本机程序化接口保留既有调用方式，不增加新的导入凭证；这是网页端行为限制，不是对程序调用方的身份认证。已入库课程的复习、搜索和处理不受影响。
 
 | 接口 | 用途 |
 | --- | --- |

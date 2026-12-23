@@ -294,6 +294,59 @@ def test_partial_upload_cancellation_closes_writer_and_removes_upload_directory(
     assert not library.store.list_videos()
 
 
+@pytest.mark.parametrize("secondary", [False, True])
+@pytest.mark.parametrize("controlled", [False, True])
+def test_browser_video_upload_is_rejected_before_read_staging_or_receipt_change(library, monkeypatch, secondary, controlled):
+    client = library.client
+    target = {}
+    if secondary:
+        target["secondary_for"] = library.store.create_video("primary", "primary.mp4", str(library.source),
+                                                             str(library.source.with_suffix(".wav")), 1000)
+    receipt = None
+    params = {"filename": "camera.mp4", **target}
+    if controlled:
+        reserved = client.post("/api/videos/imports", params=params)
+        reserved.raise_for_status()
+        receipt = reserved.json()
+        params["operation_id"] = receipt["id"]
+    root_existed = library.root.exists()
+
+    def no_staging(*args, **kwargs):
+        pytest.fail("web video uploads must not create a staging directory")
+
+    def unread_body():
+        pytest.fail("web video uploads must be rejected before consuming the request body")
+        yield b"unused"
+
+    monkeypatch.setattr(api_main, "TemporaryDirectory", no_staging)
+    monkeypatch.setattr(api_main, "mkdtemp", no_staging)
+    response = client.post("/api/videos/upload", params=params, content=unread_body(), headers={
+        "Origin": str(client.base_url).rstrip("/"), "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
+    })
+    assert response.status_code == 403
+    assert response.json() == {"detail": "请在 ClassCue-AI 桌面应用中导入视频"}
+    assert library.root.exists() == root_existed
+    assert not list(library.root.glob("classroom-upload-*"))
+    assert len(library.store.list_videos()) == int(secondary)
+    if secondary:
+        assert library.store.get_secondary_view(target["secondary_for"]) is None
+    if receipt is not None:
+        assert client.get(f"/api/videos/imports/{receipt['id']}").json() == receipt
+
+
+@pytest.mark.parametrize("caller", ["origin-header", "node-fetch"])
+def test_programmatic_upload_keeps_the_existing_api(library, caller):
+    client = library.client
+    headers = ({"Origin": str(client.base_url).rstrip("/"), "User-Agent": "ClassCue import client"}
+               if caller == "origin-header" else {"Sec-Fetch-Mode": "cors", "User-Agent": "node"})
+    response = client.post("/api/videos/upload", params={"filename": "archive.mp4"},
+                           headers=headers, content=library.source.read_bytes())
+    assert response.status_code == 200, response.text
+    assert Path(response.json()["video"]["video_path"]).read_bytes() == library.source.read_bytes()
+    assert not response.json()["existed"]
+
+
 def test_lost_upload_response_is_queryable_and_retry_preserves_one_video_and_learning(library, monkeypatch):
     operation = reserve(library)
     handle_request = library.client._transport.handle_request

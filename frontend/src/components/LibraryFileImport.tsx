@@ -1,6 +1,6 @@
 import { LoaderCircle, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { useDesktopAPI } from "../hooks/useDesktopAPI";
+import { DESKTOP_VIDEO_IMPORT_HINT, useDesktopAPI } from "../hooks/useDesktopAPI";
 import { useVideoImport } from "../hooks/useVideoImport";
 import { LocalImportNotice } from "./LocalImportNotice";
 import { VideoImportFeedback } from "./VideoImportFeedback";
@@ -18,9 +18,10 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const [hovered, setHovered] = useState(false);
+  const [webDropNotice, setWebDropNotice] = useState(false);
 
   useEffect(() => {
-    if (!enabled) setHovered(false);
+    if (!enabled) { setHovered(false); setWebDropNotice(false); }
     const reset = () => setHovered(false);
     window.addEventListener("dragend", reset);
     window.addEventListener("drop", reset);
@@ -34,6 +35,7 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
 
   useEffect(() => {
     if (!desktop?.bind_video_drop) return;
+    setWebDropNotice(false);
     let disposed = false;
     let binding: string | null = null;
     const receive = (event: Event) => {
@@ -78,7 +80,7 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
     onDropCapture={event => {
       if (!hasFiles(event)) return;
       event.preventDefault();
-      if (window.pywebview?.api) {
+      if (desktop) {
         setHovered(false);
         if (enabled && !importer.isBusy() && !nativeDrop.current) {
           importer.showIssue("拖入的项目", "本机拖入尚未就绪，请稍后重试");
@@ -87,17 +89,15 @@ export function LibraryFileImport({ enabled, children }: { enabled: boolean; chi
       }
       event.stopPropagation();
       setHovered(false);
-      if (!enabled || importer.isBusy()) return;
-      const files = Array.from(event.dataTransfer.files);
-      if (files.length) void importer.importSources(files.map(file => ({ kind: "browser", file })));
-      else importer.showIssue("拖入的项目", "请拖入视频文件，不支持文件夹");
+      if (enabled) setWebDropNotice(true);
     }}>
-    {enabled && <VideoImportFeedback importer={importer} />}
+    {enabled && desktop && <VideoImportFeedback importer={importer} />}
+    {enabled && !desktop && webDropNotice && <div className="library-import-feedback" role="status">{DESKTOP_VIDEO_IMPORT_HINT}</div>}
     {children}
     {enabled && hovered && <div className="library-file-drop-overlay" role="status">
       {importer.busy ? <LoaderCircle className="spin" size={36} /> : <Upload size={36} />}
-      <strong>{importer.busy ? "正在导入，请稍候" : "松开即可导入视频"}</strong>
-      {!importer.busy && (window.pywebview?.api ? <LocalImportNotice /> : <span>浏览器上传会保留电脑上的原文件。</span>)}
+      <strong>{!desktop ? DESKTOP_VIDEO_IMPORT_HINT : importer.busy ? "正在导入，请稍候" : "松开即可导入视频"}</strong>
+      {desktop && !importer.busy && <LocalImportNotice />}
     </div>}
   </div>;
 }

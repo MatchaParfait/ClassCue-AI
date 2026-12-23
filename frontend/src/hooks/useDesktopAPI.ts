@@ -28,17 +28,26 @@ declare global {
   }
 }
 
+// Product UI only; this is not an authentication boundary.
+export const DESKTOP_VIDEO_IMPORT_HINT = "请在 ClassCue-AI 桌面应用中导入视频";
+
+function readDesktopAPI(): DesktopAPI | null {
+  const bridge = window.pywebview?.api;
+  const required = ["describe", "respond", "retry", "set_hotkey", "set_close_behavior"] as const;
+  return bridge && required.every(name => typeof bridge[name] === "function") ? bridge : null;
+}
+
 export function useDesktopAPI() {
-  const [api, setApi] = useState<DesktopAPI | null>(null);
+  const [api, setApi] = useState<DesktopAPI | null>(readDesktopAPI);
   useEffect(() => {
-    const connect = () => {
-      const bridge = window.pywebview?.api;
-      const required = ["describe", "respond", "retry", "set_hotkey", "set_close_behavior"] as const;
-      if (bridge && required.every(name => typeof bridge[name] === "function")) setApi(bridge);
-    };
-    connect();
+    const connect = () => setApi(readDesktopAPI());
     window.addEventListener("pywebviewready", connect);
+    connect(); // Also handle a bridge installed between render and the listener.
     return () => window.removeEventListener("pywebviewready", connect);
   }, []);
   return api;
+}
+
+export function useCanImportLocalVideo() {
+  return useDesktopAPI() !== null;
 }
