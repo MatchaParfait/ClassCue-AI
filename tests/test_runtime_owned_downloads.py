@@ -131,3 +131,49 @@ def test_actual_xet_session_does_not_write_default_diagnostic_files(tmp_path):
     explicit = {"HF_XET_LOG_DEST": str(tmp_path/"chosen.log")}
     local_hf_cache(explicit, tmp_path/"app")
     assert explicit["HF_XET_LOG_DEST"] == str(tmp_path/"chosen.log")
+
+
+def test_modelscope_completed_component_uses_upstream_proof_without_ready(install, monkeypatch):
+    from scripts import prepare_asr_modelscope as writer
+
+    data = b"completed fixture weights"
+    checksum = hashlib.sha256(data).hexdigest()
+    path = install / "models/asr/whisper-turbo/recognizer/model.bin"
+    rel = _rel(path, install)
+    monkeypatch.setattr(writer, "ROOT", install)
+    monkeypatch.setattr("classcue.video_transcription.models.MODEL_ROOT", install / "models/asr")
+    monkeypatch.setattr(writer, "_stream", lambda url, part, size, report: part.write_bytes(data))
+    writer._download(path, {"Size": len(data), "Sha256": checksum}, "fixture", lambda _: None)
+    assert not (path.parents[1] / "ready.json").exists()
+    preview = uninstall.build_plan(install, include_models=True)
+    assert preview["files"].get(rel) == checksum and rel in preview["user_files"]
+    # Ordinary edit while the user is deciding. Do not perform an uninstall on the machine.
+    path.write_bytes(b"my edited version")
+    confirmed = uninstall.build_plan(install, include_models=True)
+    assert rel not in confirmed["files"] and path.read_bytes() == b"my edited version"
+    assert rel not in uninstall.build_plan(install, include_data=False)["files"]
+
+
+def test_conflicting_complete_model_record_cancels_earlier_file_receipt(install, monkeypatch):
+    import json
+    from scripts import prepare_asr_modelscope as writer
+    from classcue.video_transcription.models import get_model
+
+    model = get_model("whisper-turbo")
+    body = b"first verified model version"
+    checksum = hashlib.sha256(body).hexdigest()
+    directory = install / "models/asr" / model.id
+    path = directory / "recognizer/model.bin"
+    rel = _rel(path, install)
+    monkeypatch.setattr(writer, "ROOT", install)
+    monkeypatch.setattr("classcue.video_transcription.models.MODEL_ROOT", install / "models/asr")
+    monkeypatch.setattr(writer, "_stream", lambda url, part, size, report: part.write_bytes(body))
+    writer._download(path, {"Size": len(body), "Sha256": checksum}, "fixture", lambda _: None)
+    # The finalized model lists a different revision. Conflicting evidence is not deletion consent.
+    put(directory / "ready.json", json.dumps({
+        "repositories": dict(model.repositories), "files": {"recognizer/model.bin": len(body)},
+        "sha256": {"recognizer/model.bin": hashlib.sha256(b"second revision").hexdigest()}
+    }).encode())
+    plan = uninstall.build_plan(install, include_models=True)
+    assert rel in plan["changed"] and rel not in plan["files"] and rel not in plan["user_files"]
+    assert path.read_bytes() == body

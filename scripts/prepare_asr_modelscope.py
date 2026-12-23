@@ -181,13 +181,23 @@ def _aria_download(command, report, size, *, timeout=7200):
 
 def _download(path: Path, item: dict, url: str, report, tracker=None) -> None:
     from classcue.desktop.transient_receipts import track
-    with track(ROOT, [path.with_name(path.name + suffix) for suffix in ("", ".part", ".part.aria2", ".part.json")]):
-        _download_tracked(path, item, url, report, tracker)
+    verified_sha = None
+
+    def verified():
+        nonlocal verified_sha
+        verified_sha = item["Sha256"]
+
+    targets = [path.with_name(path.name + suffix) for suffix in ("", ".part", ".part.aria2", ".part.json")]
+    # The ordinary writer already hashes each published model file. Keep that upstream
+    # proof for uninstall even when preparation of a later component is interrupted.
+    with track(ROOT, targets, proofs={path: lambda _: verified_sha}):
+        _download_tracked(path, item, url, report, tracker, verified)
 
 
-def _download_tracked(path, item, url, report, tracker):
+def _download_tracked(path, item, url, report, tracker, verified):
     path.parent.mkdir(parents=True, exist_ok=True)
     if _verified(path, item, tracker):
+        verified()
         report(item["Size"])
         return
     partial = _managed_path(path.with_name(path.name + ".part"))
@@ -231,6 +241,7 @@ def _download_tracked(path, item, url, report, tracker):
         record.unlink(missing_ok=True)
         raise RuntimeError(f"SHA-256 mismatch: {path.name}")
     partial.replace(path)
+    verified()
     partial.with_name(partial.name + ".aria2").unlink(missing_ok=True)
     record.unlink(missing_ok=True)
     report(item["Size"])
@@ -304,7 +315,11 @@ def download_components(model_id: str, progress=None) -> dict:
                 if _verified(existing, item, tracker):
                     destination = paths[component] / name
                     destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(existing, destination)
+                    from classcue.desktop.transient_receipts import track
+                    copied_sha = None
+                    with track(ROOT, [destination], proofs={destination: lambda _: copied_sha}):
+                        shutil.copy2(existing, destination)
+                        copied_sha = item["Sha256"]  # source checked above; planner rechecks the copy
                     tracker.report(item["Size"])
                     tracker.completed += item["Size"]
                     continue

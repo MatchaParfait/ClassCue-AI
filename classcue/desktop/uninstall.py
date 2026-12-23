@@ -506,7 +506,11 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
                         and f.stat().st_size == size and digest(f) == expected):
                     user_file(f, expected)
                 else:
-                    changed.add(f.relative_to(root).as_posix())
+                    # A discrepant final inventory must veto any earlier transfer receipt.
+                    rel = f.relative_to(root).as_posix()
+                    files.pop(rel, None)
+                    user_files.discard(rel)
+                    changed.add(rel)
                     # Old size-only inventories can list a bystander's file.
                     # Keep both it and the metadata for manual identification.
                     incomplete = True
