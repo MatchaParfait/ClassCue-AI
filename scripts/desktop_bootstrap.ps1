@@ -12,7 +12,8 @@ $Mutex = New-Object Threading.Mutex($false, "Local\ClassroomBootstrap-$($Hash.Su
 try { $OwnsBootstrap = $Mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $OwnsBootstrap = $true }
 if (-not $OwnsBootstrap) { $Mutex.Dispose(); exit 0 }
 $Runtime = Join-Path $ProjectRoot ".runtime"
-New-Item -ItemType Directory -Force -Path $Runtime | Out-Null
+$LogDirectory = Join-Path $Runtime "logs"
+New-Item -ItemType Directory -Force -Path $LogDirectory | Out-Null
 
 $script:Scene = $null
 $script:Artwork = $null
@@ -79,7 +80,7 @@ $Logs.Text = "查看日志"
 $Logs.Size = New-Object Drawing.Size(100, 34)
 $Logs.Visible = $false
 $Form.Controls.Add($Logs)
-$Logs.Add_Click({ Start-Process notepad.exe -ArgumentList "`"$(Join-Path $Runtime 'desktop-prepare-error.log')`"" })
+$Logs.Add_Click({ Start-Process notepad.exe -ArgumentList "`"$(Join-Path $LogDirectory 'desktop-prepare-error.log')`"" })
 
 function Update-Layout {
     $Edge = 24
@@ -196,7 +197,7 @@ function Begin-Preparation {
         $script:Preparation = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @(
             "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", "`"$(Join-Path $PSScriptRoot 'prepare_desktop.ps1')`""
-        ) -RedirectStandardOutput (Join-Path $Runtime "desktop-prepare.log") -RedirectStandardError (Join-Path $Runtime "desktop-prepare-error.log")
+        ) -RedirectStandardOutput (Join-Path $LogDirectory "desktop-prepare.log") -RedirectStandardError (Join-Path $LogDirectory "desktop-prepare-error.log")
         # Open the handle before a fast preparation process can exit.
         $null = $script:Preparation.Handle
         $Timer.Start()

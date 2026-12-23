@@ -246,7 +246,17 @@ def _detect_gpu():
     return compatible_cuda_name()
 
 
+def _tracked_compute():
+    from classcue.desktop.transient_receipts import observe_compute
+    return observe_compute(PROJECT_ROOT, cache_directory() / "cuda")
+
+
 def _probe_cuda():
+    with _tracked_compute():
+        return _run_cuda_probe()
+
+
+def _run_cuda_probe():
     result = subprocess.run(
         [str(runtime_python()), "-c",
          "import json, torch; "
@@ -332,7 +342,7 @@ def install_runtime(progress=None):
             or cache_directory().resolve() != cache_directory().absolute()):
         raise ValueError("PPT CUDA 环境不能位于目录联接中")
     from classcue.desktop.install_receipt import record_provisioning
-    with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0), record_provisioning(PROJECT_ROOT, directory):
+    with FileLock(str(directory.parent / "slides-gpu-setup.lock"), timeout=0), record_provisioning(PROJECT_ROOT, directory), _tracked_compute():
         close_workers()
         return _prepare_runtime(directory, progress)
 
@@ -486,7 +496,7 @@ class SlideWorker:
     def extract(self, source, staging, source_hash, *, roi, ignore_regions, min_stable_seconds, progress, should_stop):
         from .models import SlideDraft, SlideExtractionResult, SlideRoi
 
-        with self.lock:
+        with self.lock, _tracked_compute():
             self.epoch += 1
             epoch = self.epoch
             if self.timer:

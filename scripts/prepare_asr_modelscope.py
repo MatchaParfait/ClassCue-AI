@@ -180,6 +180,12 @@ def _aria_download(command, report, size, *, timeout=7200):
 
 
 def _download(path: Path, item: dict, url: str, report, tracker=None) -> None:
+    from classcue.desktop.transient_receipts import track
+    with track(ROOT, [path.with_name(path.name + suffix) for suffix in ("", ".part", ".part.aria2", ".part.json")]):
+        _download_tracked(path, item, url, report, tracker)
+
+
+def _download_tracked(path, item, url, report, tracker):
     path.parent.mkdir(parents=True, exist_ok=True)
     if _verified(path, item, tracker):
         report(item["Size"])

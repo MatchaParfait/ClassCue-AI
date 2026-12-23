@@ -282,6 +282,22 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         # Model environments are separately confirmable (other copies could share them).
         if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
             add(item)
+    from classcue.desktop.transient_receipts import owned as owned_downloads
+    for item in owned_downloads(root, include_models=include_models):
+        add(item)
+    # Known computed directories may be removed only if empty; never authorize
+    # a recursive deletion for legacy caches or user additions.
+    if include_models:
+        for name in (".runtime/slides-cache/cuda", ".runtime/slides-cache/torch",
+                     ".runtime/slides-cache/torch-extensions", ".runtime/slides-cache",
+                     ".runtime/cache/hf-xet", ".runtime/cache"):
+            path = root / name
+            if not any(path.is_relative_to(p) or p.is_relative_to(path) for p in custom):
+                try:
+                    if clean_path(path).is_dir():
+                        dirs.add(name)
+                except ValueError:
+                    pass
     host = runtime / "desktop-host"
     host_record = clean_path(host / "build.json")
     if host_record.is_file():
@@ -513,6 +529,8 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     # Known nonexclusive resources are reported as concrete locations, not as
     # an assertion that a generic runtime directory was completely removed.
     attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",
+                 runtime / "bin", runtime / "slides-cache", runtime / "uninstall-downloads",
+                 runtime / "desktop-prepare.log", runtime / "desktop-prepare-error.log",
                  runtime / "cache", runtime / "desktop-host", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
                  runtime / "webview", runtime / "venv", runtime / "python", runtime / "updates/backups",
                  runtime / "updates/staging", runtime / "updates/helper", runtime / "updates", data / "qwen_jobs", data / "firered_jobs",

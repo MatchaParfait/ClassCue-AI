@@ -22,8 +22,8 @@ if (-not $CleanupOnly -and -not (Test-Path -LiteralPath (Join-Path $ProjectRoot 
     throw "uv.lock is missing. Download a complete project release and try again."
 }
 
-$env:UV_INSTALL_DIR = $UvBin
-$env:UV_NO_MODIFY_PATH = "1"
+# Unmanaged installs do not write a self-update receipt into the user profile.
+$env:UV_UNMANAGED_INSTALL = $UvBin
 $env:UV_PROJECT_ENVIRONMENT = $RuntimeVenv
 $env:UV_PYTHON_INSTALL_DIR = Join-Path $RuntimeRoot "python"
 $env:PYTHONUTF8 = "1"

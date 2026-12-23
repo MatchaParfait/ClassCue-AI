@@ -110,6 +110,7 @@ files = [
     "classcue/desktop/windows.py",
     "classcue/desktop/uninstall.py",
     "classcue/desktop/install_receipt.py",
+    "classcue/desktop/transient_receipts.py",
     "scripts/uninstall_entries.cs",
     "scripts/uninstall_worker.ps1",
     "classcue/diagnostics.py",
