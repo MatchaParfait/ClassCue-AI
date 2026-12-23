@@ -1,8 +1,9 @@
 """Native-only study exports. HTTP still returns bytes; only the desktop owns filesystem access."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import logging
 import os
@@ -13,7 +14,6 @@ import stat
 from tempfile import TemporaryFile
 from threading import Event, Lock
 from typing import Annotated, BinaryIO, Literal
-from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from classcue.desktop import windows
 from classcue.desktop.bundle_format import MAX_FILE
 from classcue.device_exchange.share import MAX_SHARE_BYTES
-from classcue.storage.directories import validate_directory
+from classcue.storage import study_exports as ownership
+from classcue.storage.directories import library_identity, validate_directory
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _DIGEST = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -73,36 +74,55 @@ def _stem(raw):
     return value
 
 
-def _downloads():
-    if os.name != "nt":  # Only used in headless desktop tests/development.
-        return Path.home() / "Downloads"
-    import ctypes as c
-    from ctypes import wintypes as w
-    ole, shell = c.WinDLL("ole32"), c.WinDLL("shell32")
-    ole.CoInitializeEx.argtypes = [c.c_void_p, w.DWORD]
-    ole.CoTaskMemFree.argtypes = [c.c_void_p]
-    shell.SHGetKnownFolderPath.argtypes = [c.c_void_p, w.DWORD, w.HANDLE, c.POINTER(c.c_void_p)]
-    guid = (c.c_byte * 16).from_buffer_copy(UUID("374de290-123f-4565-9164-39c4925e467b").bytes_le)
-    path = c.c_void_p()
-    initialized = ole.CoInitializeEx(None, 2)
-    try:
-        # An already-initialized MTA thread (RPC_E_CHANGED_MODE) can use its existing apartment.
-        if (initialized not in (0, 1, -2147417850)
-                or shell.SHGetKnownFolderPath(c.byref(guid), 0x4000, None, c.byref(path)) < 0 or not path):
-            raise RuntimeError("未能读取 Windows 下载文件夹，请在设置中选择导出目录。")
-        return Path(c.wstring_at(path))
-    finally:
-        ole.CoTaskMemFree(path)
-        if initialized in (0, 1):
-            ole.CoUninitialize()
+@dataclass(frozen=True)
+class _Library:
+    directory: Path
+    root_stat: os.stat_result
+    database_stat: os.stat_result
+
+    @classmethod
+    def current(cls, project):
+        # Check the selected root/DB without opening SQLite or making directories. An
+        # absent mounted library must not be recreated by a seemingly harmless status read.
+        from classcue.storage.application_data_migration import read_journal
+        migration = read_journal(project) or {}
+        if migration.get("status") in {"pending", "copying", "committed"}:
+            raise RuntimeError("应用数据正在迁移，未更改学习包位置。请在迁移完成后重试。")
+        directory = ownership.default_export_directory(project)
+        root = validate_directory(str(directory.parent))
+        try:
+            root_stat = root.stat()
+            database = (root / "project.db").lstat()
+            if (not stat.S_ISDIR(root_stat.st_mode) or not stat.S_ISREG(database.st_mode)
+                    or getattr(database, "st_file_attributes", 0) & 0x400):
+                raise ValueError("invalid active database")
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("当前课程数据目录或数据库不在原位置，请连接原磁盘后重试。不会新建视频库或改存其他位置。") from exc
+        return cls(directory, root_stat, database)
+
+    def match_service(self, project, state):
+        db = self.directory.parent / "project.db"
+        if (Path(state.get("data_root") or "") != db.parent or Path(state.get("database_path") or "") != db
+                or library_identity(project, db) != state.get("library_id")):
+            raise RuntimeError("当前服务与活动视频库不一致，请重启桌面应用并重新预检。")
+
+    def check(self, project):
+        now = self.current(project)
+        if (now.directory != self.directory or not os.path.samestat(now.root_stat, self.root_stat)
+                or not os.path.samestat(now.database_stat, self.database_stat)):
+            raise RuntimeError("课程数据目录或数据库已变化，请重新预检。")
 
 
-def _directory(raw, project):
+def _selected_directory(raw, project, library):
     path = validate_directory(raw)
     if not path.is_dir():
         raise RuntimeError("导出目录不在原位置或无法访问，请连接磁盘或在设置中重新选择。")
-    if path.is_relative_to(project.resolve()):
-        raise ValueError("请将学习包保存到程序安装目录以外，以免更新或卸载时丢失。")
+    # The exact dedicated leaf is a safe explicit choice too. Never allow the database root,
+    # its other internal folders, or program/runtime paths to be used as general export folders.
+    built_in = project.resolve() / "data/library" / library.directory.name
+    if path not in {library.directory, built_in} and (
+            path.is_relative_to(project.resolve()) or path.is_relative_to(library.directory.parent)):
+        raise ValueError("请使用课程数据目录下专用的 exports 文件夹，或选择程序和课程数据目录以外的个人文件夹。")
     return path
 
 
@@ -133,10 +153,43 @@ def _pinned(directory):
         kernel.CloseHandle(handle)
 
 
-def _check_identity(directory, before, project, fd=None):
+def _check_identity(directory, before, fd=None):
     if ((fd is not None and not os.path.samestat(before, os.fstat(fd)))
-            or not os.path.samestat(before, _directory(str(directory), project).stat())):
+            or not os.path.samestat(before, validate_directory(str(directory)).stat())):
         raise RuntimeError("导出目录已移动或被替换，请在设置中重新选择。")
+
+
+@contextmanager
+def _destination(project, library, directory, before, task, check_page):
+    """Create at most the one active-library leaf, after the server accepts the export."""
+    with ExitStack() as stack:
+        check_page()
+        library.check(project)
+        task.check()
+        created = False
+        if before is None:
+            if directory != library.directory:
+                raise RuntimeError("自选导出目录不存在，不会重新创建。")
+            parent_fd = stack.enter_context(_pinned(directory.parent))
+            if parent_fd is not None and not os.path.samestat(library.root_stat, os.fstat(parent_fd)):
+                raise RuntimeError("课程数据目录已变化。")
+            library.check(project)
+            task.check()
+            check_page()
+            try:
+                os.mkdir(directory if parent_fd is None else directory.name, 0o700, dir_fd=parent_fd)
+                created = True
+            except FileExistsError:
+                pass
+            before = validate_directory(str(directory)).stat()
+        fd = stack.enter_context(_pinned(directory))
+        _check_identity(directory, before, fd)
+        if created:
+            try:
+                ownership.record_default_directory(project, directory, directory_stat=before)
+            except Exception:
+                logging.getLogger(__name__).warning("Export directory ownership was not recorded", exc_info=True)
+        yield before, fd
 
 
 def _same_temp(name, fd, identity):
@@ -260,34 +313,51 @@ class StudyExports:
             # Do not evict a cancellation/receipt whose JS call may still arrive.
             raise RuntimeError("本次桌面会话已达到导出请求上限，请重启桌面应用。")
 
-    def get_directory(self):
+    def _selected(self, *, for_picker=False):
         raw = windows.preferences(self.services.project, strict=True).get(_PREFERENCE)
         if raw is not None and (not isinstance(raw, str) or not raw):
+            if for_picker:
+                return None  # A confirmed picker choice can repair only this malformed field.
             raise ValueError("已保存的导出路径无效，请在设置中重新选择。")
-        return {"directory": raw if raw is not None else str(_downloads()), "is_default": raw is None}
+        return raw
+
+    def _live_library(self):
+        project = self.services.project
+        library = _Library.current(project)
+        library.match_service(project, self.services.status())
+        return library
+
+    def get_directory(self):
+        raw = self._selected()
+        return {"directory": raw if raw is not None else str(self._live_library().directory),
+                "is_default": raw is None}
 
     def choose(self):
         from webview import FileDialog
-        try:
-            initial = self.get_directory()["directory"]
-        except (OSError, RuntimeError, ValueError):
-            initial = ""
-        selected = self.window.create_file_dialog(FileDialog.FOLDER, directory=initial)
+        project = self.services.project
+        raw = self._selected(for_picker=True)
+        initial = Path(raw) if raw is not None else self._live_library().directory
+        # Do not create the default leaf just to display a folder picker.
+        if raw is None and not initial.is_dir():
+            initial = initial.parent
+        selected = self.window.create_file_dialog(FileDialog.FOLDER, directory=str(initial))
         self.check_page()
         if not selected:
             return {**self.get_directory(), "cancelled": True}
-        path = _directory(selected[0], self.services.project)
+        path = _selected_directory(selected[0], project, self._live_library())
         try:
             with TemporaryFile(dir=path):
                 pass
-            windows.update_preferences(self.services.project, **{_PREFERENCE: str(path)})
+            windows.update_preferences(project, **{_PREFERENCE: str(path)})
         except OSError as exc:
             raise RuntimeError("无法保存导出设置。请检查所选文件夹和设置目录的写入权限。") from exc
         return {"directory": str(path), "is_default": False}
 
     def reset(self):
-        default = str(_downloads())
-        windows.update_preferences(self.services.project, **{_PREFERENCE: None})
+        project = self.services.project
+        windows.preferences(project, strict=True)
+        default = str(self._live_library().directory)
+        windows.update_preferences(project, **{_PREFERENCE: None})
         return {"directory": default, "is_default": True}
 
     def cancel(self, key):
@@ -326,12 +396,22 @@ class StudyExports:
         saved = None
         try:
             services, project = self.services, self.services.project
+            selected = self._selected()
+            library = _Library.current(project)
             info = services.status()  # Verifies the owned launcher/instance.
+            library.match_service(project, info)
             if spec.library_id != info.get("library_id"):
                 raise RuntimeError("视频库已变化，请重新预检。")
             origin = services.origin
-            directory = _directory(self.get_directory()["directory"], project)
-            before = directory.stat()
+            directory = library.directory if selected is None else _selected_directory(selected, project, library)
+            try:
+                before = validate_directory(str(directory)).stat()
+            except FileNotFoundError:
+                if selected is not None:
+                    raise RuntimeError("自选导出目录不在原位置，不会改存或重新创建。") from None
+                before = None
+            fingerprint = sha256() if selected is None else None
+            written = 0
             endpoint, payload, suffix, limit = spec.download()
             with self.lock:
                 task.check()
@@ -339,20 +419,26 @@ class StudyExports:
                     task.cancel_scan = (origin, spec.scan())
             # Heavy hashing happens on the backend before headers are returned. Do not leave
             # a temp file or lock the user's folder while that cancellable scan is pending.
-            with _package(origin, endpoint, payload, limit, task.check) as blocks, _pinned(directory) as fd:
+            with _package(origin, endpoint, payload, limit, task.check) as blocks, \
+                    _destination(project, library, directory, before, task, self.check_page) as (before, fd):
                 self.check_page()
-                _check_identity(directory, before, project, fd)
+                _check_identity(directory, before, fd)
                 with _staging(directory, fd) as stage:
                     output = stage.output
                     for block in blocks:
                         output.write(block)
+                        written += len(block)
+                        if fingerprint is not None:
+                            fingerprint.update(block)
                     task.check()
                     output.flush()
                     os.fsync(output.fileno())
+                    file_stat = os.fstat(output.fileno())
                     if os.name == "nt":
                         output.close()  # Windows rename requires the write handle to be closed.
                     self.check_page()
-                    _check_identity(directory, before, project, fd)
+                    library.check(project)
+                    _check_identity(directory, before, fd)
                     receipt = secrets.token_urlsafe(32)
                     with self.lock:
                         # Linearization point: cancel wins OR a completed package and receipt win.
@@ -363,12 +449,17 @@ class StudyExports:
                         self.finished[key] = True
                         self.active.pop(key)
                         saved = {"path": str(path), "receipt": receipt}
+                    if fingerprint is not None:
+                        # Still holding the directory identity; only this operation's immutable
+                        # streamed bytes qualify. Never adopt a filename seen on disk.
+                        ownership.record_default_export(project, path, directory_stat=before,
+                            file_stat=file_stat, sha256=fingerprint.hexdigest(), size=written)
             return saved
         except Exception as exc:
             # After publication, a disconnected drive/proxy may still fail during context exit.
             # Reporting "not saved" would manufacture duplicates when the user retries.
             if saved is not None:
-                logging.getLogger(__name__).warning("Study package saved; resource cleanup did not finish", exc_info=True)
+                logging.getLogger(__name__).warning("Study package saved; ownership recording or resource cleanup did not finish", exc_info=True)
                 return saved
             if isinstance(exc, httpx.HTTPError):
                 task.check()
@@ -388,9 +479,9 @@ class StudyExports:
             raise ValueError("无效或已失效的保存位置凭据，未打开任何目录。")
         directory, before = saved
         try:
-            _check_identity(directory, before, self.services.project)
+            _check_identity(directory, before)
             with _pinned(directory) as fd:
-                _check_identity(directory, before, self.services.project, fd)
+                _check_identity(directory, before, fd)
                 self.check_page()
                 os.startfile(str(directory), "explore")
         except OSError as exc:

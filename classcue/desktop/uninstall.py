@@ -510,6 +510,36 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
                     for item in recorded.values():
                         add(item)
                     add(image / "verified.json")
+    # Learning packages are user-readable files, not caches: never remove a folder tree
+    # by convention or suffix. Managed default files use the same pinned, digest-checked
+    # worker path as managed media; application-only uninstall returned before any of this.
+    from classcue.storage.study_exports import DEFAULT_LEAF, inspect_default_exports
+    export_dir = library / DEFAULT_LEAF
+    local_exclusive = not library_may_be_shared and not any(
+        export_dir.is_relative_to(p) or p.is_relative_to(export_dir) for p in custom)
+    surveyed = inspect_default_exports(root, local_exclusive=local_exclusive)
+    ext[:] = sorted(set(ext) | surveyed.outside)
+    for p, sha in (*surveyed.records.items(), *surveyed.packages.items()):
+        try:
+            user_file(p, sha)
+        except (ValueError, OSError):
+            changed.add(p.relative_to(root).as_posix())
+    changed.update(p.relative_to(root).as_posix() for p in surveyed.retained)
+    export_rel = export_dir.relative_to(root).as_posix()
+    # add() records parent directories for cleanup. Use only the explicit creation
+    # receipt for this one, and never enumerate/download anything from an external root.
+    dirs.discard(export_rel)
+    if os.path.lexists(export_dir):
+        try:
+            removable = (surveyed.created and local_exclusive and clean_path(export_dir).is_dir()
+                         and all(x.relative_to(root).as_posix() in user_files for x in export_dir.iterdir()))
+        except (OSError, ValueError):
+            removable = False
+        if removable:
+            dirs.add(export_rel)
+            dirs.update(p.as_posix() for p in Path(export_rel).parents if p != Path("."))
+        else:
+            changed.add(export_rel)
     # Known nonexclusive resources are reported as concrete locations, not as
     # an assertion that a generic runtime directory was completely removed.
     attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",

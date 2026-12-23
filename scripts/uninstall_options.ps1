@@ -26,7 +26,7 @@ $title.Font=[Drawing.Font]::new($form.Font, [Drawing.FontStyle]::Bold)
 $title.SetBounds(22,20,520,28)
 $form.Controls.Add($title)
 $detail=[Windows.Forms.Label]::new()
-$detail.Text="清除此副本的程序、课程数据、设置和归属可核实的本地模型。移动导入的视频可能仅存于库内，请先备份；继续后还会单独确认。`n`n安装位置：$Project"
+$detail.Text="清除此副本的程序、课程数据、设置和归属可核实的本地模型。移动导入的视频可能仅存于库内；默认项目内未改动的托管学习包也会清理。请先备份，外部自选导出目录不会删除。`n`n安装位置：$Project"
 $detail.SetBounds(22,55,520,92)
 $form.Controls.Add($detail)
 $advanced = Button '高级选项…' 22 156 145

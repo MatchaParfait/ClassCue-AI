@@ -317,7 +317,7 @@ try {
                 [ClassCueEntries]::Visit($Root,'',$false,$true,$true)
             }
             $Complete=$true; $Keep=$false
-            $message = if ($Plan.complete) { '此安装已经卸载。' } else { '程序已经卸载，课程、设置和模型已保留。' }
+            $message = if ($Plan.complete) { '此安装已经卸载。' } else { '程序已经卸载，课程、设置、模型和学习包已保留。' }
             if ($left.Count) { $message += "`n以下未能证明独占归属的内容已保留：`n" + (($left | Select-Object -First 15) -join "`n") }
             $specific = @((@($Plan.retained) + @($ChangedWhileUninstalling.Keys)) | Sort-Object -Unique | Where-Object { $_ -and (Test-Path -LiteralPath ([ClassCueEntries]::PathIn($Root,$_))) })
             if ($specific.Count) { $message += "`n需自行复核的位置：`n" + ($specific -join "`n") }

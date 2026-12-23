@@ -3,7 +3,7 @@ import type { CloseBehavior, DesktopAPI, StudyExportAPI } from "../hooks/useDesk
 
 // Synthetic paths and package receipts only; never select a machine's real directories.
 export function exportBridge() {
-  const defaultLocation = { directory: "D:/示例/下载", is_default: true };
+  const defaultLocation = { directory: "D:/示例/ClassCue-AI/data/library/exports", is_default: true };
   const selected = { directory: "D:/示例/复习包", is_default: false };
   let current = defaultLocation;
   return {

@@ -256,7 +256,7 @@ it("chooses the live transport after preflight, saves once, and opens the return
     filename_stem: "示例课程", library_id: "library-a", video_id: 7, snapshot_id: exportPlan.snapshot_id, allow_omitting_questions: false });
   expect(native.save_study_export).toHaveBeenCalledTimes(1);
   expect(api.downloadStudyShare).not.toHaveBeenCalled();
-  expect(nativeLink()?.textContent?.trim()).toBe("D:/示例/下载/示例课程 (2).studyshare");
+  expect(nativeLink()?.textContent?.trim()).toBe("D:/示例/ClassCue-AI/data/library/exports/示例课程 (2).studyshare");
   expect(document.activeElement).toBe(nativeLink());
   // A new default directory must not change an old result.
   await native.choose_study_export_directory();

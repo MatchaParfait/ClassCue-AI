@@ -14,54 +14,77 @@ from uuid import uuid4
 
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
+
+import api.main as main
+from classcue.storage import app_storage, application_data_migration as migration, study_exports as ownership
+from classcue.video_store import VideoStore
 
 from classcue.desktop import runtime, windows, study_export, bundle_format
 from classcue.device_exchange.share import decode_package
 from scripts.desktop_app import NativeAPI
-from tests.test_study_bundles import URL, add, libraries
-
-_SYSTEM_DOWNLOADS = study_export._downloads
+from tests.test_study_bundles import URL, add
 
 
 @pytest.fixture
-def desktop(libraries, tmp_path, monkeypatch):
-    store, client, scope, data, folder, _, app = libraries[0]
-    video = add(store, data, folder, "课程.mp4", b"classroom-fixture", ready=True)
-    project = tmp_path / "settings"
-    services = runtime.Services(project)
-    downloads = tmp_path / "系统下载"
-    downloads.mkdir()
-    monkeypatch.setattr(study_export, "_downloads", lambda: downloads)
-    posts = []
-    async def observed(asgi_scope, receive, send):
-        if asgi_scope["type"] == "http" and asgi_scope["method"] == "POST":
-            posts.append(asgi_scope["path"])
-        await app(asgi_scope, receive, send)
-    server = uvicorn.Server(uvicorn.Config(observed, lifespan="off", log_level="error", access_log=False))
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        services.origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
-        thread.start()
-        try:
-            deadline = monotonic() + 8
-            while not server.started and monotonic() < deadline:
-                sleep(.01)
-            assert server.started
-            runtime.atomic_json(project / ".runtime/frontend_state.json", client.get("/api/health").json())
-            lifecycle = SimpleNamespace(services=services, ready=True, starting=False, exiting=False)
-            window = SimpleNamespace(get_current_url=Mock(return_value=services.origin + "/settings"),
-                                     create_file_dialog=Mock(return_value=None))
-            ui = SimpleNamespace(window=window, boot_origin="about:blank")
-            monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(FOLDER=123)))
-            explorer = Mock()
-            monkeypatch.setattr(os, "startfile", explorer, raising=False)
-            yield SimpleNamespace(api=NativeAPI(lifecycle, ui), lifecycle=lifecycle, ui=ui, explorer=explorer,
-                                  downloads=downloads, project=project, client=client, scope=scope, store=store,
-                                  posts=posts, video=video, data=data, folder=folder)
-        finally:
-            server.should_exit = True
-            thread.join(8)
-        assert not thread.is_alive()
+def launch(monkeypatch):
+    monkeypatch.delenv("CLASSROOM_DATA_ROOT", raising=False)
+    @contextmanager
+    def open_host(project, store, folder, video):
+        monkeypatch.setattr(main, "DIRECTORY_PROJECT_ROOT", project)
+        app = main.create_app(store)
+        client = TestClient(app)
+        scope = {"library_id": client.get("/api/health").json()["library_id"], "folder_id": folder}
+        services = runtime.Services(project)
+        data = Path(store.path).parent
+        posts = []
+        async def observed(asgi_scope, receive, send):
+            if asgi_scope["type"] == "http" and asgi_scope["method"] == "POST":
+                posts.append(asgi_scope["path"])
+            await app(asgi_scope, receive, send)
+        server = uvicorn.Server(uvicorn.Config(observed, lifespan="off", log_level="error", access_log=False))
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            services.origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+            thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            thread.start()
+            try:
+                deadline = monotonic() + 8
+                while not server.started and monotonic() < deadline:
+                    sleep(.01)
+                assert server.started
+                runtime.atomic_json(project / ".runtime/frontend_state.json", client.get("/api/health").json())
+                lifecycle = SimpleNamespace(services=services, ready=True, starting=False, exiting=False)
+                window = SimpleNamespace(get_current_url=Mock(return_value=services.origin + "/settings"),
+                                         create_file_dialog=Mock(return_value=None))
+                ui = SimpleNamespace(window=window, boot_origin="about:blank")
+                monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(FOLDER=123)))
+                explorer = Mock()
+                monkeypatch.setattr(os, "startfile", explorer, raising=False)
+                yield SimpleNamespace(api=NativeAPI(lifecycle, ui), lifecycle=lifecycle, ui=ui, explorer=explorer,
+                                      default=data / "exports", project=project, client=client, scope=scope, store=store,
+                                      posts=posts, video=video, data=data, folder=folder)
+            finally:
+                server.should_exit = True
+                thread.join(8)
+                client.close()
+                app.state.jobs.shutdown(wait=True)
+            assert not thread.is_alive()
+    return open_host
+
+
+def seed(project):
+    root = app_storage.load_data_root(project=project)
+    store = VideoStore(root / "project.db")
+    folder = store.create_folder("课程")
+    video = add(store, root, folder, "课程.mp4", b"classroom-fixture", ready=True)
+    return store, folder, video
+
+
+@pytest.fixture
+def desktop(tmp_path, launch):
+    project = tmp_path / "ClassCue"
+    with launch(project, *seed(project)) as d:
+        yield d
 
 
 def pick(d, directory):
@@ -80,10 +103,11 @@ def spec(d, kind, stem="课程", allow=False):
 
 def test_picker_default_cancel_persistence_reset_and_actual_receipts(desktop, tmp_path):
     d = desktop
-    default = {"directory": str(d.downloads), "is_default": True}
+    default = {"directory": str(d.default), "is_default": True}
     assert d.api.get_study_export_directory() == default
     assert d.api.choose_study_export_directory() == {**default, "cancelled": True}
-    d.ui.window.create_file_dialog.assert_called_with(123, directory=str(d.downloads))
+    d.ui.window.create_file_dialog.assert_called_with(123, directory=str(d.default.parent))
+    assert not d.default.exists()
     dest = tmp_path / "筛选后的学习包"; dest.mkdir()
     custom = {"directory": str(dest), "is_default": False}
     windows.save_close_behavior(d.project, "background")
@@ -117,7 +141,8 @@ def test_picker_default_cancel_persistence_reset_and_actual_receipts(desktop, tm
 
 def test_no_clobber_even_on_concurrent_same_name_or_repeated_request(desktop):
     d = desktop
-    occupied = d.downloads / "第一讲.studyshare"
+    d.default.mkdir()
+    occupied = d.default / "第一讲.studyshare"
     occupied.write_bytes(b"personal")
     inputs = [spec(d, "single", "第一讲") for _ in range(2)]
     with ThreadPoolExecutor(2) as pool:
@@ -125,7 +150,7 @@ def test_no_clobber_even_on_concurrent_same_name_or_repeated_request(desktop):
     files = sorted(Path(s["path"]).name for s in output)
     assert files == ["第一讲 (2).studyshare", "第一讲 (3).studyshare"]
     assert occupied.read_bytes() == b"personal"
-    assert {p.name for p in d.downloads.iterdir()} == {occupied.name, *files}
+    assert {p.name for p in d.default.iterdir()} == {occupied.name, *files}
     with pytest.raises(RuntimeError, match="不会重复保存"):
         d.api.save_study_export(inputs[0])
     assert d.api.cancel_study_export(inputs[0]["request_id"]) == {"cancelled": False}
@@ -144,7 +169,7 @@ def test_stale_snapshots_and_missing_omission_consent_are_reported(desktop):
     for kind in ("single", "folder"):
         with pytest.raises(RuntimeError, match="导出|同意|确认|选择"):
             d.api.save_study_export(spec(d, kind))
-    assert not list(d.downloads.iterdir())
+    assert not d.default.exists()
     saved = [Path(d.api.save_study_export(spec(d, kind, allow=True))["path"]) for kind in ("single", "folder")]
     assert len(decode_package(saved[0].read_bytes()).markers) == 1
     assert [row.status for row in bundle_format.read_file(saved[1].read_bytes())] == ["omitted", "available"]
@@ -170,7 +195,7 @@ def test_cancel_before_registration_and_while_the_real_folder_scan_runs(desktop,
         future = pool.submit(d.api.save_study_export, item)
         try:
             assert entered.wait(5)
-            assert not list(d.downloads.iterdir())
+            assert not d.default.exists()
             assert d.api.cancel_study_export(item["request_id"]) == {"cancelled": True}
             assert URL + "cancel" in d.posts
         finally:
@@ -178,7 +203,7 @@ def test_cancel_before_registration_and_while_the_real_folder_scan_runs(desktop,
         with pytest.raises(RuntimeError, match="取消"):
             future.result(8)
     assert d.api.cancel_study_export(item["request_id"]) == {"cancelled": True}
-    assert not list(d.downloads.iterdir())
+    assert not d.default.exists()
 
 
 def test_committing_wins_late_cancel_with_one_complete_file(desktop, monkeypatch):
@@ -199,7 +224,7 @@ def test_committing_wins_late_cancel_with_one_complete_file(desktop, monkeypatch
             release.set()
         assert cancel.result(7) == {"cancelled": False}
         result = save.result(7)
-    assert len(list(d.downloads.iterdir())) == 1 and decode_package(Path(result["path"]).read_bytes()).version == 1
+    assert len(list(d.default.iterdir())) == 1 and decode_package(Path(result["path"]).read_bytes()).version == 1
 
 
 def test_missing_unwritable_and_out_of_space_never_fall_back_or_leave_partial(desktop, tmp_path, monkeypatch):
@@ -209,7 +234,7 @@ def test_missing_unwritable_and_out_of_space_never_fall_back_or_leave_partial(de
     custom.rmdir()
     with pytest.raises(RuntimeError, match="不在原位置"):
         d.api.save_study_export(spec(d, "single"))
-    assert not list(d.downloads.iterdir()) and not custom.exists()
+    assert not d.default.exists() and not custom.exists()
     custom.mkdir()
     previously = custom / "课程.studyshare"; previously.write_bytes(b"previous")
     other_part = custom / ".classcue-not-ours.part"; other_part.write_bytes(b"private")
@@ -242,7 +267,7 @@ def test_disconnected_migrated_config_is_not_a_first_run_or_download_fallback(de
                          (d.api.reset_study_export_directory, ()), (d.api.choose_study_export_directory, ())):
         with pytest.raises(RuntimeError, match="已迁移的应用配置目录"):
             method(*args)
-    assert not mounted.exists() and not list(d.downloads.iterdir()) and not list(chosen.iterdir())
+    assert not mounted.exists() and not d.default.exists() and not list(chosen.iterdir())
     assert not d.posts
     unplugged.rename(mounted)
     assert d.api.get_study_export_directory() == custom
@@ -250,7 +275,7 @@ def test_disconnected_migrated_config_is_not_a_first_run_or_download_fallback(de
 
 def test_rejects_install_directory_invalid_handles_and_untrusted_pages(desktop, tmp_path):
     d = desktop
-    with pytest.raises(ValueError, match="安装目录以外"):
+    with pytest.raises(ValueError, match="专用的 exports"):
         pick(d, d.project)
     assert d.api.get_study_export_directory()["is_default"]
     for bogus in (str(tmp_path), "file:///tmp", "https://example.invalid", None):
@@ -269,7 +294,7 @@ def test_rejects_install_directory_invalid_handles_and_untrusted_pages(desktop, 
             with pytest.raises(PermissionError):
                 method(*args)
     d.explorer.assert_not_called()
-    assert not list(d.downloads.iterdir())
+    assert not d.default.exists()
     # Ordinary renderer/API clients have byte downloads only, not path-saving/picker/Explorer routes.
     routes = set(d.client.get("/openapi.json").json()["paths"])
     assert not any("study-export-directory" in p or "study-export-folder" in p or "save-study-export" in p for p in routes)
@@ -315,7 +340,7 @@ def test_committed_receipt_survives_temp_cleanup_failure(desktop, monkeypatch):
     assert d.api.open_study_export_folder(saved["receipt"]) == {"ok": True}
     with pytest.raises(RuntimeError, match="不会重复保存"):
         d.api.save_study_export(item)
-    assert list(d.downloads.glob("*.studyshare")) == [Path(saved["path"])]
+    assert list(d.default.glob("*.studyshare")) == [Path(saved["path"])]
 
 
 def test_completed_file_survives_failure_releasing_directory_resources(desktop, monkeypatch):
@@ -330,26 +355,148 @@ def test_completed_file_survives_failure_releasing_directory_resources(desktop, 
         patch.setattr(study_export, "_pinned", unplug_at_release)
         saved = d.api.save_study_export(spec(d, "folder"))
     assert d.api.open_study_export_folder(saved["receipt"]) == {"ok": True}
-    assert list(d.downloads.iterdir()) == [Path(saved["path"])]
+    assert list(d.default.iterdir()) == [Path(saved["path"])]
     assert bundle_format.read_file(Path(saved["path"]).read_bytes())[0].status == "available"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows Known Folder and NT exclusive publication")
-def test_windows_known_folder_to_native_unique_saves(desktop, tmp_path, monkeypatch):
+@pytest.mark.skipif(os.name != "nt", reason="Windows NT exclusive publication / directory-handle semantics")
+def test_windows_active_library_default_to_native_unique_saves(desktop, tmp_path):
     d = desktop
-    # Read, but never write to, the real Windows account's redirected Downloads folder.
-    monkeypatch.setattr(study_export, "_downloads", _SYSTEM_DOWNLOADS)
-    system = _SYSTEM_DOWNLOADS()
-    assert system.is_absolute()
-    assert d.api.get_study_export_directory() == {"directory": str(system), "is_default": True}
-    directory = tmp_path / "NT-export"; directory.mkdir()
-    assert pick(d, directory) == {"directory": str(directory), "is_default": False}
+    assert d.default == d.project / "data/library/exports"
+    assert d.api.get_study_export_directory() == {"directory": str(d.default), "is_default": True}
+    assert not d.default.exists()
     for leaf in ("课程.studyshare", "课程 (2).studyshare"):
         saved = d.api.save_study_export(spec(d, "single"))
-        assert Path(saved["path"]) == directory / leaf
+        assert Path(saved["path"]) == d.default / leaf
         assert decode_package(Path(saved["path"]).read_bytes()).version == 1
-    assert len(list(directory.iterdir())) == 2
-    with study_export._pinned(directory):
+    with study_export._pinned(d.default):
         with pytest.raises(OSError):
-            directory.rename(tmp_path / "moved")
-    directory.rename(tmp_path / "free")
+            d.default.rename(tmp_path / "moved")
+    d.default.rename(tmp_path / "free")
+
+
+def test_real_application_migration_keeps_old_files_and_explicit_preferences(tmp_path, launch):
+    project = tmp_path / "ClassCue"
+    store, folder, video = seed(project)
+    chosen = tmp_path / "chosen"; chosen.mkdir()
+    with launch(project, store, folder, video) as first:
+        original = Path(first.api.save_study_export(spec(first, "single"))["path"])
+        assert original.parent == project / "data/library/exports"
+        old_bytes = original.read_bytes()
+        assert pick(first, chosen)["is_default"] is False
+    # Real stopped-server SQLite backup, configuration copy and atomic activation.
+    dest, db = tmp_path / "relocated-data", Path(store.path)
+    plan = migration.plan(project, db, str(dest))
+    migration.schedule(project, db, str(dest), plan["plan_id"])
+    new_root = migration.apply_pending(project, db)
+    assert new_root == dest / "library" == app_storage.load_data_root(project=project)
+    with launch(project, VideoStore(new_root / "project.db"), folder, video) as second:
+        assert second.api.get_study_export_directory() == {"directory": str(chosen), "is_default": False}
+        custom = Path(second.api.save_study_export(spec(second, "folder"))["path"])
+        assert custom.parent == chosen
+        assert second.api.reset_study_export_directory() == {"directory": str(new_root / "exports"), "is_default": True}
+        assert not (new_root / "exports").exists()
+        new = Path(second.api.save_study_export(spec(second, "single"))["path"])
+        assert new == new_root / "exports/课程.studyshare"
+        assert original.read_bytes() == old_bytes and list(original.parent.iterdir()) == [original]
+        pending = spec(second, "single")
+    dest.rename(tmp_path / "offline")
+    with pytest.raises(RuntimeError, match="已迁移|数据目录"):
+        second.api.save_study_export(pending)
+    assert not dest.exists() and original.read_bytes() == old_bytes
+
+
+def test_explicit_override_requires_live_db_and_never_creates_a_missing_mount(desktop, tmp_path, monkeypatch):
+    d = desktop
+    pending = spec(d, "single")
+    missing = tmp_path / "offline-disk" / "library"
+    monkeypatch.setenv("CLASSROOM_DATA_ROOT", str(missing))
+    assert app_storage.load_data_root(project=d.project) == missing
+    for method, args in ((d.api.get_study_export_directory, ()), (d.api.save_study_export, (pending,)),
+                         (d.api.reset_study_export_directory, ())):
+        with pytest.raises(RuntimeError, match="数据目录或数据库不在原位置"):
+            method(*args)
+    assert not missing.parent.exists() and not d.default.exists() and not d.posts
+    other = tmp_path / "other"
+    VideoStore(other / "project.db")
+    monkeypatch.setenv("CLASSROOM_DATA_ROOT", str(other))
+    with pytest.raises(RuntimeError, match="活动视频库不一致"):
+        d.api.save_study_export(spec(d, "single"))
+    assert not (other / "exports").exists() and not d.default.exists()
+
+
+def test_only_default_mode_has_ownership_and_never_adopts_preexisting_files(desktop, tmp_path, monkeypatch):
+    from hashlib import sha256
+    d = desktop
+    recorded = Mock(wraps=ownership.record_default_export)
+    made = Mock(wraps=ownership.record_default_directory)
+    monkeypatch.setattr(ownership, "record_default_export", recorded)
+    monkeypatch.setattr(ownership, "record_default_directory", made)
+    d.default.mkdir()
+    foreign = d.default / "课程.studyshare"; foreign.write_bytes(b"mine")
+    path = Path(d.api.save_study_export(spec(d, "single"))["path"])
+    assert path.name == "课程 (2).studyshare"
+    args, kw = recorded.call_args
+    assert args == (d.project, path) and kw["sha256"] == sha256(path.read_bytes()).hexdigest()
+    assert kw["size"] == path.stat().st_size and os.path.samestat(kw["file_stat"], path.stat())
+    made.assert_not_called()
+    recorded.reset_mock()
+    assert pick(d, d.default) == {"directory": str(d.default), "is_default": False}
+    explicit = Path(d.api.save_study_export(spec(d, "single"))["path"])
+    assert explicit.name == "课程 (3).studyshare"
+    personal = tmp_path / "personal"; personal.mkdir()
+    pick(d, personal)
+    assert Path(d.api.save_study_export(spec(d, "folder"))["path"]).parent == personal
+    for excluded in (d.project, d.data):
+        with pytest.raises(ValueError, match="专用的 exports"):
+            pick(d, excluded)
+    assert recorded.call_count == made.call_count == 0 and foreign.read_bytes() == b"mine"
+
+
+def test_directory_created_once_and_ledger_failure_never_misreports_saved(desktop, monkeypatch):
+    d = desktop
+    made = Mock(wraps=ownership.record_default_directory)
+    monkeypatch.setattr(ownership, "record_default_directory", made)
+    monkeypatch.setattr(ownership, "record_default_export", Mock(side_effect=OSError("proof volume full")))
+    saved = d.api.save_study_export(spec(d, "single"))
+    assert d.api.open_study_export_folder(saved["receipt"]) == {"ok": True}
+    assert decode_package(Path(saved["path"]).read_bytes()).version == 1
+    assert d.api.save_study_export(spec(d, "folder"))["path"].endswith(".studybundle")
+    assert made.call_count == 1 and made.call_args.args == (d.project, d.default)
+    assert os.path.samestat(made.call_args.kwargs["directory_stat"], d.default.stat())
+
+
+@pytest.mark.parametrize("change", ["active-library", "page"])
+def test_drift_during_backend_generation_does_not_create_or_claim_a_new_directory(desktop, tmp_path, monkeypatch, change):
+    d = desktop
+    pending = spec(d, "single")
+    other = tmp_path / "other"
+    VideoStore(other / "project.db")
+    package = study_export._package
+    @contextmanager
+    def changed(*args):
+        with package(*args) as blocks:
+            if change == "active-library":
+                monkeypatch.setenv("CLASSROOM_DATA_ROOT", str(other))
+            else:
+                d.ui.window.get_current_url.return_value = "about:blank"
+            yield blocks
+    monkeypatch.setattr(study_export, "_package", changed)
+    with pytest.raises((PermissionError, RuntimeError)):
+        d.api.save_study_export(pending)
+    assert not d.default.exists() and not (other / "exports").exists()
+    assert not (d.project / ownership.LEDGER).exists()
+
+
+def test_default_leaf_rejects_directory_links_and_does_not_write_through(desktop, tmp_path):
+    import subprocess
+    d = desktop
+    elsewhere = tmp_path / "private"; elsewhere.mkdir()
+    if os.name == "nt":
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(d.default), str(elsewhere)],
+                       check=True, capture_output=True)
+    else:
+        d.default.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ValueError):
+        d.api.save_study_export(spec(d, "single"))
+    assert not list(elsewhere.iterdir()) and not (d.project / ownership.LEDGER).exists()

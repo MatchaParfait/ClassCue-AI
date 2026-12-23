@@ -41,11 +41,12 @@ function NativeDirectory({ api }: { api: StudyExportAPI }) {
     return () => { ++revision.current; lock.current = false; };
   }, [run]);
   return <div className="storage-directory-fields" aria-busy={busy}>
-    <p className="settings-hint">单个视频分享包（.studyshare）和文件夹学习包（.studybundle）都会保存到这里。更改目录不会移动之前导出的文件，也不会改变视频库位置。</p>
+    <p className="settings-hint">默认使用当前项目数据目录下的 exports 文件夹。单个视频分享包（.studyshare）和文件夹学习包（.studybundle）都保存在这里。更改目录只影响以后的导出，不会移动旧文件或视频库。</p>
     <div className="storage-directory-row"><label className="settings-field grow"><span>当前导出目录{location?.is_default ? "（默认）" : ""}</span>
       <output className="storage-directory-path" aria-label="当前学习包导出目录">
         {location ? <bdi>{location.directory}</bdi> : busy ? "正在读取…" : "暂时无法确认"}
       </output></label></div>
+    {location?.is_default && <p className="settings-hint">需要长期保留的学习包，彻底卸载前请先复制到项目外。</p>}
     <div className="study-export-settings-actions">
       <button type="button" className="secondary-button compact" disabled={busy} onClick={() => void run("choose")}>
         <FolderOpen size={16} aria-hidden="true" />选择导出目录
