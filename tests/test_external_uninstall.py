@@ -48,6 +48,8 @@ LEGACY_COMMIT = "b3f461c9c3867359cc0f7a0b9be163fab9aefec0"
 LEGACY_ASSET = f"ClassroomVideoStudy-{LEGACY_VERSION}-windows-x64.zip"
 # Exactly the public, immutable v0.4.0 asset. Its published manifest is also verified.
 LEGACY_SHA256 = "907c019f8fa46d070b5e3e49a5afedfb42b6b1caed49c543764ec2331cdff33e"
+LEGACY_SETUP = f"ClassCue-AI-{LEGACY_VERSION}-Windows-x64-Setup.exe"
+LEGACY_SETUP_SHA256 = "8f4bb843075a09c19cd130d50c1d21aa306a9a8894bd66fb19c1f11cb5a01abc"
 
 
 @dataclass(frozen=True)
@@ -238,6 +240,70 @@ install.apply(root, plan, staged, old, new)
     with capsys.disabled():
         print(f"ClassCue signed release: {candidate.package.name} -> {candidate.setup.name}; "
               "official v0.4.0 ZIP verified read-only; test-identity v0.4.0 client staged and applied the new test package; data retained")
+
+
+@pytest.mark.skipif(not HOSTED, reason="authentic previous Setup, only on disposable hosted Windows")
+def test_unmodified_public_v040_installer_standard_uninstall_preserves_courses(tmp_path, capsys):
+    import winreg
+    from tests.update_release_qa import fixture_video
+
+    root = tmp_path / "原版 0.4.0 安装"
+    reg_flags = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
+    with pytest.raises(FileNotFoundError):
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags)
+    setup = tmp_path / LEGACY_SETUP
+    copy_verified(open_download(asset_url(core.REPOSITORY, "v" + LEGACY_VERSION, LEGACY_SETUP)),
+                  setup, LEGACY_SETUP_SHA256)
+    quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    cleanup = None
+    try:
+        subprocess.run([str(setup), *quiet, "/DIR=" + str(root)], cwd=tmp_path, check=True, timeout=90)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags) as registry:
+            entry = Path(winreg.QueryValueEx(registry, "UninstallString")[0].strip('"'))
+            assert entry == root / "unins000.exe"
+            assert Path(winreg.QueryValueEx(registry, "InstallLocation")[0]) == root
+            assert winreg.QueryValueEx(registry, "DisplayVersion")[0] == LEGACY_VERSION
+            cleanup = entry
+        cfg = config(root)
+        assert cfg == config(ROOT)
+        inventory = core.read_record(root, core.MARKER, cfg)
+        assert inventory["version"] == LEGACY_VERSION
+        assert UNINSTALL_ARTIFACT not in inventory["files"] and not (root / core.SETUP_RECORD).exists()
+        source = tmp_path / "课程原片.mp4"
+        fixture_video(source)
+        db = root / "data/library/project.db"
+        command = """
+from pathlib import Path
+import sys
+from classcue.video_store import VideoStore
+from classcue.video_import import managed_library
+root, source, db = Path.cwd(), Path(sys.argv[1]), Path(sys.argv[2])
+assert Path(managed_library.__file__).resolve() == root / "classcue/video_import/managed_library.py"
+store = VideoStore(db)
+video_id, movie, existed, _ = managed_library.import_local_video(
+    store, source, db.parent / "temporary_audio", project_root=root)
+assert not existed and Path(store.get_video(video_id)["video_path"]) == movie
+"""
+        subprocess.run([sys.executable, "-c", command, str(source), str(db)], cwd=root, check=True, timeout=60)
+        with closing(sqlite3.connect(db)) as cn:
+            course = Path(cn.execute("SELECT video_path FROM videos").fetchone()[0])
+        assert course.is_relative_to(db.parent / "videos") and digest(course) == digest(source)
+        settings = put(root / "data/desktop_settings.json", b'{"volume":54}')
+        model = put(root / "models/asr/owned-fixture.bin", b"only locally stored model")
+        surviving = {p: digest(p) for p in (source, course, db, settings, model)}
+        subprocess.run([str(entry), *quiet], cwd=tmp_path, check=True, timeout=90)
+        cleanup = None
+        assert not (root / "scripts/desktop_launcher.vbs").exists() and not entry.exists()
+        with pytest.raises(FileNotFoundError):
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags)
+        assert {p: digest(p) for p in surviving} == surviving
+        with capsys.disabled():
+            print("ClassCue authentic v0.4.0 Setup: HKCU original unins000.exe removed the program; "
+                  "real imported MP4, external source, database, settings and model retained")
+    finally:
+        # Only the verified installation just created by this test, in its temp path.
+        if cleanup is not None and cleanup.is_file():
+            subprocess.run([str(cleanup), *quiet], cwd=tmp_path, timeout=90)
 
 
 class ProcessHandle:
