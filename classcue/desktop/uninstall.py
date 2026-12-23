@@ -278,6 +278,18 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         tree(profile)  # uniquely created per-install WebView2 user-data folder only
         add(root / PROFILE_RECORD)
     add(root / (NAME + ".lock"))
+    from classcue.desktop.bootstrap_inventory import inventory as bootstrap_inventory
+    bootstrap_files, bootstrap_dirs = bootstrap_inventory(root)
+    for path in bootstrap_files:
+        if not any(path.is_relative_to(p) for p in custom):
+            try:
+                add(path, digest(path))
+                user_files.add(path.relative_to(root).as_posix())  # skip a last-minute edit instead of deleting it
+            except (ValueError, OSError):
+                changed.add(path.relative_to(root).as_posix())
+    for path in bootstrap_dirs:
+        if not any(path.is_relative_to(p) or p.is_relative_to(path) for p in custom):
+            dirs.add(path.relative_to(root).as_posix())  # empty-only; a hand-placed file always survives
     for item in owned(root):
         # Model environments are separately confirmable (other copies could share them).
         if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
@@ -514,7 +526,7 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
     # an assertion that a generic runtime directory was completely removed.
     attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",
                  runtime / "cache", runtime / "desktop-host", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
-                 runtime / "webview", runtime / "venv", runtime / "python", runtime / "updates/backups",
+                 runtime / "webview", runtime / "bin", runtime / "bootstrap-receipts", runtime / "venv", runtime / "python", runtime / "updates/backups",
                  runtime / "updates/staging", runtime / "updates/helper", runtime / "updates", data / "qwen_jobs", data / "firered_jobs",
                  library / "temporary_audio", library / "materials", library / "device-transfers"]
     for env in (*ASR_ENV, "semantic-search", "semantic-search-cpu", "semantic-search-cuda"):

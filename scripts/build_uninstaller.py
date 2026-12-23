@@ -16,6 +16,34 @@ ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT = "scripts/Uninstall.exe"
 
 
+def managed_reference(work, catalog, source, *, uv=None):
+    """Build an offline inventory from a fresh copy of the *same* upstream interpreter
+    that the desktop requests. Everything (including uv's cache) lives in this build."""
+    uv=uv or shutil.which("uv")
+    if not uv:
+        raise RuntimeError("uv is required to build the Windows managed-Python inventory")
+    store, venv = work/"python", work/"venv"
+    work.mkdir(exist_ok=False)
+    env={k:v for k,v in os.environ.items() if not k.startswith("UV_")}
+    env.update(UV_CACHE_DIR=str(work/"cache"), UV_PYTHON_INSTALL_DIR=str(store),
+               UV_PYTHON_BIN_DIR=str(work/"bin"), UV_NO_CONFIG="1")
+    subprocess.run([uv, "python", "install", "3.12", "--no-bin", "--no-registry",
+                    "--install-dir", str(store)], check=True, env=env, cwd=work, timeout=240)
+    distributions=[p for p in store.glob("cpython-3.12*-windows-x86_64-*") if p.is_dir()
+                   and not p.is_junction() and not p.is_symlink() and (p/"python.exe").is_file()]
+    if len(distributions)!=1:
+        raise RuntimeError("Expected one clean x64 managed CPython 3.12 distribution")
+    dist=distributions[0]
+    subprocess.run([uv, "venv", "--offline", "--no-project", "--python", str(dist/"python.exe"), str(venv)],
+                   cwd=work, env=env, check=True, timeout=90)
+    subprocess.run([sys.executable, "-c",
+                    "from pathlib import Path;import sys;from classcue.desktop.bootstrap_provenance "
+                    "import write_reference;write_reference(Path(sys.argv[1]),Path(sys.argv[2]),"
+                    "store=Path(sys.argv[3]),venv=Path(sys.argv[4]))",
+                    str(dist), str(catalog), str(store), str(venv)], cwd=source, check=True, timeout=180)
+    return dist
+
+
 def build(root, output, *, preview_key=None):
     if os.name != "nt" or sys.maxsize < 2**32 or sys.version_info[:2] != (3, 12):
         raise RuntimeError("Build the x64 uninstall EXE with Python 3.12 on Windows")
@@ -45,10 +73,13 @@ def build(root, output, *, preview_key=None):
         subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check",
                         "--require-hashes", "--only-binary=:all:", "-r", str(root/"release/uninstaller-build.lock")],
                        check=True, cwd=temp, timeout=180)
+        catalog = temp / "bootstrap-cpython-inventory.json"
+        managed_reference(temp/"managed-reference", catalog, root, uv=environment/"Scripts/uv.exe")
         # The binary contains only the offline planner and its small dependency
         # closure, never the site's regular ML, Electron-like host or caches.
         subprocess.run([str(python), "-m", "PyInstaller", "--clean", "--noconfirm", "--onefile", "--windowed",
                         "--noupx", "--name", "Uninstall", "--paths", str(source),
+                        "--add-data", str(catalog)+":.",
                         "--distpath", str(temp/"dist"), "--workpath", str(temp/"work"),
                         "--specpath", str(temp), "--icon", str(root/"assets/desktop.ico"),
                         "--add-data", str(root/"scripts/uninstall_options.ps1")+":.", str(entry)],
