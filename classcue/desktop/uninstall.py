@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -39,8 +40,8 @@ UPDATES = ("state.json", "state.lock", "feed.json", "transaction.json", "install
 DATA = (*CONFIG_FILES, "asr_storage.json", "asr_storage.lock", "application_data_migration.json",
         "application-data.lock", "storage_migration.json", "ai_providers.json.lock")
 LIBRARY = ("project.db", "project.db-wal", "project.db-shm", "project.db-journal",
-           ".project.db.backend.lock", "video-library.lock", "video-library-rename.json",
-           "video-library-recycle.lock", "video-library-recycle.json", "cache-cleanup.lock")
+           ".project.db.backend.lock", "video-library.lock", "video-library-recycle.lock", "cache-cleanup.lock")
+RECOVERY_JOURNALS = ("video-library-rename.json", "video-library-recycle.json")
 
 
 def clean_path(path):
@@ -375,6 +376,22 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         if p.suffix in {".dpapi", ".disabled"} and HEXDIGEST.fullmatch(p.stem):
             add(p)
     if not library_may_be_shared:
+        # An interrupted rename, recycle or undo may have the only video at an
+        # intermediate location. Never delete its recovery record or database.
+        for name in RECOVERY_JOURNALS:
+            journal = clean_path(library / name)
+            if journal.exists():
+                reason = f"视频改名或回收尚未确认完成，请先回到应用完成恢复，或选择保留课程：{journal}"
+                if not journal.is_file() or journal.stat().st_size > 4096:
+                    raise ValueError(reason)
+                raw = journal.read_bytes()
+                try:
+                    record = json.loads(raw)
+                except (ValueError, UnicodeError) as error:
+                    raise ValueError(reason) from error
+                if not isinstance(record, dict) or set(record) != {"completed"} or record["completed"] is not True:
+                    raise ValueError(reason)
+                add(journal, sha256(raw).hexdigest())
         for name in LIBRARY:
             add(library / name)
         # Imported videos may be the user's last copies. Only database-registered,
@@ -383,9 +400,19 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         if db.is_file():
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as cn:
                 for path, checksum in cn.execute("SELECT video_path, content_hash FROM videos"):
+                    if not isinstance(path, str):
+                        continue
                     video = Path(path)
-                    if video.is_absolute() and video.is_relative_to(library / "videos") and HEXDIGEST.fullmatch(checksum or ""):
+                    base = library / "videos"
+                    if not video.is_absolute() or not video.is_relative_to(base):
+                        continue
+                    # Legacy DBs can merely *reference* personal files inside this
+                    # folder. Managed import and rename use videos/<digest>/<name>.
+                    if (isinstance(checksum, str) and HEXDIGEST.fullmatch(checksum)
+                            and ".." not in video.parts and video.parent == base / checksum):
                         user_file(video, checksum)
+                    elif ".." not in video.parts and os.path.lexists(video):
+                        changed.add(video.relative_to(root).as_posix())
                 tables = {row[0] for row in cn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "question_captures" in tables and Path(locations.library_scope(root, db)) == library:
                     for cid, sha in cn.execute("SELECT id,image_hash FROM question_captures"):

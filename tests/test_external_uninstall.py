@@ -440,6 +440,9 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
     assert course.is_relative_to(library.parent / "videos") and digest(course) == original_digest
     assert Path(store.get_video(primary_id)["video_path"]) == course
     neighbor = put(root/"data/library/videos/我的 原件.mp4")
+    wrong_folder = put(root/"data/library/videos"/("1"*64)/"历史目录.mp4", b"registered but not app-owned")
+    manual = put(root/"data/library/videos/历史个人课件.mp4", b"an older linked recording")
+    same_folder = put(course.parent/"同目录私人笔记.mp4", b"not a course")
     personal = put(tmp_path/"外部 原片.mp4")
     export = put(root/"我的 导出.mp4")
     model = put(root/"models/外部共享 资料.bin")
@@ -451,8 +454,9 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
     put(target/"ready.json",json.dumps({"repositories":dict(selected_model.repositories),
         "files":{addressed:library_model.stat().st_size},"sha256":{addressed:digest(library_model)}}).encode())
     # Historical external links never give the uninstaller ownership of the source.
-    store.create_video(digest(personal), personal.name, str(personal), "unused.wav", 0,
-                       personal.stat().st_size, personal.stat().st_mtime_ns)
+    for linked in (personal, manual, wrong_folder):
+        store.create_video(digest(linked), linked.name, str(linked), "unused.wav", 0,
+                           linked.stat().st_size, linked.stat().st_mtime_ns)
     uploaded = None
     if action=="migrated":
         from classcue.storage import application_data_migration as migration
@@ -558,7 +562,7 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 assert not Path(entry).exists() and not (root/"unins000.dat").exists()
                 with pytest.raises(FileNotFoundError):
                     winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags)
-        assert neighbor.is_file() and personal.is_file() and export.is_file() and model.is_file()
+        assert all(p.is_file() for p in (neighbor, personal, manual, wrong_folder, same_folder, export, model))
         with capsys.disabled():
             print(f"ClassCue external uninstall: {channel} / {action} verified")
     finally:

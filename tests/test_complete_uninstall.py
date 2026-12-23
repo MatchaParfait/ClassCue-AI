@@ -1,5 +1,6 @@
 """Clean synthetic installations only. Do not touch the current desktop or registry."""
 import base64
+from hashlib import sha256
 import os
 from pathlib import Path
 import sqlite3
@@ -46,15 +47,18 @@ def install(tmp_path, monkeypatch):
 def test_tracks_owned_files_not_neighbors_and_protects_moved_video(install, tmp_path):
     root = install
     lib = root / "data/library"
-    vid = put(lib / "videos/course.mp4")
+    vid = put(lib / "videos" / sha256(b"test").hexdigest() / "course.mp4")
     original = put(tmp_path / "original.mp4")
-    outside = put(lib / "videos/my-export.mp4")
+    outside = put(vid.parent / "同目录未登记的视频.mp4")
+    manual = put(lib / "videos/我的历史课件.mp4", b"my archive")
+    wrong = put(lib / "videos" / ("e" * 64) / "我的另一份.mp4", b"not managed")
+    nested = put(vid.parent / "其他子目录" / "个人.mp4")
     screenshot = put(lib / "question-captures" / ("b" * 32 + ".image"))
     slide = put(lib / "slides" / ("c" * 64) / "generation-xyz/known.jpg")
     (lib / "project.db").touch()
     with sqlite3.connect(lib / "project.db") as db:
         db.execute("CREATE TABLE videos(video_path,content_hash)")
-        db.executemany("INSERT INTO videos VALUES(?,?)", [(str(vid), digest(vid)), (str(original), digest(original))])
+        db.executemany("INSERT INTO videos VALUES(?,?)", [(str(p), digest(p)) for p in (vid, original, manual, wrong, nested)])
         db.execute("CREATE TABLE question_captures(id,image_hash)")
         db.execute("INSERT INTO question_captures VALUES(?,?)", ("b"*32, digest(screenshot)))
         db.execute("CREATE TABLE video_slides(image_path,image_hash)")
@@ -71,6 +75,8 @@ def test_tracks_owned_files_not_neighbors_and_protects_moved_video(install, tmp_
     assert {vid.relative_to(root).as_posix(), screenshot.relative_to(root).as_posix(),
             slide.relative_to(root).as_posix(), ".runtime/course_tools_auth.json", "data/library/project.db"} <= files
     assert outside.relative_to(root).as_posix() not in files and str(original) not in files
+    preserve = {p.relative_to(root).as_posix() for p in (manual, wrong, nested)}
+    assert preserve <= set(result["retained"]) and preserve.isdisjoint(files)
     assert "notes.txt" not in files and not any(x.startswith(".venv/") for x in files)
     assert result["trees"] == [] and str(tmp_path / "my logs") in result["external"]
 
@@ -380,6 +386,29 @@ def test_pending_migration_preserves_recovery_journal(install):
         u.build_plan(install)
     assert journal.is_file()
 
+@pytest.mark.parametrize("name", u.RECOVERY_JOURNALS)
+@pytest.mark.parametrize("raw", [b'{"source":"my-video.mp4"}', b"{damaged", b'{}',
+                                 b'{"completed":1}', b'{"completed":true,"pending":"undo"}'])
+def test_unresolved_video_edit_blocks_full_uninstall_but_never_reads_in_advanced_retention(install, name, raw):
+    library = install / "data/library"
+    journal = put(library / name, raw)
+    intermediate = put(library / "videos/.rename-a.tmp", b"only surviving video bytes")
+    with sqlite3.connect(library / "project.db") as db:
+        db.execute("CREATE TABLE videos(video_path,content_hash)")
+    with pytest.raises(ValueError, match="先回到应用完成恢复"):
+        u.build_plan(install)
+    assert intermediate.read_bytes() == b"only surviving video bytes" and journal.read_bytes() == raw
+    plan = u.build_plan(install, include_data=False)
+    assert not any(name.startswith("data/") for name in plan["files"])
+    assert (library / "project.db").is_file()
+
+
+@pytest.mark.parametrize("name", u.RECOVERY_JOURNALS)
+def test_finalized_video_edit_cleanup_matches_only_completed_record_bytes(install, name):
+    journal = put(install / "data/library" / name, b'{"completed": true}')
+    assert u.build_plan(install)["files"][journal.relative_to(install).as_posix()] == digest(journal)
+
+
 def test_explicit_model_cleanup_requires_content_receipts_and_preserves_changed_host(install):
     from classcue.video_transcription.models import MODELS
     model = next(iter(MODELS.values()))
@@ -467,7 +496,7 @@ def test_advanced_retention_never_plans_course_settings_or_models(install):
 def test_preview_modified_video_or_screenshot_stays_identified_as_retained(install):
     from contextlib import closing
     library=install/"data/library"
-    video=put(library/"videos/changed.mp4")
+    video=put(library/"videos"/sha256(b"test").hexdigest()/"changed.mp4")
     capture=put(library/"question-captures"/("a"*32+".image"))
     with closing(sqlite3.connect(library/"project.db")) as db, db:
         db.execute("CREATE TABLE videos(video_path,content_hash)")
