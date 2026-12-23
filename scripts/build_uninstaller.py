@@ -50,8 +50,7 @@ def build(root, output, *, preview_key=None):
         subprocess.run([str(python), "-m", "PyInstaller", "--clean", "--noconfirm", "--onefile", "--windowed",
                         "--noupx", "--name", "Uninstall", "--paths", str(source),
                         "--distpath", str(temp/"dist"), "--workpath", str(temp/"work"),
-                        "--specpath", str(temp), "--icon", str(root/"assets/desktop.ico"),
-                        "--add-data", str(root/"scripts/uninstall_options.ps1")+":.", str(entry)],
+                        "--specpath", str(temp), "--icon", str(root/"assets/desktop.ico"), str(entry)],
                        check=True, cwd=temp, timeout=240)
         artifact = temp / "dist/Uninstall.exe"
         with artifact.open("rb") as incoming, target.open("xb") as out:

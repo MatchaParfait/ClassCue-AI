@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from types import SimpleNamespace
 from urllib.request import urlopen
 from uuid import uuid4
 from zipfile import ZipFile
@@ -26,19 +27,30 @@ from classcue.updates.security import (
     MAX_PACKAGE, asset_url, canonical, config, digest, open_download, verify,
 )
 from scripts.release import UNINSTALL_ARTIFACT, verify_package
-from scripts.uninstall_exe import confirmation, function
+from scripts.uninstall_exe import confirmation, function, message
 from tests.test_complete_uninstall import put
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTED = os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
 
 
-def test_uninstall_warning_names_only_copy_and_distinguishes_preservation():
-    full = confirmation({"complete":True,"external":["X:/my courses"]})
-    assert all(term in full for term in ("默认", "移动到视频库", "唯一一份", "备份", "永久删除"))
-    assert "X:/my courses" in full
-    keep = confirmation({"complete":False})
-    assert "模型都保留" in keep and "永久" not in keep
+def test_uninstall_confirmation_names_unique_original_and_specific_install():
+    text = confirmation({"complete": True, "root": "C:/ClassCue", "external": ["X:/my courses"],
+                         "changed": ["data/manual.mp4"]})
+    assert all(term in text for term in ("C:/ClassCue", "默认", "移动到视频库", "唯一一份", "备份到安装目录以外",
+                                         "永久删除", "X:/my courses", "data/manual.mp4"))
+    assert "高级" not in text and "改选保留" not in text
+    with pytest.raises(ValueError):
+        confirmation({"complete": False})
+
+
+@pytest.mark.parametrize(("result", "consent"), [(6, True), (7, False), (2, False), (0, False)])
+def test_only_explicit_yes_authorizes_uninstall(monkeypatch, result, consent):
+    def box(_parent, _text, _title, flags):
+        assert flags == 0x133  # Yes/No/Cancel, warning icon, initially No
+        return result
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: SimpleNamespace(MessageBoxW=box), raising=False)
+    assert message("fixture", confirm=True) is consent
 
 
 # This fixture's versions are independent of the app checkout. Never tag or upload it.
@@ -465,9 +477,9 @@ class WindowsDesktop:
 
 @pytest.mark.skipif(not HOSTED, reason="disposable GitHub hosted Windows registry, desktop and installation only")
 @pytest.mark.parametrize(("channel","action"), [
-    ("zip","complete"), ("zip","preserve"), ("zip","cancel"), ("zip","migrated"),
-    ("setup","complete"), ("setup","preserve"), ("setup","cancel"),
-    ("setup","silent"), ("setup","legacy"), ("setup","corrupt"),
+    ("zip","complete"), ("zip","no"), ("zip","close"), ("zip","migrated"),
+    ("setup","complete"), ("setup","cancel"), ("setup","close"),
+    ("setup","silent"), ("setup","quiet-entry"), ("setup","legacy"), ("setup","corrupt"),
 ])
 def test_real_external_uninstall(tmp_path, external_bundle, channel, action, capsys):
     import winreg
@@ -492,6 +504,7 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
     if channel == "setup":
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,core.REGKEY,0,reg_flags) as key:
             entry=winreg.QueryValueEx(key,"UninstallString")[0].strip('"')
+            quiet=winreg.QueryValueEx(key,"QuietUninstallString")[0]
         assert Path(entry) == root / "unins000.exe"
         if action == "legacy":
             legacy_receipt.unlink()
@@ -555,8 +568,12 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
             command=[entry]
             if action == "silent":
                 command += ["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"]
+            elif action == "quiet-entry":
+                # Exercise exactly the system-registered command, no extra parameters.
+                assert quiet == f'"{entry}" /SILENT'
+                command += quiet.removeprefix(f'"{entry}" ').split()
         proc=control.spawn(command,tmp_path,env)
-        if action == "silent":
+        if action in {"silent", "quiet-entry"}:
             assert proc.wait(timeout=65)==0
         elif action == "legacy":
             hwnd,items=control.window("Windows 常规卸载",classic=True)
@@ -564,50 +581,56 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                      if "BUTTON" in kind.upper() and text.replace("&","") in {"Yes","是","是(Y)"})
             control.click(hwnd,yes)
             assert proc.wait(timeout=65)==0
+        elif action == "corrupt":
+            hwnd,items=control.window("Windows 安装回执无效",classic=True)
+            owner=control.owner_process(hwnd)
+            try:
+                ok=next(text.replace("&","") for _,text,kind in items
+                        if "BUTTON" in kind.upper() and text.replace("&","") in {"OK","确定"})
+                control.click(hwnd,ok)
+                assert owner.wait(timeout=20)==1
+            finally:
+                owner.close()
+            assert owned.is_file() and course.is_file() and library.is_file() and not (root/core.PENDING).exists()
+            assert legacy_receipt.read_bytes()==b"bad receipt, not authorized for removal"
+            with capsys.disabled():
+                print("ClassCue external uninstall: setup / corrupt receipt refused")
+            return
         else:
-            hwnd, items=control.window("彻底卸载 ClassCue-AI")
-            assert "仅卸载程序，保留课程、设置和模型" not in {title for _,title,_ in items}
-            if action == "corrupt":
-                control.click(hwnd,"继续彻底卸载")
-                hwnd,items=control.window("Windows 安装回执无效",classic=True)
-                owner=control.owner_process(hwnd)
-                try:
-                    ok=next(text.replace("&","") for _,text,kind in items
-                            if "BUTTON" in kind.upper() and text.replace("&","") in {"OK","确定"})
-                    control.click(hwnd,ok)
-                    assert owner.wait(timeout=20)==1
-                finally:
-                    owner.close()
-                assert owned.is_file() and course.is_file() and library.is_file() and not (root/core.PENDING).exists()
-                assert legacy_receipt.read_bytes()==b"bad receipt, not authorized for removal"
+            # Wait directly for the final dialog. Any preliminary choice would block this test.
+            hwnd,items=control.window("库内视频可能是唯一一份",classic=True)
+            assert any(str(root) in label for _,label,_ in items)
+            assert all("高级" not in label and "仅卸载程序" not in label for _,label,_ in items)
+            send=function(control.u, "SendMessageW", w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+            default_id = send(hwnd, 0x0400, 0, 0) & 0xffff  # DM_GETDEFID
+            assert default_id == 7  # IDNO
+            if action == "complete":
+                buttons = [label for _,label,kind in items if "BUTTON" in kind.upper()]
+                warning = next(label for _,label,_ in items if "库内视频可能是唯一一份" in label)
                 with capsys.disabled():
-                    print("ClassCue external uninstall: setup / corrupt receipt refused")
-                return
-            if action == "preserve":
-                control.click(hwnd,"高级选项…")
-                control.window("仅卸载程序，保留课程、设置和模型")
-                control.click(hwnd,"仅卸载程序，保留课程、设置和模型")
-                hwnd,_=control.window("模型都保留",classic=True)
-            else:
-                control.click(hwnd,"继续彻底卸载")
-                hwnd,_=control.window("库内视频可能是唯一一份",classic=True)
+                    print(f"ClassCue {channel} native dialog: buttons={buttons!r}; default_id={default_id}; "
+                          + warning.replace(str(root), "<test install>").replace("\n", " "))
             assert course.exists() and library.exists() and owned.exists()
-            if action == "cancel":
+            if action in {"no", "cancel", "close"}:
                 owner=control.owner_process(hwnd)
                 try:
-                    control.message(hwnd,7)
+                    if action == "close":
+                        assert control.u.PostMessageW(w.HWND(hwnd),0x10,0,0)  # title-bar X
+                    else:
+                        control.message(hwnd,7 if action == "no" else 2)
                     assert owner.wait(timeout=20)==2
                     if channel=="zip":
                         assert proc.wait(timeout=20)==2
                 finally:
                     owner.close()
                 assert not any(title=="卸载 ClassCue-AI" for _,title,_ in control.elements())
-                assert owned.exists() and course.exists() and library.exists()
-                assert not (root/core.PENDING).exists()
+                assert owned.exists() and library.exists() and digest(course) == original_digest
+                assert settings.exists() and library_model.exists() and not (root/core.PENDING).exists()
+                assert not list((Path(env["LOCALAPPDATA"])/"ClassCue-AI-Uninstall").glob("ClassCue-Uninstall-*"))
             else:
                 late=put(root/"确认前后新放入的私人物品.txt")
                 control.message(hwnd,6)
-                hwnd,_=control.window("此安装已经卸载" if action in {"complete","migrated"} else "程序已经卸载",classic=True)
+                hwnd,_=control.window("此安装已经卸载",classic=True)
                 assert late.is_file()
                 assert not list((Path(env["LOCALAPPDATA"])/"ClassCue-AI-Uninstall").glob("ClassCue-Uninstall-*"))
                 # The result is already committed and its helper files are
@@ -615,7 +638,7 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 control.u.PostMessageW(w.HWND(hwnd),0x10,0,0)
                 if control.u.IsWindow(w.HWND(hwnd)):
                     control.message(hwnd,1)
-        if action != "cancel":
+        if action not in {"no", "cancel", "close"}:
             assert not owned.exists()
             if action=="complete":
                 assert not library.exists() and not course.exists() and not settings.exists() and not library_model.exists()
@@ -627,7 +650,7 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 assert (uploaded.parent.parent/"config/desktop_settings.json").is_file()
             else:
                 assert library.is_file() and course.is_file() and settings.is_file() and library_model.is_file()
-            if action not in {"silent","legacy"}:
+            if action not in {"silent","quiet-entry","legacy"}:
                 until=time.monotonic()+15
                 while (root/core.PENDING).exists() and time.monotonic()<until:
                     time.sleep(.1)

@@ -381,7 +381,7 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         for name in RECOVERY_JOURNALS:
             journal = clean_path(library / name)
             if journal.exists():
-                reason = f"视频改名或回收尚未确认完成，请先回到应用完成恢复，或选择保留课程：{journal}"
+                reason = f"视频改名或回收尚未确认完成，请先回到应用完成恢复并备份需要的课程：{journal}"
                 if not journal.is_file() or journal.stat().st_size > 4096:
                     raise ValueError(reason)
                 raw = journal.read_bytes()

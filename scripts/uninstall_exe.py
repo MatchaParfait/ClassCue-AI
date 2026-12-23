@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import os
 import re
-import subprocess
 import sys
 
 from classcue.desktop import uninstall as core
@@ -116,30 +115,23 @@ def inno_handoff(root, pid, event_name):
 def message(text, *, confirm=False):
     user = ctypes.WinDLL("user32", use_last_error=True)
     box = function(user, "MessageBoxW", ctypes.c_int, w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)
-    # System font, no auto-yes, default button is No even for the recommended full mode.
-    return box(None, text, TITLE, 0x134 if confirm else 0x30) == 6
-
-
-def choose(root):
-    ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    chooser = Path(sys._MEIPASS) / "uninstall_options.ps1"
-    p = subprocess.run([str(ps), "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
-                        "-File", str(chooser), str(root)], cwd=root.parent,
-                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=1800)
-    return {10: "complete", 11: "preserve", 12: None}[p.returncode]
+    # Include Cancel so the title-bar X and Escape dismiss the dialog. Only Yes grants consent.
+    # MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 makes No the default.
+    flags = 0x3 | 0x30 | 0x100 if confirm else 0x30
+    return box(None, text, TITLE, flags) == 6
 
 
 def confirmation(plan):
     if not plan["complete"]:
-        return ("仅移除本副本的程序、快捷方式和 Windows 卸载登记。课程数据库、已导入视频、设置、"
-                "密钥和模型都保留。\n\n确认继续？")
+        raise ValueError("交互卸载需要完整的清理计划。")
     where = "\n\n以下外置或自定义位置不会删除：\n" + "\n".join(plan["external"][:12]) if plan["external"] else ""
     changed = "\n\n下列文件已变化或无法核实，本次保留：\n" + "\n".join(plan["changed"][:12]) if plan.get("changed") else ""
-    return ("将永久清除此副本的程序、课程数据库、已登记的托管视频、设置和密钥、确认属于本副本的模型、"
-            "运行环境、缓存、日志、快捷方式和安装登记。\n\n"
-            "本机按默认或手动选择的「移动到视频库」导入后，库内视频可能是唯一一份。请先另存备份，或改选保留资料。"
-            "如果其他副本共用此处的模型或课程，也请先备份或改选高级保留。\n\n"
-            "外部原片、导出、外置或已识别为共享的位置和无法核实归属的文件不会删除。"
+    return (f"安装位置：{plan['root']}\n\n"
+            "将永久清除此副本的程序、课程数据库和已登记的托管视频、设置和密钥，以及属于此副本的模型、"
+            "运行环境、缓存、日志和快捷方式；安装版也会移除卸载登记。\n\n"
+            "按默认或手动选择的「移动到视频库」导入后，库内视频可能是唯一一份原片。"
+            "要保留原片、课程或模型，请点「否」，先将它们备份到安装目录以外。多份安装共用的资料也请先备份。\n\n"
+            "外部原片、自选导出位置中的文件、已识别的共享资料及无法核实归属的文件不会删除。"
             + where + changed + "\n\n已备份并确认永久删除？")
 
 
@@ -211,23 +203,17 @@ def run(argv):
         raise ValueError("这是安装版。请从 Windows 设置或安装目录的 unins000.exe 启动。")
     if args.inno is not None and version is None:
         raise ValueError("当前 Windows 安装登记与此目录不匹配。")
-    close_running(root)
-    # PyInstaller sets a DLL search directory for the embedded interpreter.
-    # System PowerShell must resolve its DLLs in the normal Windows locations.
+    close_running(root, include_settings=True)
+    # The worker uses system PowerShell, not PyInstaller's embedded DLL directory.
     function(win32(), "SetDllDirectoryW", w.BOOL, w.LPCWSTR)(None)
-    choice = choose(root)
-    if choice is None:
-        return EXIT_CANCEL
-    full = choice == "complete"
-    close_running(root, include_settings=full)
-    plan = core.build_plan(root, version, include_data=full, include_models=full)
+    plan = core.build_plan(root, version, include_data=True, include_models=True)
     # The PyInstaller child and its bootloader both use the installed EXE.
     # The detached worker waits for both handles, even after we exit.
     with Process(os.getpid()) as us, Process(us.parent()) as parent:
         launcher = us.parent() if parent.image() == executable else 0
         accepted = core.arm_external_uninstall(
             root, plan, lambda: message(confirmation(plan), confirm=True),
-            launcher_parent=launcher, validate_idle=lambda: close_running(root, include_settings=full),
+            launcher_parent=launcher, validate_idle=lambda: close_running(root, include_settings=True),
         )
     return 0 if accepted else EXIT_CANCEL
 
