@@ -283,8 +283,11 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
             add(item)
     from classcue.desktop.transient_receipts import owned as owned_downloads
-    for item in owned_downloads(root, include_models=include_models):
-        add(item)
+    for item, checksum in owned_downloads(root, include_models=include_models):
+        if checksum:
+            user_file(item, checksum)
+        else:
+            add(item)
     # Known computed directories may be removed only if empty; never authorize
     # a recursive deletion for legacy caches or user additions.
     if include_models:
@@ -496,6 +499,9 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
             f = clean_path(directory / name)
             if include_models and f.is_file():
                 expected = model_digests.get(name) if isinstance(model_digests, dict) else None
+                if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
+                        and f.stat().st_size == size and files.get(f.relative_to(root).as_posix()) == expected):
+                    continue  # already checked against this same digest from the individual download receipt
                 if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
                         and f.stat().st_size == size and digest(f) == expected):
                     user_file(f, expected)

@@ -46,7 +46,20 @@ def _valid(name):
         return False
     if len(p.parts) == 4:
         return p.name in {".preparation-state.json", ".preparation-state.json.tmp"}
-    if p.parts[3] not in dict(model.repositories) or any(s.startswith(".") for s in p.parts[4:]):
+    if p.parts[3] not in dict(model.repositories):
+        return False
+    if p.parts[4:6] == (".cache", "huggingface"):
+        tail = p.parts[6:]
+        if tail in {(".gitignore",), ("CACHEDIR.TAG",)}:
+            return True
+        if (len(tail) < 2 or tail[0] != "download" or any(s.startswith(".") for s in tail[1:])
+                or not tail[-1].endswith((".metadata", ".lock"))):
+            return False
+        # Only the exact metadata/lock slot for an individual published model file.
+        from fnmatch import fnmatchcase
+        asset = Path(tail[-1]).stem
+        return asset in {"global_cmvn", "units.txt"} or any(fnmatchcase(asset, pat) for pat in HUB_ALLOW_PATTERNS)
+    if any(s.startswith(".") for s in p.parts[4:]):
         return False
     from fnmatch import fnmatchcase
     leaf = p.name
@@ -105,7 +118,7 @@ def _authorized(root, name, old):
             and (old is None or previous.get("stamp") == old))
 
 
-def _settle(root, name):
+def _settle(root, name, proof=None):
     idxname = f"{INDEX}/{_index_name(name)}"
     try:
         try:
@@ -120,13 +133,20 @@ def _settle(root, name):
         under(root, ".runtime")
         (root / INDEX).mkdir(exist_ok=True)
         under(root, INDEX)
-        _save(root / idxname, {"root": identity(root), "path": name, "stamp": stamp})
+        row = {"root": identity(root), "path": name, "stamp": stamp}
+        if proof is not None:
+            # The reader will verify this digest again when building the uninstall plan.
+            checksum = proof(root / name)
+            if not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum):
+                return
+            row["sha256"] = checksum
+        _save(root / idxname, row)
     except (OSError, ValueError) as exc:
         LOG.warning("Skipped download inventory for %s: %s", name, exc)
 
 
 @contextmanager
-def track(root, paths):
+def track(root, paths, *, proofs=None):
     """The owning download implementation serializes writers of these paths."""
     root = Path(root).absolute()
     watches = []
@@ -141,14 +161,14 @@ def track(root, paths):
                 except FileNotFoundError:
                     old = None
                 if _authorized(root, name, old):
-                    watches.append(name)
+                    watches.append((name, proofs.get(path) if proofs else None))
             except (OSError, ValueError):
                 continue
     try:
         yield
     finally:
-        for name in watches:
-            _settle(root, name)
+        for name, proof in watches:
+            _settle(root, name, proof)
 
 
 def _compute_files(root, directory):
@@ -216,11 +236,15 @@ def owned(root, *, include_models=True):
                 continue
             if not include_models and not name.startswith(".runtime/updates/"):
                 continue
+            checksum = value.get("sha256")
+            if (checksum is not None and (not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum))
+                    or "/.cache/huggingface/" in name and not checksum):
+                continue
             try:
                 if _stamp(root, name) == value.get("stamp"):
-                    yield root / name
+                    yield root / name, checksum
             except (FileNotFoundError, ValueError):
                 pass
-            yield record
+            yield record, None
         except (OSError, ValueError):
             continue

@@ -1,6 +1,7 @@
 """Ordinary interrupted transfers and complete-vs-quiet uninstall in synthetic releases."""
 import hashlib
 import io
+import os
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,7 @@ def test_interrupted_torch_wheel_writer_records_only_pinned_slot(install, monkey
 def test_default_xet_and_installer_paths_do_not_adopt_personal_caches(tmp_path):
     env = {}
     local_hf_cache(env, tmp_path)
-    assert env == {"HF_XET_CACHE": str(tmp_path / ".runtime/cache/hf-xet"), "HF_XET_LOG_DEST": ""}
+    assert env == {"HF_XET_CACHE": str(tmp_path / ".runtime/cache/hf-xet"), "HF_XET_LOG_DEST": os.devnull}
     custom = {"HF_XET_CACHE": str(tmp_path / "personal")}
     local_hf_cache(custom, tmp_path)
     assert custom == {"HF_XET_CACHE": str(tmp_path / "personal")}
@@ -109,3 +110,24 @@ def test_slide_gpu_probe_only_owns_new_driver_cache_entries(install, monkeypatch
     assert {_rel(manual, install), _rel(document, install)}.isdisjoint(plan["files"])
     assert _rel(cache, install) not in plan["trees"]
     assert _rel(cache / "torch-extensions", install) in plan["dirs"]
+
+
+def test_actual_xet_session_does_not_write_default_diagnostic_files(tmp_path):
+    import subprocess
+    import sys
+    import importlib.util
+    if importlib.util.find_spec("hf_xet") is None:
+        pytest.skip("Native hf_xet unavailable on this platform")
+    env = dict(os.environ)
+    for key in ("HF_XET_CACHE", "HF_XET_LOG_DEST"):
+        env.pop(key, None)
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), HF_HOME=str(tmp_path/"fake-home"),
+               HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    local_hf_cache(env, tmp_path/"app")
+    subprocess.run([sys.executable, "-c", "import hf_xet; hf_xet.XetSession()"], cwd=tmp_path,
+                   env=env, check=True, capture_output=True, timeout=30)
+    assert not [f for f in tmp_path.rglob("*") if f.is_file()]
+    # An intentional custom diagnostic destination remains exactly as configured.
+    explicit = {"HF_XET_LOG_DEST": str(tmp_path/"chosen.log")}
+    local_hf_cache(explicit, tmp_path/"app")
+    assert explicit["HF_XET_LOG_DEST"] == str(tmp_path/"chosen.log")

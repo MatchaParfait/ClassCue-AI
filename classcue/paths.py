@@ -1,5 +1,6 @@
 """Installation-relative paths shared by the desktop, API, and model workers."""
 
+import os
 from pathlib import Path
 
 
@@ -11,4 +12,5 @@ def local_hf_cache(environment, root):
     if "HF_XET_CACHE" not in environment:
         environment["HF_XET_CACHE"] = str(root / ".runtime" / "cache" / "hf-xet")
         # No second (user-home) file logger. The app already records download failures.
-        environment.setdefault("HF_XET_LOG_DEST", "")
+        # hf_xet 1.6.0 treats the empty string as unset and still writes a log.
+        environment.setdefault("HF_XET_LOG_DEST", os.devnull)
