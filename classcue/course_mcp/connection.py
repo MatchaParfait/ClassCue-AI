@@ -25,6 +25,8 @@ from classcue.playback.links import desktop_review_url
 
 
 def connection_token(project=PROJECT_ROOT):
+    if (Path(project) / ".classcue-uninstall-pending").exists():
+        raise RuntimeError("卸载尚未完成。")
     directory = Path(project) / ".runtime"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "course_tools_auth.json"
@@ -44,6 +46,8 @@ def authenticated(header, token):
 
 
 def ensure_service():
+    if (PROJECT_ROOT / ".classcue-uninstall-pending").exists():
+        raise RuntimeError("卸载尚未完成。")
     from classcue.storage.app_storage import load_data_root
     from classcue.storage.directories import library_identity
     from scripts import start_frontend
@@ -77,6 +81,8 @@ def ensure_service():
 
 def navigate_desktop(url, *, project=None):
     project = Path(project or PROJECT_ROOT)
+    if (project / ".classcue-uninstall-pending").exists():
+        raise RuntimeError("卸载尚未完成。")
     runtime = project / ".runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     try:

@@ -5,12 +5,17 @@ Set-StrictMode -Version Latest
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (Test-Path -LiteralPath (Join-Path $ProjectRoot '.classcue-uninstall-pending')) { throw 'ClassCue-AI uninstall is pending.' }
 $RuntimeRoot = Join-Path $ProjectRoot ".runtime"
 $UvBin = Join-Path $RuntimeRoot "bin"
 $UvExe = Join-Path $UvBin "uv.exe"
 $RuntimeVenv = Join-Path $RuntimeRoot "venv"
 $RuntimePython = Join-Path $RuntimeVenv "Scripts\python.exe"
 
+# Record only roots this bootstrap actually creates, never an existing venv.
+$FreshPrivateRoots = @('.runtime/bin','.runtime/python','.runtime/venv') | Where-Object {
+    -not (Test-Path -LiteralPath (Join-Path $ProjectRoot $_))
+}
 New-Item -ItemType Directory -Force -Path $RuntimeRoot, $UvBin | Out-Null
 
 if (-not $CleanupOnly -and -not (Test-Path -LiteralPath (Join-Path $ProjectRoot "uv.lock"))) {
@@ -124,6 +129,10 @@ try {
         throw "Bundled GTCRN resources are missing or damaged. Download a complete project copy and retry."
     }
 
+    if ($FreshPrivateRoots) {
+        & $RuntimePython (Join-Path $ProjectRoot 'classcue/desktop/install_receipt.py') @FreshPrivateRoots
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Uninstall ownership inventory was not recorded.' }
+    }
     New-Item -ItemType File -Path $VerifiedPath | Out-Null
     Complete-DependencyCleanup
 } finally {
