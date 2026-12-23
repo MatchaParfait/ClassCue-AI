@@ -192,7 +192,7 @@ def test_v040_source_built_with_test_identity_updates_and_retains_data(tmp_path,
                     put(old / name, archive.read(name))
         built = tmp_path / "client-dist"
         subprocess.run([sys.executable, "scripts/release.py", "build", "--output", str(built)],
-                       cwd=old, env={**os.environ, "RELEASE_SIGNING_KEY": candidate.private},
+                       cwd=old, env={**os.environ, "RELEASE_SIGNING_KEY": candidate.private, "PYTHONUTF8": "1"},
                        check=True, timeout=240)
         client = built / LEGACY_ASSET
         client_inventory = verify_package(old, client)
@@ -293,9 +293,20 @@ assert not existed and Path(store.get_video(video_id)["video_path"]) == movie
         surviving = {p: digest(p) for p in (source, course, db, settings, model)}
         subprocess.run([str(entry), *quiet], cwd=tmp_path, check=True, timeout=90)
         cleanup = None
-        assert not (root / "scripts/desktop_launcher.vbs").exists() and not entry.exists()
-        with pytest.raises(FileNotFoundError):
-            winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags)
+        # Inno exits its original process before the temporary helper has
+        # finished deleting unins000.exe. Wait for the observable end state.
+        deadline = time.monotonic() + 30
+        def registration_exists():
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, core.REGKEY, 0, reg_flags):
+                    return True
+            except FileNotFoundError:
+                return False
+        dat = root / "unins000.dat"
+        while (entry.exists() or dat.exists() or registration_exists()) and time.monotonic() < deadline:
+            time.sleep(.1)
+        assert not (root / "scripts/desktop_launcher.vbs").exists()
+        assert not entry.exists() and not dat.exists() and not registration_exists()
         assert {p: digest(p) for p in surviving} == surviving
         with capsys.disabled():
             print("ClassCue authentic v0.4.0 Setup: HKCU original unins000.exe removed the program; "
