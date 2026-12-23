@@ -143,12 +143,20 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
                 <label>
                   <input type="radio" name={importModeName} value="copy" checked={!moveOnImport}
                     onChange={() => update("delete_source_after_import", false)} />
-                  <span><strong>复制到视频库</strong><small>保留原文件</small></span>
+                  <span>
+                    <strong>复制到视频库</strong>
+                    <small>保留原文件</small>
+                    <small>首次导入新视频会产生双倍存储占用，不建议。</small>
+                  </span>
                 </label>
                 <label>
                   <input type="radio" name={importModeName} value="move" checked={moveOnImport}
                     onChange={() => update("delete_source_after_import", true)} />
-                  <span><strong>移动到视频库</strong><small>校验成功后删除原文件</small></span>
+                  <span>
+                    <strong>移动到视频库</strong>
+                    <small>校验成功后删除原文件</small>
+                    <small>推荐。视频存入当前设置的视频库，默认在项目数据目录的 videos 文件夹中。</small>
+                  </span>
                 </label>
               </div>
             </fieldset>

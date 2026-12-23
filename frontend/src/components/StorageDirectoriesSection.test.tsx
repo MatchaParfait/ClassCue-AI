@@ -86,6 +86,15 @@ it("shows saved paths and derived directories without changing anything", () => 
   expect(container.querySelectorAll('.storage-import-options input[type="radio"]')).toHaveLength(2);
 });
 
+it("explains storage cost and source deletion on the corresponding choices", () => {
+  const copy = mode("copy").closest("label")!.textContent;
+  const move = mode("move").closest("label")!.textContent;
+  expect(copy).toContain("保留原文件");
+  expect(copy).toContain("首次导入新视频会产生双倍存储占用，不建议");
+  expect(move).toContain("校验成功后删除原文件");
+  expect(move).toContain("推荐。视频存入当前设置的视频库，默认在项目数据目录的 videos 文件夹中");
+});
+
 it("previews trimmed paths and starts a reviewed background migration before displaying the persisted result", async () => {
   await choose("视频与音频存储目录", " E:\\cache ");
   expect(save().disabled).toBe(false);

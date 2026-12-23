@@ -470,9 +470,10 @@ h1, h2, p { margin: 0; }
 .settings-choice-options > label:has(input:focus-visible) { outline: 2px solid var(--ui-accent-strong); outline-offset: 3px; }
 .settings-choice-options > label:has(input:disabled) { cursor: default; opacity: .6; }
 .settings-choice-options input:focus-visible { outline: none; }
+.storage-import-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .storage-import-options label > span { display: grid; gap: 4px; min-width: 0; }
 .storage-import-options strong { color: var(--ui-text); font-size: 13px; font-weight: 500; }
-.storage-import-options small { color: var(--ui-muted); font-size: 12px; overflow-wrap: anywhere; }
+.storage-import-options small { color: var(--ui-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .storage-directory-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
 .storage-directory-path { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: 6px; color: var(--ui-muted); background: var(--ui-surface-soft); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; cursor: default; user-select: text; }
 .storage-directory-row .settings-field { min-width: 0; }
