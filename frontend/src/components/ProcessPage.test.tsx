@@ -14,7 +14,7 @@ vi.mock("../api/client", () => ({
   getJob: vi.fn(), cancelJob: vi.fn(), getPicker: vi.fn(), getVideo: vi.fn(),
   getVideoProcessingOptions: vi.fn(), getLibraryStatus: vi.fn(),
   getVideoSlides: vi.fn(), extractVideoSlides: vi.fn(),
-  getAiSettings: vi.fn(),
+  getAiSettings: vi.fn(), getStorageDirectories: vi.fn(),
   getRecallSchemes: vi.fn(),
   openPicker: vi.fn(), processVideo: vi.fn(), registerVideo: vi.fn(), retryVideo: vi.fn(),
   importVideoPath: vi.fn(), createVideoImport: vi.fn(), getVideoImport: vi.fn(),
@@ -49,8 +49,11 @@ let root: Root;
 let client: QueryClient;
 
 beforeEach(() => {
+  window.pywebview = { api: { describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(),
+    set_close_behavior: vi.fn(), hide_to_tray: vi.fn(), exit_application: vi.fn(), open_logs: vi.fn() } };
   window.localStorage.removeItem(`${RECALL_SELECTION_KEY}:default`);
   vi.resetAllMocks();
+  vi.mocked(api.getStorageDirectories).mockResolvedValue({ delete_source_after_import: true } as Awaited<ReturnType<typeof api.getStorageDirectories>>);
   vi.mocked(api.listVideoImports).mockResolvedValue([]);
   vi.mocked(api.createVideoImport).mockResolvedValue(importOperation("ready"));
   vi.mocked(api.getVideoImport).mockResolvedValue(importOperation("failed"));
@@ -105,7 +108,51 @@ afterEach(async () => {
     await new Promise((resolve) => setTimeout(resolve, 15));
   });
   container.remove();
+  delete window.pywebview;
   vi.restoreAllMocks();
+});
+
+it("shows the desktop hint on the direct import route without opening or registering a file; a late bridge enables the form", async () => {
+  const desktop = window.pywebview!;
+  delete window.pywebview;
+  await mount("/process");
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("请在 ClassCue-AI 桌面应用中导入视频");
+  expect(container.querySelector("#video-path, .video-file-picker, .process-start-button")).toBeNull();
+  expect(api.openPicker).not.toHaveBeenCalled();
+  expect(api.createVideoImport).not.toHaveBeenCalled();
+  expect(api.importVideoPath).not.toHaveBeenCalled();
+  expect(api.listVideoImports).not.toHaveBeenCalled();
+  act(() => { window.pywebview = desktop; window.dispatchEvent(new Event("pywebviewready")); });
+  await settle(() => expect(container.querySelector(".video-file-picker button")).not.toBeNull());
+  expect(container.textContent).not.toContain("请在 ClassCue-AI 桌面应用中导入视频");
+});
+
+it("can process a registered video on the web, but choosing another video gives a hint instead of opening a picker", async () => {
+  delete window.pywebview;
+  await mount();
+  await settle(() => expect(selectionButton()?.disabled).toBe(false));
+  act(() => selectionButton().click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("请在 ClassCue-AI 桌面应用中导入视频");
+  expect(container.querySelector(".process-preview-player")).not.toBeNull();
+  expect(api.openPicker).not.toHaveBeenCalled();
+  expect(api.createVideoImport).not.toHaveBeenCalled();
+  start();
+  await settle(() => expect(api.retryVideo).toHaveBeenCalledWith(video.id, expect.any(Object)));
+});
+
+it.each([true, false])("shows the effective local import mode (%s) before importing", async move => {
+  vi.mocked(api.getStorageDirectories).mockResolvedValue({ delete_source_after_import: move } as Awaited<ReturnType<typeof api.getStorageDirectories>>);
+  await mount("/process");
+  await settle(() => expect(container.textContent).toContain(move ? "当前使用「移动到视频库」" : "当前使用「复制到视频库」"));
+  expect(container.textContent?.includes("校验入库后会删除原文件")).toBe(move);
+  expect(api.importVideoPath).not.toHaveBeenCalled();
+});
+
+it("does not promise to retain the source if the import settings cannot be read", async () => {
+  vi.mocked(api.getStorageDirectories).mockRejectedValue(new Error("unavailable"));
+  await mount("/process");
+  await settle(() => expect(container.textContent).toContain("尚未确认本机导入方式"));
+  expect(container.textContent).not.toContain("当前使用「复制到视频库」");
 });
 
 it("checks only the current ASR model and opens its editing section", async () => {
@@ -141,7 +188,7 @@ async function mount(path = "/process?videoId=1", props: Partial<ComponentProps<
   ));
   await settle(() => expect(path.includes("videoId")
     ? container.querySelector(".video-info-selected")
-    : container.querySelector(".video-file-picker button")).toBeTruthy());
+    : container.querySelector(".video-file-picker button") || container.textContent?.includes("请在 ClassCue-AI 桌面应用中导入视频")).toBeTruthy());
   if (path.includes("videoId")) {
     await settle(() => expect(container.textContent).toContain("FireRedASR2-AED"));
   }

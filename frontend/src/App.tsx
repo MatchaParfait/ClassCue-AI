@@ -4,7 +4,7 @@ import { useDragTextHints } from "./libraryPreferences";
 import { useModalFocus } from "./hooks/useModalFocus";
 import { useStartupLibraryView } from "./hooks/useStartupLibraryView";
 import { useLibraryPointerDrag } from "./hooks/useLibraryPointerDrag";
-import type { StartupLibraryView } from "./hooks/useDesktopAPI";
+import { DESKTOP_VIDEO_IMPORT_HINT, useCanImportLocalVideo, type StartupLibraryView } from "./hooks/useDesktopAPI";
 import { releaseStartupCover } from "./startupTransition";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Announcements, UpdateNotice } from "./components/Announcements";
@@ -350,6 +350,7 @@ interface LibraryPageProps {
 
 function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, startupView, onStartupRestored, routeFolderId, onOpenPanel, onJob, processingBlocked, processingQueued, fileChangeJobs }: LibraryPageProps) {
   const showDragTextHints = useDragTextHints();
+  const desktopImport = useCanImportLocalVideo();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const navigationKey = `classroom-library-navigation:${scope}`;
@@ -1440,8 +1441,13 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           <div className="library-heading-copy"><p className="character-tagline">收藏课程，温习重点。</p><h1 tabIndex={-1}>视频库</h1><span className="library-total">{videoList.length} 个视频 · {visibleFolders.length} 个文件夹</span></div>
           <div className="library-heading-actions">
             {MATERIALS_ENABLED && <Link className="secondary-button" to="/materials"><BookOpen size={17} />复习资料</Link>}
-            <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
-            <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
+            {desktopImport ? <>
+              <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
+              <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
+            </> : <>
+              <button className="primary-button" type="button" onClick={() => setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><FileVideo size={17} />导入视频</button>
+              <button className="secondary-button" type="button" onClick={() => setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><FolderOpen size={17} />导入文件夹</button>
+            </>}
           </div>
           <HomeMascot visible={active} interactive={!suspended && !folderId && !renamingFolder && !isCreatingFolder && draggedKey === null} />
         </div>
@@ -1496,8 +1502,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           <div className="empty-library">
             <FolderOpen size={24} />
             <strong>{videoList.length === 0 ? "视频库还没有视频" : "视频已收纳到文件夹"}</strong>
-            {videoList.length === 0 && <p className="empty-library-import-hint">可以把视频文件直接拖入视频库，也可以选择下方的导入按钮。</p>}
-            <button className="secondary-button" onClick={() => onOpenPanel("/process")}><Upload size={16} />导入视频</button>
+            {videoList.length === 0 && <p className="empty-library-import-hint">{desktopImport
+              ? "可以把视频文件直接拖入视频库，也可以选择下方的导入按钮。" : "在桌面应用中导入后，即可在这里复习。"}</p>}
+            <button className="secondary-button" onClick={() => desktopImport ? onOpenPanel("/process") : setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><Upload size={16} />导入视频</button>
           </div>
         )}
         {libraryReady && rootVideos.length > 0 && (

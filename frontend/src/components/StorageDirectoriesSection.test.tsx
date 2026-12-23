@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StorageDirectoriesSection } from "./StorageDirectoriesSection";
 import { createPicker, getJobStatus, getStorageDirectories, pollPicker, previewStorageMigration, saveStorageDirectories, startStorageMigration } from "../api/client";
+import type { DesktopAPI } from "../hooks/useDesktopAPI";
 import type { StorageDirectories } from "../types";
 
 vi.mock("../api/client", () => ({
@@ -64,6 +65,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root.unmount(); client.clear(); });
   container.remove();
+  delete window.pywebview;
+  vi.unstubAllGlobals();
 });
 
 it("shows saved paths and derived directories without changing anything", () => {
@@ -84,6 +87,106 @@ it("shows saved paths and derived directories without changing anything", () => 
   }
   expect(container.querySelector('select[aria-label="本机视频导入方式"]')).toBeNull();
   expect(container.querySelectorAll('.storage-import-options input[type="radio"]')).toHaveLength(2);
+});
+
+it("explains storage cost and source deletion on the corresponding choices", () => {
+  const copy = mode("copy").closest("label")!.textContent;
+  const move = mode("move").closest("label")!.textContent;
+  expect(copy).toContain("保留原文件");
+  expect(copy).toContain("首次导入新视频会产生双倍存储占用，不建议");
+  expect(move).toContain("校验成功后删除原文件");
+  expect(move).toContain("推荐。视频存入当前设置的视频库，默认在项目数据目录的 videos 文件夹中");
+});
+
+it("shows the active library instead of a preview; refreshes it after migration", async () => {
+  const current = () => container.querySelector<HTMLElement>('[aria-label="导入视频的位置"]')!;
+  expect(current().textContent).toContain(data.video_library_dir);
+  expect(current().textContent).toContain("视频原文件");
+  await choose("视频与音频存储目录", "E:\\new-media");
+  expect(current().textContent).toContain(data.video_library_dir);
+  expect(current().textContent).not.toContain("E:\\new-media");
+  const nextPath = "E:\\new-media\\videos";
+  render({ ...data, video_library_dir: nextPath, delete_source_after_import: false });
+  expect(current().querySelector("code")?.textContent).toBe(nextPath);
+  expect(current().textContent).toContain("视频副本");
+  expect(current().textContent).not.toContain("视频原文件");
+  render({ ...data, video_library_dir: "" });
+  expect(current().textContent).toContain("暂时无法读取");
+  expect(current().querySelector("button")).toBeNull();
+});
+
+it("keeps the old folder hidden until the post-migration refresh succeeds, including after failure", async () => {
+  let reject!: (error: Error) => void;
+  vi.mocked(getStorageDirectories).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  const current = () => container.querySelector<HTMLElement>('[aria-label="导入视频的位置"]')!;
+  const running = { id: "finish-9", status: "running" as const, progress: 0.5, message: "" };
+  vi.mocked(getJobStatus).mockResolvedValue({ ...running, status: "completed", progress: 1 });
+  render({ ...data, migration_job: running });
+  await settle(() => expect(current().textContent).toContain("正在确认迁移后"));
+  expect(current().textContent).not.toContain(data.video_library_dir);
+  await act(async () => reject(new Error("offline")));
+  await settle(() => expect(current().textContent).toContain("重新读取视频库位置"));
+  expect(current().querySelector("code,.video-library-path")).toBeNull();
+  const next = { ...data, video_library_dir: "/new/gallery/videos" };
+  vi.mocked(getStorageDirectories).mockResolvedValue(next);
+  onSuccess.mockImplementation(value => render(value));
+  await act(async () => current().querySelector("button")!.click());
+  await settle(() => expect(current().querySelector("code")?.textContent).toBe(next.video_library_dir));
+});
+
+it("does not offer stale locations while a migration is still running", () => {
+  vi.mocked(getJobStatus).mockReturnValue(new Promise(() => {}));
+  render({ ...data, migration_job: { id: "active-move", status: "running", progress: 0.5, message: "正在复制" } });
+  const current = container.querySelector<HTMLElement>('[aria-label="导入视频的位置"]')!;
+  expect(current.textContent).toContain("视频库正在迁移");
+  expect(current.textContent).not.toContain(data.video_library_dir);
+  expect(current.querySelector("button,code")).toBeNull();
+  render({ ...data, application_data: { root: null, database_dir: data.data_root, config_dir: data.config_dir,
+    database_bytes: 0, config_bytes: 0, migration: { id: "app-move", status: "copying", destination: "new", message: "" } } });
+  expect(current.textContent).toContain("视频库正在迁移");
+  expect(current.querySelector("button,code")).toBeNull();
+});
+
+it("uses an accessible zero-argument native action and reports shell errors", async () => {
+  const open = vi.fn().mockResolvedValue({ ok: true });
+  vi.mocked(getStorageDirectories).mockResolvedValue(data);
+  window.pywebview = { api: { describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(),
+    set_close_behavior: vi.fn(), open_video_library: open } as unknown as DesktopAPI };
+  act(() => window.dispatchEvent(new Event("pywebviewready")));
+  const button = container.querySelector<HTMLButtonElement>('[aria-label^="在文件资源管理器中打开视频库"]')!;
+  expect(button.textContent?.trim()).toBe(data.video_library_dir);
+  expect(container.querySelector(".video-library-location")?.textContent).not.toContain("点击路径，在本机打开文件夹");
+  render({ ...data, busy: true }); // Looking up a path is safe during an unrelated processing job.
+  expect(button.matches(":disabled")).toBe(false);
+  button.focus(); expect(document.activeElement).toBe(button);
+  await act(async () => button.click());
+  expect(open.mock.calls).toEqual([[]]);
+  const error = new Error("没有权限打开文件夹");
+  open.mockRejectedValue(error);
+  await act(async () => button.click());
+  expect(onError).toHaveBeenCalledWith(error);
+  vi.mocked(getStorageDirectories).mockResolvedValue({ ...data, video_library_dir: "another-active-directory" });
+  await act(async () => button.click());
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(onRetry).toHaveBeenCalled();
+});
+
+it("does not offer to open Explorer in a browser; can copy or manually select the saved path", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...window.navigator, clipboard: { writeText } });
+  render();
+  const current = container.querySelector<HTMLElement>('[aria-label="导入视频的位置"]')!;
+  expect(current.textContent).toContain("不能直接打开");
+  expect(current.textContent).not.toContain("浏览器上传只在这里存一份副本");
+  expect(current.querySelector("button.video-library-path")).toBeNull();
+  expect(current.querySelector("code")?.textContent).toBe(data.video_library_dir);
+  const copy = current.querySelector<HTMLButtonElement>("button.video-library-copy")!;
+  await act(async () => copy.click());
+  expect(writeText).toHaveBeenCalledWith(data.video_library_dir);
+  expect(current.querySelector('[role="status"]')?.textContent).toContain("已复制路径");
+  writeText.mockRejectedValueOnce(new Error("clipboard unavailable"));
+  await act(async () => copy.click());
+  expect(current.querySelector('[role="status"]')?.textContent).toContain("手动复制");
 });
 
 it("previews trimmed paths and starts a reviewed background migration before displaying the persisted result", async () => {
@@ -107,12 +210,18 @@ it("previews trimmed paths and starts a reviewed background migration before dis
   expect(directory("视频与音频存储目录").value).toBe("E:\\cache");
   expect(save().disabled).toBe(true);
   expect(container.querySelector('[aria-label="目录迁移进度"]')?.textContent).toContain("目录迁移完成");
+  // Another window starts a new move; do not keep following this page's completed one.
+  vi.mocked(getJobStatus).mockReturnValueOnce(new Promise(() => {}));
+  render({ ...result, migration_job: { id: "other-window", status: "running", progress: 0, message: "" } });
+  expect(container.querySelector('[aria-label="导入视频的位置"]')?.textContent).toContain("视频库正在迁移");
+  expect(container.querySelector(".video-library-path")).toBeNull();
+  expect(getJobStatus).toHaveBeenCalledWith("other-window");
   await act(async () => { root.unmount(); });
   root = createRoot(container);
   render({ ...result, migration_job: { id: "move-1", status: "completed", progress: 1, message: "目录迁移完成" } });
   expect(container.querySelector('[aria-label="目录迁移进度"]')).toBeNull();
   expect(directory("视频与音频存储目录").value).toBe("E:\\cache");
-  expect(getJobStatus).toHaveBeenCalledTimes(1);
+  expect(getJobStatus).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the edit and reports a failed preflight instead of claiming success", async () => {
@@ -236,29 +345,29 @@ it("preserves copy-only mode when editing directories and reverting drafts", asy
   expect(save().disabled).toBe(true);
 });
 
-it("defaults a missing import preference to copy and preserves it when saving another directory", async () => {
+it("shows move for an unset preference without writing a preference when editing another directory", async () => {
   const { delete_source_after_import: _savedPreference, ...missingPreference } = data;
   render(missingPreference);
-  expect(mode("copy").checked).toBe(true);
-  expect(mode("move").checked).toBe(false);
+  expect(mode("move").checked).toBe(true);
+  expect(mode("copy").checked).toBe(false);
   expect(save().disabled).toBe(true);
   expect(saveStorageDirectories).not.toHaveBeenCalled();
   await choose("诊断日志目录", "E:\\new-logs");
-  expect(mode("copy").checked).toBe(true);
-  const result = { ...missingPreference, log_dir: "E:\\new-logs", delete_source_after_import: false };
+  expect(mode("move").checked).toBe(true);
+  const result = { ...missingPreference, log_dir: "E:\\new-logs", delete_source_after_import: true };
   vi.mocked(getStorageDirectories).mockResolvedValue(result);
   onSuccess.mockImplementation(value => render(value));
   await act(async () => save().click());
   await settle(() => expect(container.textContent).toContain("确认迁移范围"));
   expect(previewStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
-    log_dir: "E:\\new-logs", delete_source_after_import: false,
+    log_dir: "E:\\new-logs", delete_source_after_import: undefined,
   }));
   await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes("开始迁移"))!.click());
   await settle(() => expect(onSuccess).toHaveBeenCalledWith(result));
   expect(startStorageMigration).toHaveBeenCalledWith(expect.objectContaining({
-    log_dir: "E:\\new-logs", delete_source_after_import: false,
+    log_dir: "E:\\new-logs", delete_source_after_import: undefined,
   }));
-  expect(mode("copy").checked).toBe(true);
+  expect(mode("move").checked).toBe(true);
   expect(save().disabled).toBe(true);
 });
 

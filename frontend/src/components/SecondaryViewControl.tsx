@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { ArrowLeftRight, Check, LoaderCircle, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import {
   acknowledgeVideoImport, createPicker, getSecondaryView, importSecondaryView, listVideoImports,
   pollPicker, removeSecondaryView, resolveSecondaryViewImport, SecondaryImportExpired, SecondaryImportFailed, SecondaryImportPending,
-  setSecondaryViewAudio, setSecondaryViewOffset, startSecondaryAlignment, uploadSecondaryView,
+  setSecondaryViewAudio, setSecondaryViewOffset, startSecondaryAlignment,
   type SecondarySetting, type VideoImportState,
 } from "../api/client";
-import { useDesktopAPI } from "../hooks/useDesktopAPI";
+import { localImportNotice, useLocalImportMode } from "./LocalImportNotice";
+import { DESKTOP_VIDEO_IMPORT_HINT, useDesktopAPI } from "../hooks/useDesktopAPI";
 import { readAutoAlignSecondary } from "../secondaryViewPreferences";
 import type { SecondaryView } from "../types";
 import { AnimatePresence, AnimatedPopup } from "./Motion";
@@ -29,8 +30,9 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
   onBeforeRemove, onRemoved, onSaveSetting }: Props) {
   const id = useId();
   const desktop = useDesktopAPI();
+  const localPicker = !demo && !secondary && Boolean(desktop);
+  const SwitchButton = localPicker ? LocalSecondaryImportButton : "button";
   const containerRef = useRef<HTMLDivElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const alive = useRef(false);
   const videoIdRef = useRef(videoId);
@@ -64,7 +66,8 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
           if (!cancelled) setError(message(failure));
           return false;
         });
-        const states = await listVideoImports(videoId);
+        // A browser can review existing angles without touching a desktop import receipt.
+        const states = desktop ? await listVideoImports(videoId) : [];
         const loaded = await initialView;
         if (cancelled) return;
         const { recovery, terminal } = secondaryImportRecovery(states);
@@ -98,13 +101,13 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
       }).finally(() => { if (!cancelled) setLoading(false); });
     }
     return () => { cancelled = true; alive.current = false; };
-  }, [videoId, demo]);
+  }, [videoId, demo, desktop]);
 
   useEffect(() => {
-    if (!demo && receipts?.videoId === videoId) {
+    if (desktop && !demo && receipts?.videoId === videoId) {
       for (const id of receipts.ids) void acknowledgeVideoImport(id).catch(() => {});
     }
-  }, [receipts, videoId, demo]);
+  }, [receipts, videoId, demo, desktop]);
 
   useEffect(() => { setOffset(String((secondary?.offset_ms ?? 0) / 1000)); }, [secondary?.offset_ms]);
   useEffect(() => {
@@ -219,19 +222,10 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
     }
   };
 
-  const canImport = !demo && !loading && !busy && !switching && !secondary && !pending;
   return <div ref={containerRef} className="secondary-view-control">
-    <input ref={fileRef} type="file" hidden accept=".mp4,.mov,.mkv,.avi" aria-label="选择副视角视频"
-      onChange={event => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = "";
-        if (!file || !canImport) return;
-        void run(async () => {
-          await importSource(signal => uploadSecondaryView(videoId, file, signal));
-        });
-      }} />
-    <button className={`secondary-view-button secondary-view-switch${active ? " is-active" : ""}`} type="button"
-      aria-label={label} aria-pressed={active} title={demo ? "演示模式暂不支持导入副视角" : label}
+    <SwitchButton className={`secondary-view-button secondary-view-switch${active ? " is-active" : ""}`} type="button"
+      aria-label={label} aria-pressed={active} aria-description={!demo && !secondary && !desktop ? DESKTOP_VIDEO_IMPORT_HINT : undefined}
+      title={demo ? "演示模式暂不支持导入副视角" : secondary ? label : DESKTOP_VIDEO_IMPORT_HINT}
       disabled={demo || loading || busy || switching || (!secondary && pending !== null)}
       onClick={() => {
         setError(null);
@@ -242,11 +236,11 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
             await importSource(signal => importSecondaryView(videoId, path, signal));
           }
         });
-        else fileRef.current?.click();
+        else { setError(DESKTOP_VIDEO_IMPORT_HINT); setOpen(true); }
       }}>
       {busy || loading || switching ? <LoaderCircle className="spin" size={13} /> : <ArrowLeftRight size={14} />}
-      <span>{secondary ? "切换视角" : "添加副视角"}</span>
-    </button>
+      {!localPicker && <span>{secondary ? "切换视角" : "添加副视角"}</span>}
+    </SwitchButton>
     {transfer?.videoId === videoId && <button className="secondary-view-button" type="button" disabled={transfer.cancelling} onClick={() => {
       setTransfer({ ...transfer, cancelling: true });
       transfer.controller.abort();
@@ -323,6 +317,14 @@ export function SecondaryViewControl({ videoId, demo, secondary, active, switchi
       {error && <span className="secondary-view-error" role="alert">{error}</span>}
     </AnimatedPopup>}</AnimatePresence>
   </div>;
+}
+
+function LocalSecondaryImportButton({ children, ...props }: ComponentProps<"button">) {
+  const move = useLocalImportMode(true);
+  const notice = localImportNotice(move);
+  return <button {...props} title={notice} aria-description={notice}>
+    {children}<span>添加副视角 · {move === true ? "移动原片" : move === false ? "保留原片" : "可能移动原片"}</span>
+  </button>;
 }
 
 function message(failure: unknown) {

@@ -865,24 +865,18 @@ describe("secondary camera and primary timeline", () => {
     expect(localStorage.getItem("classroom-study-progress:test:1")).toBe("60");
   });
 
-  it("opens a single video picker and imports without starting analysis", async () => {
+  it("keeps a browser in the player and explains where to add a secondary view", async () => {
     vi.mocked(api.getSecondaryView).mockResolvedValue(null);
+    vi.spyOn(api, "uploadSecondaryView");
+    vi.spyOn(api, "importSecondaryView");
     await act(async () => mount());
     loadMetadata();
-    const file = new File(["synthetic camera"], "camera.mp4", { type: "video/mp4" });
-    const picker = container.querySelector<HTMLInputElement>('[aria-label="选择副视角视频"]')!;
-    const click = vi.spyOn(picker, "click").mockImplementation(() => undefined);
-    act(() => button("导入副视角").click());
-    expect(click).toHaveBeenCalledOnce();
-    vi.spyOn(api, "uploadSecondaryView").mockResolvedValue({ video: { ...video, id: 2 }, secondary_view: secondary });
-    vi.spyOn(api, "uploadVideo");
-    vi.spyOn(api, "setSecondaryView");
-    Object.defineProperty(picker, "files", { configurable: true, value: [file] });
-    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
-    expect(api.uploadSecondaryView).toHaveBeenCalledWith(1, file, expect.any(AbortSignal));
-    expect(api.uploadVideo).not.toHaveBeenCalled();
-    expect(api.setSecondaryView).not.toHaveBeenCalled();
-    expect(button("切换到副视角")).not.toBeNull();
+    await act(async () => button("导入副视角").click());
+    expect(container.textContent).toContain("请在 ClassCue-AI 桌面应用中导入视频");
+    expect(container.querySelector('[aria-label="选择副视角视频"]')).toBeNull();
+    expect(api.uploadSecondaryView).not.toHaveBeenCalled();
+    expect(api.importSecondaryView).not.toHaveBeenCalled();
+    expect(container.querySelector("video")).not.toBeNull();
   });
 });
 

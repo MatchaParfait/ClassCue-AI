@@ -1,14 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCanImportLocalVideo } from "./useDesktopAPI";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   acknowledgeVideoImport, cancelVideoImport, createVideoImport, getVideoImport, importVideoPath,
-  listVideoImports, retryVideoImportCleanup, uploadVideo, type VideoImportResult, type VideoImportState,
+  listVideoImports, retryVideoImportCleanup, type VideoImportResult, type VideoImportState,
 } from "../api/client";
 const VIDEO_EXTENSION = /\.(mp4|mkv|mov|avi|webm|m4v|ts|flv)$/i;
-const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
-export type ImportSource =
-  | { kind: "local"; path: string; name: string; filename?: string }
-  | { kind: "browser"; file: File };
+export type ImportSource = { kind: "local"; path: string; name: string; filename?: string };
 type ImportItem = ImportSource | { kind: "recovered"; state: VideoImportState };
 type ImportIssue = { name: string; message: string; retrySource?: ImportSource };
 export const VideoImportReady = createContext(true);
@@ -16,11 +14,10 @@ class RecoveryDetached extends Error {}
 
 function sourceName(item: ImportItem) {
   if (item.kind === "local") return item.name;
-  if (item.kind === "browser") return item.file.name;
   return item.state.filename || "上次导入的文件";
 }
 
-type Progress = { current: number; total: number; name: string; percent?: number; local?: boolean };
+type Progress = { current: number; total: number; name: string };
 type ImportView = {
   progress: Progress | null; summary: string | null; issues: ImportIssue[];
   cancelling: boolean; blocked: "cleanup" | "unknown" | null; checking: boolean; busy: boolean;
@@ -163,7 +160,7 @@ class VideoImportController {
       if (item.kind === "recovered") {
         const known = item.state;
         batch.operationId = known.id;
-        this.update({ progress: { current: index + 1, total: batch.items.length, name, local: true } });
+        this.update({ progress: { current: index + 1, total: batch.items.length, name } });
         try {
           this.checkRecovery(generation);
           const initial = batch.cancelRequested ? await cancelVideoImport(known.id) : known;
@@ -186,16 +183,12 @@ class VideoImportController {
         })));
         break;
       }
-      let invalid = "";
-      if (!VIDEO_EXTENSION.test(item.kind === "local" ? item.path : name)) invalid = "不支持的格式";
-      else if (item.kind === "browser" && item.file.size === 0) invalid = "文件为空";
-      else if (item.kind === "browser" && item.file.size > MAX_VIDEO_BYTES) invalid = "文件超过 1GB";
-      if (invalid) {
-        batch.issues.push({ name, message: invalid });
+      if (!VIDEO_EXTENSION.test(item.path)) {
+        batch.issues.push({ name, message: "不支持的格式" });
         batch.index++;
         continue;
       }
-      this.update({ progress: { current: index + 1, total: batch.items.length, name, local: item.kind === "local" } });
+      this.update({ progress: { current: index + 1, total: batch.items.length, name } });
       batch.operationId = undefined;
       try {
         const operation = await createVideoImport(name);
@@ -207,18 +200,8 @@ class VideoImportController {
           batch.index++;
           continue;
         }
-        const result = item.kind === "local"
-          ? await importVideoPath(item.path, batch.controller.signal, operation.id,
-            ...(item.filename ? [{ filename: item.filename }] : []))
-          : await uploadVideo(item.file, {
-            signal: batch.controller.signal, operationId: operation.id,
-            onProgress: (loaded, total) => {
-              if (!batch.cancelRequested) this.update({
-                progress: { current: index + 1, total: batch.items.length, name,
-                  percent: Math.min(100, Math.floor(loaded / Math.max(1, total) * 100)) },
-              });
-            },
-          });
+        const result = await importVideoPath(item.path, batch.controller.signal, operation.id,
+          ...(item.filename ? [{ filename: item.filename }] : []));
         this.addSuccess(batch, result);
         batch.completedIds.push(operation.id);
       } catch (error) {
@@ -338,7 +321,9 @@ const controllers = new WeakMap<QueryClient, VideoImportController>();
 
 export function useVideoImport(active = true) {
   const queryClient = useQueryClient();
-  const ready = useContext(VideoImportReady);
+  const libraryReady = useContext(VideoImportReady);
+  const desktop = useCanImportLocalVideo();
+  const ready = desktop && libraryReady;
   let controller = controllers.get(queryClient);
   if (!controller) {
     controller = new VideoImportController(queryClient);
@@ -352,8 +337,10 @@ export function useVideoImport(active = true) {
   }, [controller]);
   useEffect(() => { if (active && ready) void controller.recover(); }, [active, ready, controller]);
   return {
-    ...view, busy: !ready || view.busy, isBusy: () => !ready || controller.isBusy(),
-    canAcknowledge: active && ready, acknowledgeDisplayed: controller.acknowledgeDisplayed,
+    ...view, busy: desktop && (!libraryReady || view.busy), isBusy: () => desktop && (!libraryReady || controller.isBusy()),
+    canAcknowledge: active && ready, acknowledgeDisplayed: (receipt: string[]) => {
+      if (ready) controller.acknowledgeDisplayed(receipt);
+    },
     importSources: (sources: ImportSource[], onImported?: (result: VideoImportResult) => void) => {
       if (!ready) return Promise.resolve();
       const observer = live.current;
@@ -361,7 +348,8 @@ export function useVideoImport(active = true) {
         if (observer && live.current === observer) onImported?.(result);
       });
     },
-    cancelImport: controller.cancelImport, checkPending: controller.checkPending,
+    cancelImport: () => ready ? controller.cancelImport() : Promise.resolve(),
+    checkPending: () => ready ? controller.checkPending() : Promise.resolve(),
     retryFailed: () => ready ? controller.retryFailed() : Promise.resolve(),
     dismiss: controller.dismiss, showIssue: controller.showIssue,
   };
