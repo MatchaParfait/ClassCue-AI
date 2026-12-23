@@ -124,8 +124,9 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
     assert not list(ROOT.glob("*.py"))
     assert {path.relative_to(ROOT).as_posix() for path in (ROOT / "classcue").rglob("*.py")} <= files
     source_only_scripts = {
-        "build_desktop_icon.py", "check_repository_hygiene.py",
+        "build_desktop_icon.py", "build_uninstaller.py", "check_repository_hygiene.py",
         "prepare_settings_herons.py", "release.py", "release_gate.py", "windows_setup.py",
+        "uninstall_exe.py", "uninstall_options.ps1",
         "\u542f\u52a8\u672c\u5730\u524d\u7aef.cmd",
     }
     assert {
@@ -197,7 +198,13 @@ def test_packaged_readme_retired_search_guide_link_resolves(tmp_path, monkeypatc
     (frontend / "index.html").write_text("<h1>Fixture</h1>", encoding="utf-8")
 
     guide = "docs/retired-vector-search.md"
-    with ZipFile(build(root, tmp_path / "dist")) as archive:
+    exe = tmp_path / "Uninstall.exe"
+    exe.write_bytes(b"MZfixture")
+    from scripts.release import UNINSTALL_ARTIFACT, verify_package
+    package = build(root, tmp_path / "dist", uninstaller=exe)
+    assert verify_package(root, package)["files"][UNINSTALL_ARTIFACT]
+    with ZipFile(package) as archive:
+        assert archive.read(UNINSTALL_ARTIFACT) == b"MZfixture"
         readme = archive.read("README.md").decode("utf-8")
         assert f"]({guide})" in readme
         assert guide in archive.namelist(), f"Packaged README links to missing {guide}"

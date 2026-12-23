@@ -1,5 +1,6 @@
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (Test-Path -LiteralPath (Join-Path $ProjectRoot '.classcue-uninstall-pending')) { throw 'ClassCue-AI uninstall is pending.' }
 Set-Location -LiteralPath $ProjectRoot
 $env:PYTHONUTF8 = "1"
 $Python = @(

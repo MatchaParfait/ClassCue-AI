@@ -61,6 +61,12 @@ try {
             throw "Installer payload differs from the ZIP: $Name"
         }
     }
+    $Receipt = Get-Content -LiteralPath (Join-Path $Target '.classcue-inno-registration')
+    if ($Receipt.Count -ne 3 -or $Receipt[0] -ne (Get-FileHash -LiteralPath $Uninstaller).Hash -or
+        $Receipt[1] -ne (Get-FileHash -LiteralPath (Join-Path $Target 'unins000.dat')).Hash -or
+        $Receipt[2] -ne (Get-FileHash -LiteralPath (Join-Path $Target '.classcue-inno-uninstall.exe')).Hash) {
+        throw 'Setup did not record its own generated uninstaller identities.'
+    }
     foreach ($Link in $Links) {
         if (!(Test-Path -LiteralPath $Link)) { throw 'A default shortcut was not created.' }
         $Shortcut = $Shell.CreateShortcut($Link)

@@ -374,6 +374,8 @@ class NativeAPI:
 
 
 def main(action="activate"):
+    if action != "exit" and (PROJECT / ".classcue-uninstall-pending").exists():
+        return 1
     if os.name != "nt":
         raise RuntimeError("当前桌面入口面向 Windows；其他平台请使用网页入口。")
     from classcue.storage.directories import log_directory
@@ -488,9 +490,10 @@ def main(action="activate"):
 
         # Prepare the API while WebView2 itself is initializing, not after its first load.
         background(lifecycle.start, "restart" if action == "restart" else "start")
+        from classcue.desktop.install_receipt import desktop_profile
         webview.start(
             run, gui="edgechromium", private_mode=False,
-            storage_path=str(PROJECT / ".runtime" / "webview"),
+            storage_path=str(desktop_profile(PROJECT)),
             icon=str(PROJECT / "assets" / "desktop.ico"),
         )
         return 0
