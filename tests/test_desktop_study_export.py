@@ -1,5 +1,6 @@
 """Exercise the desktop bridge against an actual loopback API; only the OS dialog/Explorer are mocked."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import os
@@ -287,16 +288,50 @@ def test_filename_boundaries():
 
 def test_never_unlink_a_replacement_at_the_old_temporary_name(tmp_path):
     with study_export._pinned(tmp_path) as fd:
-        with study_export._staging(tmp_path, fd) as (ref, output, owned):
-            output.write(b"our partial")
-            output.close()
-            path = tmp_path / ref
+        with study_export._staging(tmp_path, fd) as stage:
+            stage.output.write(b"our partial")
+            stage.output.close()
+            path = tmp_path / stage.name
             path.rename(tmp_path / "held")
             path.write_bytes(b"not ours")
             with pytest.raises(RuntimeError, match="已变化"):
-                study_export._publish(tmp_path, fd, ref, owned, "课程", ".studyshare")
+                study_export._publish(tmp_path, fd, stage.name, stage.identity, "课程", ".studyshare")
         assert path.read_bytes() == b"not ours"
     assert not (tmp_path / "课程.studyshare").exists()
+
+
+def test_committed_receipt_survives_temp_cleanup_failure(desktop, monkeypatch):
+    d = desktop
+    fail_cleanup = Mock(side_effect=PermissionError("simulated drive disconnected at cleanup"))
+    item = spec(d, "single")
+    monkeypatch.setattr(study_export, "_discard_temp", fail_cleanup)
+    saved = d.api.save_study_export(item)
+    if os.name == "nt":
+        fail_cleanup.assert_not_called()  # The successful rename already removed the old name.
+    else:
+        fail_cleanup.assert_called_once()  # A non-removable temp alias must not invalidate the final package.
+    assert decode_package(Path(saved["path"]).read_bytes()).version == 1
+    assert d.api.cancel_study_export(item["request_id"]) == {"cancelled": False}
+    assert d.api.open_study_export_folder(saved["receipt"]) == {"ok": True}
+    with pytest.raises(RuntimeError, match="不会重复保存"):
+        d.api.save_study_export(item)
+    assert list(d.downloads.glob("*.studyshare")) == [Path(saved["path"])]
+
+
+def test_completed_file_survives_failure_releasing_directory_resources(desktop, monkeypatch):
+    d = desktop
+    original = study_export._pinned
+    @contextmanager
+    def unplug_at_release(directory):
+        with original(directory) as fd:
+            yield fd
+        raise OSError("simulated late removable-drive error")
+    with monkeypatch.context() as patch:
+        patch.setattr(study_export, "_pinned", unplug_at_release)
+        saved = d.api.save_study_export(spec(d, "folder"))
+    assert d.api.open_study_export_folder(saved["receipt"]) == {"ok": True}
+    assert list(d.downloads.iterdir()) == [Path(saved["path"])]
+    assert bundle_format.read_file(Path(saved["path"]).read_bytes())[0].status == "available"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Known Folder and NT exclusive publication")

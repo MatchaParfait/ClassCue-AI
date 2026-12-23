@@ -12,7 +12,7 @@ import secrets
 import stat
 from tempfile import TemporaryFile
 from threading import Event, Lock
-from typing import Annotated, Literal
+from typing import Annotated, BinaryIO, Literal
 from uuid import UUID
 
 import httpx
@@ -147,19 +147,36 @@ def _same_temp(name, fd, identity):
         return False
 
 
+@dataclass
+class _Stage:
+    name: str | Path
+    output: BinaryIO
+    identity: os.stat_result
+    published: bool = False
+
+
+def _discard_temp(stage, dir_fd):
+    if _same_temp(stage.name, dir_fd, stage.identity):
+        os.unlink(stage.name, dir_fd=dir_fd)
+
+
 @contextmanager
 def _staging(directory, dir_fd):
     # Never remove a glob, a collision candidate, or a replacement at our former temp name.
     leaf = ".classcue-" + secrets.token_hex(16) + ".part"
     ref = directory / leaf if dir_fd is None else leaf
     fd = os.open(ref, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600, dir_fd=dir_fd)
-    identity = os.fstat(fd)
-    try:
-        with os.fdopen(fd, "wb") as file:
-            yield ref, file, identity
-    finally:
-        if _same_temp(ref, dir_fd, identity):
-            os.unlink(ref, dir_fd=dir_fd)
+    with os.fdopen(fd, "wb") as file:
+        stage = _Stage(ref, file, os.fstat(fd))
+        try:
+            yield stage
+        finally:
+            # NT rename consumed the old name. Do not stat or unlink it after commitment.
+            if not (stage.published and os.name == "nt"):
+                if os.name == "nt":
+                    file.close()
+                # On POSIX keep the fd open until after unlink so its inode cannot be recycled.
+                _discard_temp(stage, dir_fd)
 
 
 def _publish(directory, dir_fd, temp, identity, stem, suffix):
@@ -306,6 +323,7 @@ class StudyExports:
                 raise RuntimeError("本次导出已取消或已处理，不会重复保存。")
             self._allow_new_id()
             self.active[key] = task
+        saved = None
         try:
             services, project = self.services, self.services.project
             info = services.status()  # Verifies the owned launcher/instance.
@@ -324,29 +342,40 @@ class StudyExports:
             with _package(origin, endpoint, payload, limit, task.check) as blocks, _pinned(directory) as fd:
                 self.check_page()
                 _check_identity(directory, before, project, fd)
-                with _staging(directory, fd) as (temp, output, identity):
+                with _staging(directory, fd) as stage:
+                    output = stage.output
                     for block in blocks:
                         output.write(block)
                     task.check()
                     output.flush()
                     os.fsync(output.fileno())
-                    output.close()  # Windows rename requires the write handle to be closed.
+                    if os.name == "nt":
+                        output.close()  # Windows rename requires the write handle to be closed.
                     self.check_page()
                     _check_identity(directory, before, project, fd)
                     receipt = secrets.token_urlsafe(32)
                     with self.lock:
                         # Linearization point: cancel wins OR a completed package and receipt win.
                         task.check()
-                        path = _publish(directory, fd, temp, identity, _stem(spec.filename_stem), suffix)
+                        path = _publish(directory, fd, stage.name, stage.identity, _stem(spec.filename_stem), suffix)
+                        stage.published = True
                         self.receipts[receipt] = (directory, before)
                         self.finished[key] = True
                         self.active.pop(key)
-            return {"path": str(path), "receipt": receipt}
-        except httpx.HTTPError as exc:
-            task.check()
-            raise RuntimeError("学习包传输失败，未保存文件。请检查本机服务后重试。") from exc
-        except OSError as exc:
-            raise RuntimeError("无法保存学习包，请检查导出目录是否可用、磁盘空间和写入权限。") from exc
+                        saved = {"path": str(path), "receipt": receipt}
+            return saved
+        except Exception as exc:
+            # After publication, a disconnected drive/proxy may still fail during context exit.
+            # Reporting "not saved" would manufacture duplicates when the user retries.
+            if saved is not None:
+                logging.getLogger(__name__).warning("Study package saved; resource cleanup did not finish", exc_info=True)
+                return saved
+            if isinstance(exc, httpx.HTTPError):
+                task.check()
+                raise RuntimeError("学习包传输失败，未保存文件。请检查本机服务后重试。") from exc
+            if isinstance(exc, OSError):
+                raise RuntimeError("无法保存学习包，请检查导出目录是否可用、磁盘空间和写入权限。") from exc
+            raise
         finally:
             with self.lock:
                 self.active.pop(key, None)
