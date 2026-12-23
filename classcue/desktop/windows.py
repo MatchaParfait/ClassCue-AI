@@ -2,12 +2,16 @@
 管理 Windows 快捷方式、托盘菜单和桌面偏好。
 """
 
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import NamedTemporaryFile
+from threading import Lock
 
 from classcue.storage.directories import application_config_directory
-from classcue.desktop.runtime import APP_NAME, atomic_json, read_json
+from classcue.desktop.runtime import APP_NAME, read_json
 
 
 def normalize_hotkey(value):
@@ -19,16 +23,59 @@ def normalize_hotkey(value):
     return value
 
 
-def preferences(project):
-    return read_json(application_config_directory(Path(project)) / "desktop_settings.json", {})
+_preferences_lock = Lock()
+
+
+def _strict_preferences(project, path):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("expected an object")
+        return value
+    except FileNotFoundError:
+        if path.parent != project / "data":
+            # A relocated config root was created by migration. Missing or unreadable is
+            # not a fresh desktop install (e.g. USB drive disconnected).
+            try:
+                with os.scandir(path.parent) as entries:
+                    next(entries, None)
+            except OSError as exc:
+                raise RuntimeError("已迁移的应用配置目录不在原位置或不可读取，请连接原磁盘。未使用默认导出目录。") from exc
+        return {}
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("无法读取桌面设置，未更改保存位置。请检查设置文件及其权限。") from exc
+
+
+def preferences(project, *, strict=False):
+    project = Path(project)
+    path = application_config_directory(project) / "desktop_settings.json"
+    return _strict_preferences(project, path) if strict else read_json(path, {})
+
+
+def update_preferences(project, **changes):
+    # Hotkeys, the close prompt and the export picker can run on different WebView threads.
+    with _preferences_lock:
+        project = Path(project)
+        path = application_config_directory(project) / "desktop_settings.json"
+        value = {**_strict_preferences(project, path), **changes}
+        if path.parent == project / "data":
+            path.parent.mkdir(parents=True, exist_ok=True)
+        # Never recreate a disconnected external config tree to write replacement preferences.
+        temp = None
+        try:
+            with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as output:
+                temp = Path(output.name)
+                json.dump(value, output, ensure_ascii=False)
+            temp.replace(path)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
 
 
 def save_close_behavior(project, value):
     if value not in {"ask", "background", "exit"}:
         raise ValueError("不支持的关闭窗口行为。")
-    atomic_json(application_config_directory(Path(project)) / "desktop_settings.json", {
-        **preferences(project), "close_behavior": value,
-    })
+    update_preferences(project, close_behavior=value)
 
 
 def install_shortcuts(project, hotkey=None):
@@ -46,10 +93,7 @@ def install_shortcuts(project, hotkey=None):
     )
     if result.returncode:
         raise RuntimeError("无法更新桌面/开始菜单快捷方式，请检查目录权限。")
-    atomic_json(application_config_directory(project) / "desktop_settings.json", {
-        **preferences(project), "hotkey": hotkey, "shortcuts_installed": True,
-        "shortcut_app_name": APP_NAME,
-    })
+    update_preferences(project, hotkey=hotkey, shortcuts_installed=True, shortcut_app_name=APP_NAME)
     return {"hotkey": hotkey, "shortcuts_installed": True}
 
 

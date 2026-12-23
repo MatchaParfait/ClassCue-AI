@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 import type { AiSettings, AsrModel, StorageDirectories } from "../types";
+import { connectExportBridge, deferred, exportBridge } from "../test/studyExportBridge";
 import { UnsavedChangesProvider } from "../components/UnsavedChanges";
 import { SettingsPage } from "./SettingsPage";
 
@@ -55,7 +56,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => { root.unmount(); client.clear(); router.dispose(); });
-  host.remove(); sessionStorage.clear(); vi.restoreAllMocks();
+  host.remove(); delete window.pywebview; sessionStorage.clear(); vi.restoreAllMocks();
 });
 async function mount(section: string) {
   router = createMemoryRouter([{ path: "*", element: <QueryClientProvider client={client}><UnsavedChangesProvider>
@@ -298,4 +299,39 @@ it("requires other directory migration confirmation before restarting for applic
   expect(api.startStorageMigration).not.toHaveBeenCalled();
   expect(api.migrateApplicationData).not.toHaveBeenCalled();
   expect(directory("应用数据目录").value).toBe("E:/new");
+});
+
+it("sets and restores the study package directory independently of storage migration, and reloads it on return", async () => {
+  const native = exportBridge(); connectExportBridge(native);
+  await mount("asr"); expect(native.get_study_export_directory).not.toHaveBeenCalled();
+  await click("存储与导入");
+  expect(directory("当前学习包导出目录").textContent?.trim()).toBe("D:/示例/下载");
+  await click("选择导出目录");
+  expect(directory("当前学习包导出目录").textContent?.trim()).toBe("D:/示例/复习包");
+  await click("ASR 模型"); await click("存储与导入");
+  expect(directory("当前学习包导出目录").textContent?.trim()).toBe("D:/示例/复习包");
+  native.choose_study_export_directory.mockResolvedValueOnce({directory:"D:/示例/复习包", is_default:false, cancelled:true});
+  await click("选择导出目录");
+  expect(host.textContent).toContain("已取消选择，导出目录未更改");
+  await click("恢复默认导出目录");
+  expect(directory("当前学习包导出目录").textContent?.trim()).toBe("D:/示例/下载");
+  expect(native.reset_study_export_directory).toHaveBeenCalledTimes(1);
+  expect(api.saveStorageDirectories).not.toHaveBeenCalled();
+  expect(api.startStorageMigration).not.toHaveBeenCalled();
+});
+
+it("keeps the browser honest, waits for the desktop bridge, and recovers from a failed directory read", async () => {
+  await mount("storage");
+  expect(host.textContent).toContain("网页版由浏览器决定下载位置");
+  const choose = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "选择导出目录");
+  expect(choose()).toBeUndefined();
+  const native = exportBridge(), reading = deferred<{ directory: string; is_default: boolean }>();
+  native.get_study_export_directory.mockReturnValueOnce(reading.promise);
+  await act(async () => connectExportBridge(native));
+  expect(choose()?.disabled).toBe(true);
+  await act(async () => reading.reject(new Error("读取失败")));
+  expect(host.querySelector("section[aria-labelledby=study-export-settings-title] [role=alert]")?.textContent).toContain("读取失败");
+  await click("重新读取导出目录");
+  expect(directory("当前学习包导出目录").textContent?.trim()).toBe("D:/示例/下载");
+  expect(choose()?.disabled).toBe(false);
 });

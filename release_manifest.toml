@@ -94,6 +94,7 @@ files = [
     "classcue/desktop/bundle_format.py",
     "classcue/desktop/bundle_inventory.py",
     "classcue/desktop/study_bundle.py",
+    "classcue/desktop/study_export.py",
     "classcue/playback/bookmarks.py",
     "api/upload_io.py",
     "classcue/recall_analysis/citation_matching.py",

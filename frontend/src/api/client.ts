@@ -75,7 +75,7 @@ export async function downloadStudyShare(video: Video, plan: StudyShareExportPla
     throw new Error(payload?.detail || `导出失败：HTTP ${response.status}`);
   }
   const blob = await response.blob();
-  if (signal?.aborted) return;
+  signal?.throwIfAborted();
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

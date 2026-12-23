@@ -468,4 +468,12 @@ body[data-library-pointer-drag="true"] * { cursor: grabbing !important; user-sel
 .study-share-matched { color: var(--ui-green); }
 .study-share-progress { color: var(--ui-muted); }
 .study-share-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--ui-border); margin-top: 24px; padding-top: 18px; }
+.study-export-feedback { margin: 12px 0; font-size: 14px; }
+.study-export-feedback .field-error, .share-menu-feedback .field-error { display: block; }
+.study-export-feedback .study-export-path, .share-menu-feedback button.study-export-path {
+  display: inline; max-width: 100%; padding: 0; background: none; border: 0; color: var(--ui-accent-strong);
+  font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 2px; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.study-export-path svg { vertical-align: -2px; }
+.study-export-feedback .study-export-path:focus-visible, .share-menu-feedback button.study-export-path:focus-visible { outline: 2px solid var(--ui-accent-strong); outline-offset: 2px; }
 .share-menu-feedback { display: block; padding: 6px 12px; max-width: 240px; font-size: 12px; overflow-wrap: anywhere; }
