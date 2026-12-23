@@ -73,6 +73,7 @@ import { QwenHardwareWarning } from "../components/QwenResourceControls";
 import { FireRedDeviceControls } from "../components/FireRedDeviceControls";
 import { GpuDeviceStatus } from "../components/GpuDeviceStatus";
 import { ParaformerDeviceControls } from "../components/ParaformerDeviceControls";
+import { StudyExportDirectorySettings } from "../components/StudyExportDirectorySettings";
 import { StorageDirectoriesSection } from "../components/StorageDirectoriesSection";
 import { ApplicationDataSection } from "../components/ApplicationDataSection";
 import { CacheCleanupSection } from "../components/CacheCleanupSection";
@@ -212,6 +213,7 @@ export function SettingsPage({ embedded = false, active = true, scope = "default
           }}
           onError={(error) => notify("error", errorMessage(error))}
         />
+        {!guidedSection && active && section === "storage" && <StudyExportDirectorySettings />}
         {!guidedSection && <CacheCleanupSection active={active && section === "storage"} onJob={onJob} />}
         {!guidedSection && <RetiredSearchStorage key={scope} active={active && section === "storage"} />}
         {!guidedSection && <SecondaryViewSettings />}

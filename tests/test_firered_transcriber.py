@@ -438,7 +438,7 @@ def test_native_filtered_silence_outputs_do_not_create_cues(monkeypatch, text):
 
 
 def test_temporary_audio_cleanup_retries_transient_windows_lock(monkeypatch):
-    import tempfile
+    from classcue.storage import business_temp
 
     attempts = []
     waits = []
@@ -451,7 +451,7 @@ def test_temporary_audio_cleanup_retries_transient_windows_lock(monkeypatch):
             if len(attempts) < 3:
                 raise PermissionError("WAV is locked")
 
-    monkeypatch.setattr(tempfile, "TemporaryDirectory", lambda **_kwargs: Temporary())
+    monkeypatch.setattr(business_temp, "WorkDirectory", lambda *_args: Temporary())
     monkeypatch.setattr(firered_transcriber.time, "sleep", waits.append)
     with firered_transcriber._temporary_audio_directory(None) as directory:
         assert directory == "temporary-audio"
@@ -461,7 +461,7 @@ def test_temporary_audio_cleanup_retries_transient_windows_lock(monkeypatch):
 
 @pytest.mark.parametrize("failure", [None, RuntimeError("ASR failed")])
 def test_persistent_cleanup_lock_does_not_mask_result_or_asr_error(monkeypatch, caplog, failure):
-    import tempfile
+    from classcue.storage import business_temp
 
     attempts = []
 
@@ -472,7 +472,7 @@ def test_persistent_cleanup_lock_does_not_mask_result_or_asr_error(monkeypatch, 
             attempts.append(True)
             raise PermissionError("WAV is locked")
 
-    monkeypatch.setattr(tempfile, "TemporaryDirectory", lambda **_kwargs: Temporary())
+    monkeypatch.setattr(business_temp, "WorkDirectory", lambda *_args: Temporary())
     monkeypatch.setattr(firered_transcriber.time, "sleep", lambda _seconds: None)
 
     def run():

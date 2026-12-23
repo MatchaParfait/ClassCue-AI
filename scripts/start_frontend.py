@@ -158,6 +158,9 @@ def start_process(command: list[str], cwd: Path, service: str = "api") -> subpro
         | subprocess.NORMAL_PRIORITY_CLASS | 0x00000004  # CREATE_SUSPENDED
     ) if os.name == "nt" else 0
     environment = {**os.environ, "CLASSROOM_LOG_DIR": str(LOG_DIR.resolve())}
+    # Set in the child environment, before the hub/native Xet libraries import.
+    from classcue.paths import local_hf_cache
+    local_hf_cache(environment, PROJECT_ROOT)
     environment.pop("CLASSROOM_EXPECT_INSTANCE_ID", None)
     environment.pop("CLASSROOM_DATA_MIGRATION_ID", None)
     if service == "vite":

@@ -95,6 +95,7 @@ from classcue.video_processing.transcription import run_transcription_task
 from classcue.storage.app_storage import load_data_root
 from classcue.video_store import VideoStore
 from classcue.slides.extraction import prepare_extraction
+from classcue.storage.business_temp import temp_root
 from classcue.slides.export import write_slide_pdf
 from classcue.slides.models import SlideRoi, SlideSelection, valid_min_stable_seconds
 from classcue.slides.read import (
@@ -241,6 +242,19 @@ async def _check_video_upload_channel(request: Request) -> None:
     # metadata fields; Node fetch sends Sec-Fetch-Mode alone. Not authentication.
     if "sec-fetch-site" in request.headers and "sec-fetch-dest" in request.headers:
         raise HTTPException(status_code=403, detail="请在 ClassCue-AI 桌面应用中导入视频")
+
+
+class _PdfResponse(StreamingResponse):
+    """Release the spool even if the client disconnects before normal background tasks."""
+    def __init__(self, output, **kwargs):
+        self.output = output
+        super().__init__(iter(lambda: output.read(64 * 1024), b""), **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.output.close()
 
 
 class SingleShareDownload(BaseModel):
@@ -4236,7 +4250,10 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     def export_video_slides(
         video_id: int,
         mode: Literal["preferred_pages", "timeline_states"] = Query(default="preferred_pages"),
+        library_id: str | None = Query(default=None),
     ):
+        if library_id is not None and library_id != provider.library_id():
+            raise HTTPException(status_code=409, detail="当前视频库已变化，请重新打开 PPT 查看器。")
         store = provider.get()
         video = _video_or_404(store, video_id)
         rows = store.list_slides(video_id, include_auxiliary=True)
@@ -4247,7 +4264,7 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
         label = "PPT 页面精选" if mode == "preferred_pages" else "PPT 时间轴状态"
         title = str(video["display_name"] or video["filename"])
         # Large exports spill to a temporary file instead of retaining every PDF byte in RAM.
-        output = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+        output = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b", dir=temp_root(DIRECTORY_PROJECT_ROOT))
         try:
             write_slide_pdf(
                 rows, asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
@@ -4262,16 +4279,14 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             output.close()
             raise
         filename = "".join("_" if ord(char) < 32 or char in '<>:"/\\|?*' else char for char in title)[:140]
-        return StreamingResponse(
-            iter(lambda: output.read(64 * 1024), b""),
-            media_type="application/pdf",
+        return _PdfResponse(
+            output, media_type="application/pdf",
             headers={
                 "Content-Disposition": 'attachment; filename="slides.pdf"; filename*=UTF-8\'\''
                 + quote(f"{filename} - {label}.pdf"),
                 "Content-Length": str(length),
                 "Cache-Control": "no-store",
             },
-            background=BackgroundTask(output.close),
         )
 
     @api.get("/api/videos/{video_id}/visual-evidence")

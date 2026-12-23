@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
+from classcue.storage.business_temp import WorkDirectory
 import time
 
 
@@ -186,7 +186,7 @@ def run_logged(command, *, progress=None, step=None, steps=None, relay=False, **
     if os.name != "nt":
         kwargs["start_new_session"] = True
     # A file prevents pipe-buffer deadlocks and allows children to use ordinary logs.
-    with tempfile.TemporaryDirectory(prefix="asr-progress-") as temporary:
+    with WorkDirectory("output.log") as temporary:
         path = Path(temporary) / "output.log"
         with path.open("wb") as writer:
             process = subprocess.Popen(command, stdout=writer, stderr=subprocess.STDOUT, **kwargs)

@@ -12,7 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from classcue.storage.business_temp import WorkDirectory
 from time import perf_counter
 from types import SimpleNamespace
 import unicodedata
@@ -228,7 +228,7 @@ def transcribe_dolphin(model, audio_path, progress=None, *, batch_size=DEFAULT_B
     model.decode_profiles = []
     if model.profile_decode:
         audit["decode_profiles"] = model.decode_profiles
-    context = TemporaryDirectory(prefix="dolphin-job-") if temporary_directory is None else nullcontext(str(temporary_directory))
+    context = WorkDirectory("timeline.wav") if temporary_directory is None else nullcontext(str(temporary_directory))
     with context as temporary:
         directory = Path(temporary)
         directory.mkdir(parents=True, exist_ok=True)

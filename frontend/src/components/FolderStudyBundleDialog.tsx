@@ -6,6 +6,8 @@ import { PackageOpen, X } from "lucide-react";
 import { applyEntry, cancelScan, downloadExport, previewExport, previewImport, type Entry, type ExportPlan, type ImportPlan,
   type Scope, type Status } from "../api/studyBundles";
 import { useCanImportLocalVideo } from "../hooks/useDesktopAPI";
+import { newStudyRequestId, useStudyExport, type StudyExportResult } from "../hooks/useStudyExport";
+import { StudyExportFeedback } from "./StudyExportFeedback";
 import { useModalFocus } from "../hooks/useModalFocus";
 import { AnimatedOverlay, AnimatedPopup } from "./Motion";
 import { BundleReceiverInventory } from "./BundleReceiverInventory";
@@ -20,7 +22,7 @@ const labels: Record<Status, string> = {
 };
 type ActiveScan = { id: string; ctrl: AbortController; scope: Scope };
 const newScan = (scope: Scope): ActiveScan => ({
-  id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join(""),
+  id: newStudyRequestId(),
   ctrl: new AbortController(), scope,
 });
 function abortScan(ref: { current: ActiveScan | undefined }) {
@@ -39,7 +41,10 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
   const scope = { library_id: libraryId, folder_id: folderId };
   const ref = useRef<HTMLDivElement>(null), closeRef = useRef<HTMLButtonElement>(null), picker = useRef<HTMLInputElement>(null);
   const alive = useRef(true), busy = useRef(false), stopping = useRef(false), importing = useRef(false);
-  const request = useRef<ActiveScan>();
+  const request = useRef<ActiveScan>(), saving = useRef(false);
+  const { host, save, cancel, cancelNotice } = useStudyExport();
+  const unavailable = host.kind === "connecting" || host.kind === "unavailable";
+  const [exportResult, setExportResult] = useState<StudyExportResult | null>(null);
   const client = useQueryClient();
   const desktop = useCanImportLocalVideo();
   const [mode, setMode] = useState<"export" | "import">("export");
@@ -54,13 +59,16 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
     abortScan(request);
     setNotice("已请求取消这次校验，不会开始导入。服务器可能仍在完成当前一条读取；待它结束后再试。");
   };
-  const close = () => { if (importing.current) stop(); else { abortScan(request); onClose(); } };
+  const close = () => {
+    if (saving.current) return; // Keep the receipt visible if a cancellation races with the final write.
+    if (importing.current) stop(); else { abortScan(request); onClose(); }
+  };
   useModalFocus(true, ref, closeRef, close, undefined, returnFocus);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; stopping.current = true; abortScan(request); };
   }, []);
-  const reset = () => { setOut(null); setIncoming(null); setEntries([]); setPartial(false); setError(""); setNotice(""); };
+  const reset = () => { setExportResult(null); setOut(null); setIncoming(null); setEntries([]); setPartial(false); setError(""); setNotice(""); };
   const finish = () => { busy.current = false; if (alive.current) setPhase("idle"); };
   const scan = async (selected?: File) => {
     if (busy.current) return;
@@ -84,14 +92,16 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
   const omitted = entries.some(e => e.status === "omitted");
   const send = async () => {
     if (!out || busy.current || (omitted && !partial) || !entries.some(e => e.status === "available")) return;
-    busy.current = true; setPhase("download"); setError(""); setNotice("");
-    const task = newScan(scope); request.current = task; const { ctrl } = task;
+    busy.current = true; saving.current = true; setPhase("download"); setError(""); setNotice(""); setExportResult(null);
+    const id = newStudyRequestId();
     try {
-      await downloadExport(out, partial, folderName, ctrl.signal, task.id);
-      if (alive.current && !ctrl.signal.aborted) setNotice("学习包已生成，请将下载的 .studybundle 发给对方，不需要附上视频。");
+      const result = await save({ kind: "folder", request_id: id, library_id: out.library_id, folder_id: out.folder_id,
+        plan_hash: out.plan_hash, allow_partial: partial, filename_stem: folderName || "课程" },
+        signal => downloadExport(out, partial, folderName, signal, id), () => cancelScan(scope, id));
+      if (alive.current) setExportResult(result);
     } catch (e) {
-      if (alive.current && !ctrl.signal.aborted) { setError(message(e)); setOut(null); setPartial(false); }
-    } finally { if (request.current === task) request.current = undefined; finish(); }
+      if (alive.current) { setError(message(e)); setOut(null); setPartial(false); }
+    } finally { saving.current = false; finish(); }
   };
   const patchRow = (id: string, patch: Partial<Entry>) => {
     if (alive.current) setEntries(old => old.map(row => row.entry_id === id ? { ...row, ...patch } : row));
@@ -133,7 +143,7 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
   }}>
     <AnimatedPopup ref={ref} className="study-share-dialog bundle-dialog" role="dialog" aria-modal="true" aria-labelledby="bundle-title" tabIndex={-1}>
       <div className="study-share-heading"><PackageOpen size={22} /><h2 id="bundle-title">文件夹学习包</h2>
-        <button ref={closeRef} className="icon-button" type="button" aria-label="关闭文件夹学习包" onClick={close}><X size={18} /></button>
+        <button ref={closeRef} className="icon-button" type="button" aria-label="关闭文件夹学习包" disabled={phase === "download"} onClick={close}><X size={18} /></button>
       </div>
       <div className="bundle-body">
         <p>所选文件夹：<strong>{folderName}</strong>（含子文件夹）</p>
@@ -144,6 +154,7 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
         </div>
         {mode === "export" ? <>
           <p>只分享已完成的字幕和考点。不含视频、PPT、题目、书签或学习进度；含题目的视频会整条列为不可导出，包括在普通考点上另加了题干、题图或解答的视频。</p>
+          {host.kind === "desktop" && <p>保存位置可在「设置 → 存储与导入 → 学习包导出目录」更改。</p>}
           <button className="secondary-button compact" type="button" disabled={working} onClick={() => void scan()}>预检导出</button>
         </> : <>
           <p>只在此文件夹内按原片完整内容（SHA-256）配对；改名也能匹配，同名不代表同一视频。不会覆盖个人结果。</p>
@@ -171,15 +182,19 @@ export default function FolderStudyBundleDialog({ libraryId, folderId, folderNam
         </ul>}
         {out && omitted && <label className="bundle-consent"><input type="checkbox" checked={partial} disabled={working}
           onChange={e => setPartial(e.target.checked)} />仅导出可用项（跳过项及原因会写入清单）</label>}
+        {mode === "export" && unavailable && <p role="status">{host.hint}</p>}
+        {cancelNotice && <p role="status">{cancelNotice}</p>}
+        {exportResult && <StudyExportFeedback result={exportResult} />}
         {error && <p role="alert" className="field-error">{error}</p>}
         {notice && <p role="status">{notice}</p>}
       </div>
       <div className="study-share-actions">
-        {(phase === "scan" || phase === "download") && <button type="button" className="secondary-button" onClick={stopScan}>取消本次校验</button>}
+        {phase === "download" && <button type="button" className="secondary-button" disabled={!!cancelNotice} onClick={() => void cancel()}>取消本次导出</button>}
+        {phase === "scan" && <button type="button" className="secondary-button" onClick={stopScan}>取消本次校验</button>}
         {phase === "import" ? <button type="button" className="secondary-button" onClick={stop}>取消剩余条目</button>
-          : <button type="button" className="secondary-button" onClick={close}>关闭</button>}
+          : <button type="button" className="secondary-button" disabled={phase === "download"} onClick={close}>关闭</button>}
         {mode === "export" ? <button type="button" className="primary-button"
-          disabled={working || !out || !entries.some(e => e.status === "available") || (omitted && !partial)} onClick={() => void send()}>下载学习包</button>
+          disabled={working || unavailable || !out || !entries.some(e => e.status === "available") || (omitted && !partial)} onClick={() => void send()}>{host.kind === "browser" ? "下载学习包" : "保存学习包"}</button>
           : <>{file && <button className="secondary-button" type="button" disabled={working} onClick={() => void scan(file)}>重新扫描</button>}
             <button type="button" className="primary-button" disabled={working || !incoming || !entries.some(e => e.status === "ready")}
               onClick={() => void receive()}>导入已匹配项</button></>}

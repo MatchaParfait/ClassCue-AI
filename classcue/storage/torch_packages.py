@@ -104,6 +104,12 @@ def _wheel(root, package, variant, expected):
     if _verified(cached, expected):
         return cached, False
     download = _safe(root / STORE / (name + ".part"))
+    from classcue.desktop.transient_receipts import track
+    with track(root.parent, [download]):
+        return _download_wheel(download, package, variant, name, expected)
+
+
+def _download_wheel(download, package, variant, name, expected):
     download.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {package}", flush=True)
     if _verified(download, expected):

@@ -270,6 +270,12 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         # No library, configuration, credentials, models or runtime/cache
         # directories are inventoried in the retain path.
         return result(name for name in ("data", "models", ".runtime", ".env") if (root/name).exists())
+    # Confirmed complete uninstall only: independently witnessed single scratch files.
+    from classcue.storage.business_temp import inspect_scratch
+    scratch_files, scratch_retained = inspect_scratch(root)
+    for path in scratch_files:
+        user_file(path, digest(path))
+    changed.update(p.relative_to(root).as_posix() for p in scratch_retained)
     for name in STATE:
         add(runtime / name)
     from classcue.desktop.install_receipt import NAME, PROFILE_RECORD, owned, owned_profile
@@ -278,10 +284,41 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         tree(profile)  # uniquely created per-install WebView2 user-data folder only
         add(root / PROFILE_RECORD)
     add(root / (NAME + ".lock"))
+    from classcue.desktop.bootstrap_inventory import inventory as bootstrap_inventory
+    bootstrap_files, bootstrap_dirs = bootstrap_inventory(root)
+    for path in bootstrap_files:
+        if not any(path.is_relative_to(p) for p in custom):
+            try:
+                add(path, digest(path))
+                user_files.add(path.relative_to(root).as_posix())  # skip a last-minute edit instead of deleting it
+            except (ValueError, OSError):
+                changed.add(path.relative_to(root).as_posix())
+    for path in bootstrap_dirs:
+        if not any(path.is_relative_to(p) or p.is_relative_to(path) for p in custom):
+            dirs.add(path.relative_to(root).as_posix())  # empty-only; a hand-placed file always survives
     for item in owned(root):
         # Model environments are separately confirmable (other copies could share them).
         if include_models or not any(item.is_relative_to(runtime / n) for n in ASR_ENV):
             add(item)
+    from classcue.desktop.transient_receipts import owned as owned_downloads
+    for item, checksum in owned_downloads(root, include_models=include_models):
+        if checksum:
+            user_file(item, checksum)
+        else:
+            add(item)
+    # Known computed directories may be removed only if empty; never authorize
+    # a recursive deletion for legacy caches or user additions.
+    if include_models:
+        for name in (".runtime/slides-cache/cuda", ".runtime/slides-cache/torch",
+                     ".runtime/slides-cache/torch-extensions", ".runtime/slides-cache",
+                     ".runtime/cache/hf-xet", ".runtime/cache"):
+            path = root / name
+            if not any(path.is_relative_to(p) or p.is_relative_to(path) for p in custom):
+                try:
+                    if clean_path(path).is_dir():
+                        dirs.add(name)
+                except ValueError:
+                    pass
     host = runtime / "desktop-host"
     host_record = clean_path(host / "build.json")
     if host_record.is_file():
@@ -381,7 +418,7 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
         for name in RECOVERY_JOURNALS:
             journal = clean_path(library / name)
             if journal.exists():
-                reason = f"视频改名或回收尚未确认完成，请先回到应用完成恢复，或选择保留课程：{journal}"
+                reason = f"视频改名或回收尚未确认完成，请先回到应用完成恢复并备份需要的课程：{journal}"
                 if not journal.is_file() or journal.stat().st_size > 4096:
                     raise ValueError(reason)
                 raw = journal.read_bytes()
@@ -481,10 +518,17 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
             if include_models and f.is_file():
                 expected = model_digests.get(name) if isinstance(model_digests, dict) else None
                 if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
+                        and f.stat().st_size == size and files.get(f.relative_to(root).as_posix()) == expected):
+                    continue  # already checked against this same digest from the individual download receipt
+                if (isinstance(expected, str) and HEXDIGEST.fullmatch(expected)
                         and f.stat().st_size == size and digest(f) == expected):
                     user_file(f, expected)
                 else:
-                    changed.add(f.relative_to(root).as_posix())
+                    # A discrepant final inventory must veto any earlier transfer receipt.
+                    rel = f.relative_to(root).as_posix()
+                    files.pop(rel, None)
+                    user_files.discard(rel)
+                    changed.add(rel)
                     # Old size-only inventories can list a bystander's file.
                     # Keep both it and the metadata for manual identification.
                     incomplete = True
@@ -510,11 +554,43 @@ def build_plan(root, installed_version=None, *, include_models=False, include_da
                     for item in recorded.values():
                         add(item)
                     add(image / "verified.json")
+    # Learning packages are user-readable files, not caches: never remove a folder tree
+    # by convention or suffix. Managed default files use the same pinned, digest-checked
+    # worker path as managed media; application-only uninstall returned before any of this.
+    from classcue.storage.study_exports import DEFAULT_LEAF, inspect_default_exports
+    export_dir = library / DEFAULT_LEAF
+    local_exclusive = not library_may_be_shared and not any(
+        export_dir.is_relative_to(p) or p.is_relative_to(export_dir) for p in custom)
+    surveyed = inspect_default_exports(root, local_exclusive=local_exclusive)
+    ext[:] = sorted(set(ext) | surveyed.outside)
+    for p, sha in (*surveyed.records.items(), *surveyed.packages.items()):
+        try:
+            user_file(p, sha)
+        except (ValueError, OSError):
+            changed.add(p.relative_to(root).as_posix())
+    changed.update(p.relative_to(root).as_posix() for p in surveyed.retained)
+    export_rel = export_dir.relative_to(root).as_posix()
+    # add() records parent directories for cleanup. Use only the explicit creation
+    # receipt for this one, and never enumerate/download anything from an external root.
+    dirs.discard(export_rel)
+    if os.path.lexists(export_dir):
+        try:
+            removable = (surveyed.created and local_exclusive and clean_path(export_dir).is_dir()
+                         and all(x.relative_to(root).as_posix() in user_files for x in export_dir.iterdir()))
+        except (OSError, ValueError):
+            removable = False
+        if removable:
+            dirs.add(export_rel)
+            dirs.update(p.as_posix() for p in Path(export_rel).parents if p != Path("."))
+        else:
+            changed.add(export_rel)
     # Known nonexclusive resources are reported as concrete locations, not as
     # an assertion that a generic runtime directory was completely removed.
     attention = [root / ".env", root / ".venv", root / "models/embeddings", root / "models/asr",
+                 runtime / "bin", runtime / "slides-cache", runtime / "uninstall-downloads",
+                 runtime / "desktop-prepare.log", runtime / "desktop-prepare-error.log",
                  runtime / "cache", runtime / "desktop-host", runtime / "wheels", runtime / "torch-packages", runtime / "sources",
-                 runtime / "webview", runtime / "venv", runtime / "python", runtime / "updates/backups",
+                 runtime / "webview", runtime / "bin", runtime / "bootstrap-receipts", runtime / "venv", runtime / "python", runtime / "updates/backups",
                  runtime / "updates/staging", runtime / "updates/helper", runtime / "updates", data / "qwen_jobs", data / "firered_jobs",
                  library / "temporary_audio", library / "materials", library / "device-transfers"]
     for env in (*ASR_ENV, "semantic-search", "semantic-search-cpu", "semantic-search-cuda"):

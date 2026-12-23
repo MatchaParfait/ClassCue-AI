@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
+import { connectExportBridge, deferred, exportBridge } from "../test/studyExportBridge";
 import { StudyShareDialog } from "./StudyShareDialog";
 import { StudyShareExportMenuItem } from "./StudyShareControls";
 import type { StudyShareExportPlan, StudySharePreview, Video } from "../types";
@@ -37,7 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   query.clear();
-  container.remove();
+  container.remove(); delete window.pywebview;
   vi.restoreAllMocks();
 });
 async function mount(child = <StudyShareDialog libraryId="library-a" returnFocus={null} onClose={close} />) {
@@ -177,7 +178,8 @@ it("disables exporting incomplete or occupied video and allows an error retry", 
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("校验失败");
   await click("重试导出分享包");
   expect(api.downloadStudyShare).toHaveBeenCalledTimes(2);
-  expect(document.body.textContent).toContain("分享包已生成");
+  expect(document.body.textContent).toContain("已向浏览器请求下载");
+  expect(document.body.textContent).not.toContain("已保存学习包");
 });
 
 
@@ -236,4 +238,85 @@ it("requires explicit consent for material attached to an ordinary recall point,
   expect(api.downloadStudyShare).not.toHaveBeenCalled();
   await click("确认只导出字幕和普通考点，不含 1 个普通考点的附加题目资料");
   expect(api.downloadStudyShare).toHaveBeenCalledWith(video, plan, true, expect.any(AbortSignal));
+});
+
+const completeVideo = { id: 7, status: "review_ready", display_name: "示例课程" } as Video;
+const nativeLink = () => document.querySelector<HTMLButtonElement>('button[aria-label^="打开导出位置："]');
+
+it("chooses the live transport after preflight, saves once, and opens the returned file's original folder", async () => {
+  // Started while the bridge was not installed. It is ready by the time preflight returns.
+  const preflight = deferred<StudyShareExportPlan>(), native = exportBridge();
+  vi.mocked(api.previewStudyShareExport).mockReturnValueOnce(preflight.promise);
+  await mount(<StudyShareExportMenuItem video={completeVideo} libraryId="library-a" />);
+  await act(async () => { button("导出分享包").click(); button("导出分享包").click(); });
+  expect(api.previewStudyShareExport).toHaveBeenCalledTimes(1);
+  await act(async () => { connectExportBridge(native); preflight.resolve(exportPlan); });
+  const spec = native.save_study_export.mock.calls[0][0];
+  expect(spec).toEqual({ kind: "single", request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+    filename_stem: "示例课程", library_id: "library-a", video_id: 7, snapshot_id: exportPlan.snapshot_id, allow_omitting_questions: false });
+  expect(native.save_study_export).toHaveBeenCalledTimes(1);
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+  expect(nativeLink()?.textContent?.trim()).toBe("D:/示例/ClassCue-AI/data/library/exports/示例课程 (2).studyshare");
+  expect(document.activeElement).toBe(nativeLink());
+  // A new default directory must not change an old result.
+  await native.choose_study_export_directory();
+  native.open_study_export_folder.mockRejectedValueOnce(new Error("原文件夹已移走"));
+  await act(async () => nativeLink()!.click());
+  expect(document.body.textContent).toContain("未能打开所在文件夹：原文件夹已移走");
+  await act(async () => nativeLink()!.click());
+  expect(native.open_study_export_folder).toHaveBeenLastCalledWith("receipt-" + spec.request_id);
+  expect(native.get_study_export_directory).not.toHaveBeenCalled();
+});
+
+it("waits for a confirmed native cancellation, not merely a rejection or a cancel click", async () => {
+  const native = exportBridge(), saving = deferred<{ path: string; receipt: string }>(), stopping = deferred<{ cancelled: boolean }>();
+  native.save_study_export.mockReturnValueOnce(saving.promise);
+  native.cancel_study_export.mockReturnValueOnce(stopping.promise);
+  connectExportBridge(native);
+  await mount(<StudyShareExportMenuItem video={completeVideo} />);
+  await click("导出分享包");
+  await act(async () => { button("取消本次导出").click(); button("取消本次导出").click(); });
+  const id = native.save_study_export.mock.calls[0][0].request_id;
+  expect(native.cancel_study_export.mock.calls).toEqual([[id]]);
+  await act(async () => saving.reject(new Error("interrupted")));
+  expect(document.body.textContent).not.toContain("已取消本次导出");
+  expect(nativeLink()).toBeNull();
+  await act(async () => stopping.resolve({ cancelled: true }));
+  expect(document.body.textContent).toContain("已取消本次导出");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+});
+
+it("still requires omission consent natively, and never starts a fallback download or opens a failed save", async () => {
+  const native = exportBridge(); connectExportBridge(native);
+  vi.mocked(api.previewStudyShareExport).mockResolvedValue({ ...exportPlan, question_count: 1, requires_consent: true });
+  native.save_study_export.mockRejectedValueOnce(new Error("该目录无法写入"));
+  await mount(<StudyShareExportMenuItem video={completeVideo} />);
+  await click("导出分享包");
+  expect(native.save_study_export).not.toHaveBeenCalled();
+  await click("确认只导出字幕和普通考点，不含 1 个题目条目");
+  expect(native.save_study_export.mock.calls[0][0]).toMatchObject({ allow_omitting_questions: true, snapshot_id: exportPlan.snapshot_id });
+  expect(document.body.textContent).toContain("该目录无法写入");
+  expect(document.body.textContent).not.toContain("已保存学习包");
+  expect(nativeLink()).toBeNull();
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+});
+
+it("handles partial or disconnected shells without silently using browser downloads", async () => {
+  const native = exportBridge(), partial = { ...native, save_study_export: undefined };
+  connectExportBridge(partial);
+  await mount(<StudyShareExportMenuItem video={completeVideo} />);
+  expect(button("导出分享包").disabled).toBe(true);
+  expect(document.body.textContent).toContain("当前桌面版本不支持");
+  Object.assign(partial, { save_study_export: native.save_study_export });
+  await act(async () => window.dispatchEvent(new Event("pywebviewready")));
+  expect(button("导出分享包").disabled).toBe(false);
+  const preflight = deferred<StudyShareExportPlan>();
+  vi.mocked(api.previewStudyShareExport).mockReturnValueOnce(preflight.promise);
+  await click("导出分享包");
+  delete window.pywebview; // Removed without a ready event while preflight is running.
+  await act(async () => preflight.resolve(exportPlan));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("连接已断开");
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+  expect(native.save_study_export).not.toHaveBeenCalled();
 });

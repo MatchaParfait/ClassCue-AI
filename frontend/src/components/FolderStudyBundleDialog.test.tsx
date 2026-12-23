@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/studyBundles";
 import type { Entry } from "../api/studyBundles";
+import { connectExportBridge, deferred, exportBridge } from "../test/studyExportBridge";
 import FolderStudyBundleDialog from "./FolderStudyBundleDialog";
 
 vi.mock("../api/studyBundles");
@@ -28,7 +29,7 @@ beforeEach(async () => {
       returnFocus={null} onClose={close} />
   </MemoryRouter></QueryClientProvider>));
 });
-afterEach(() => { act(() => root.unmount()); client.clear(); host.remove(); });
+afterEach(() => { act(() => root.unmount()); client.clear(); host.remove(); delete window.pywebview; });
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === name)!;
 const click = async (name: string) => { await act(async () => button(name).click()); };
 async function pick(selected = file) {
@@ -189,4 +190,92 @@ it("also requests the server stop when the dialog closes during receiver verific
   const [, , signal, id] = vi.mocked(api.previewImport).mock.calls[0];
   expect(api.cancelScan).toHaveBeenCalledWith(scope,id); expect(signal.aborted).toBe(true);
   expect(close).toHaveBeenCalledTimes(1); expect(api.applyEntry).not.toHaveBeenCalled();
+});
+
+const folderPlan = { ...scope, plan_hash: "p".repeat(64), entries: [
+  { ...ready(1), status: "available" as const }, { ...ready(2), status: "omitted" as const, reason: "有题目" }] };
+
+it("saves the consented folder once; a late cancel keeps the actual receipt rather than reporting cancellation", async () => {
+  const native = exportBridge(), saving = deferred<{ path: string; receipt: string }>(), stop = deferred<{ cancelled: boolean }>();
+  native.save_study_export.mockReturnValueOnce(saving.promise);
+  native.cancel_study_export.mockReturnValueOnce(stop.promise);
+  await act(async () => connectExportBridge(native));
+  vi.mocked(api.previewExport).mockResolvedValue(folderPlan);
+  await click("预检导出");
+  expect(button("保存学习包").disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+  await act(async () => { button("保存学习包").click(); button("保存学习包").click(); });
+  const spec = native.save_study_export.mock.calls[0][0], previewId = vi.mocked(api.previewExport).mock.calls[0][2];
+  expect(native.save_study_export).toHaveBeenCalledTimes(1);
+  expect(spec).toEqual({ kind: "folder", ...scope, request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+    filename_stem: "课程夹", plan_hash: folderPlan.plan_hash, allow_partial: true });
+  expect(spec.request_id).not.toBe(previewId);
+  await click("取消本次导出");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(close).not.toHaveBeenCalled();
+  expect(native.cancel_study_export.mock.calls).toEqual([[spec.request_id]]);
+  expect(api.cancelScan).not.toHaveBeenCalled();
+  await act(async () => stop.resolve({ cancelled: false }));
+  expect(document.body.textContent).toContain("正在确认结果");
+  expect(button("保存学习包").disabled).toBe(true);
+  const path = "E:/示例/课程夹 (3).studybundle";
+  await act(async () => saving.resolve({ path, receipt: "receipt-final" }));
+  const link = document.querySelector<HTMLButtonElement>('button[aria-label^="打开导出位置："]')!;
+  expect(link.textContent?.trim()).toBe(path);
+  await act(async () => link.click());
+  expect(native.open_study_export_folder.mock.calls).toEqual([["receipt-final"]]);
+  expect(api.downloadExport).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("已取消本次导出");
+});
+
+it("shows an error, never a success link, if a desktop bundle save fails or returns no receipt", async () => {
+  const native = exportBridge();
+  native.save_study_export.mockRejectedValueOnce(new Error("空间不足")).mockResolvedValueOnce({path:"D:/示例/包.studybundle",receipt:""});
+  await act(async () => connectExportBridge(native));
+  vi.mocked(api.previewExport).mockResolvedValue({ ...folderPlan, entries: [folderPlan.entries[0]] });
+  await click("预检导出"); await click("保存学习包");
+  expect(document.body.textContent).toContain("空间不足");
+  expect(button("保存学习包").disabled).toBe(true);
+  await click("预检导出"); await click("保存学习包");
+  expect(document.body.textContent).toContain("没有收到完整的保存结果");
+  expect(document.querySelector('[aria-label^="打开导出位置："]')).toBeNull();
+  expect(api.downloadExport).not.toHaveBeenCalled();
+});
+
+it("aborts a browser download by its own scan ID and issues no desktop receipt", async () => {
+  vi.mocked(api.previewExport).mockResolvedValue({ ...folderPlan, entries: [folderPlan.entries[0]] });
+  vi.mocked(api.downloadExport).mockImplementationOnce((_p,_a,_n,signal) => new Promise((_ok,fail) =>
+    signal.addEventListener("abort", () => fail(new Error("aborted")))));
+  vi.mocked(api.cancelScan).mockResolvedValue({ stopping: true });
+  await click("预检导出"); await click("下载学习包"); await click("取消本次导出");
+  const [, , , signal, id] = vi.mocked(api.downloadExport).mock.calls[0];
+  expect(signal.aborted).toBe(true);
+  expect(vi.mocked(api.cancelScan).mock.calls).toEqual([[scope, id]]);
+  expect(document.body.textContent).toContain("已取消本次导出");
+  expect(document.body.textContent).not.toContain("已向浏览器请求下载");
+  expect(document.querySelector('[aria-label^="打开导出位置："]')).toBeNull();
+});
+
+it("repeated browser exports request two downloads with the same suggested name, never an invented numbered path", async () => {
+  const original = await vi.importActual<typeof api>("../api/studyBundles");
+  vi.mocked(api.downloadExport).mockImplementation(original.downloadExport);
+  vi.mocked(api.previewExport).mockResolvedValue({ ...folderPlan, entries: [folderPlan.entries[0]] });
+  const blob = new Blob(["sample package"]), names: string[] = [];
+  const makeUrl = vi.fn(() => "blob:fixture");
+  const fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => blob });
+  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = makeUrl; static revokeObjectURL = vi.fn(); });
+  const anchor = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download);
+  });
+  try {
+    await click("预检导出"); await click("下载学习包"); await click("下载学习包");
+    expect(names).toEqual(["课程夹.studybundle", "课程夹.studybundle"]);
+    expect(makeUrl.mock.calls).toEqual([[blob], [blob]]);
+    const ids = fetch.mock.calls.map(([, init]) => JSON.parse(init.body).scan_id);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(document.body.textContent).toContain("保存位置由浏览器决定");
+    expect(document.body.textContent).not.toContain("已保存学习包");
+    expect(document.querySelector('[aria-label^="打开导出位置："]')).toBeNull();
+  } finally { anchor.mockRestore(); vi.unstubAllGlobals(); }
 });
