@@ -608,8 +608,9 @@ def test_real_external_uninstall(tmp_path, external_bundle, channel, action, cap
                 buttons = [label for _,label,kind in items if "BUTTON" in kind.upper()]
                 warning = next(label for _,label,_ in items if "库内视频可能是唯一一份" in label)
                 with capsys.disabled():
-                    print(f"ClassCue {channel} native dialog: buttons={buttons!r}; default_id={default_id}; "
-                          + warning.replace(str(root), "<test install>").replace("\n", " "))
+                    evidence = {"buttons": buttons, "default_id": default_id,
+                                "warning": warning.replace(str(root), "<test install>")}
+                    print(f"ClassCue {channel} native dialog: " + json.dumps(evidence, ensure_ascii=True))
             assert course.exists() and library.exists() and owned.exists()
             if action in {"no", "cancel", "close"}:
                 owner=control.owner_process(hwnd)
