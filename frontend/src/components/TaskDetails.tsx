@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Ban, CheckCircle2, Clock3, LoaderCircle, PauseCircle, RotateCcw, Settings2 } from "lucide-react";
 import { cancelJob, resumeJob, retryBatch } from "../api/client";
-import { isRetiredSearchJob, isTaskTerminal, taskLabel, taskTypeLabel } from "../hooks/useTaskStatus";
+import { batchMayImportVideos, isRetiredSearchJob, isTaskTerminal, taskLabel, taskTypeLabel } from "../hooks/useTaskStatus";
+import { DESKTOP_VIDEO_IMPORT_HINT, useCanImportLocalVideo } from "../hooks/useDesktopAPI";
 import { FireRedResourceStatus } from "./FireRedResourceStatus";
 import type { Job } from "../types";
 import { hasActivePreparation, ModelPreparationProgress } from "./ModelPreparationProgress";
@@ -14,8 +15,11 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
   onJob: (id: string | number) => void;
 }) {
   const client = useQueryClient();
+  const canImportLocal = useCanImportLocalVideo();
   const command = useMutation({
     mutationFn: async (action: "stop" | "resume" | "retry") => {
+      if (!canImportLocal && action !== "stop" && job?.job_type === "batch_video_process"
+          && batchMayImportVideos(job, action)) throw new Error(DESKTOP_VIDEO_IMPORT_HINT);
       const id = job!.job_id ?? job!.id;
       const confirmation = job!.retranscription_warning?.confirmation;
       if (confirmation && action === "retry") return retryBatch(id, confirmation);
@@ -32,7 +36,8 @@ export function TaskDetails({ job, loading, error, onRetryLoad, onOpen, onSettin
       void client.invalidateQueries({ queryKey: ["videos"] });
       void client.invalidateQueries({ queryKey: ["library"] });
     },
-    onError: () => {
+    onError: (reason) => {
+      if (reason.message === DESKTOP_VIDEO_IMPORT_HINT) return;
       void client.invalidateQueries({ queryKey: ["jobs", job?.job_id ?? job?.id] });
       void client.invalidateQueries({ queryKey: ["recent-jobs"] });
     },

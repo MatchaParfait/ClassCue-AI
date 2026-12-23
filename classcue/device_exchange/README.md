@@ -9,7 +9,8 @@
 | [transfers.py](transfers.py) | 配对、发送和续传。 |
 | [study_sync_tasks.py](study_sync_tasks.py) | USB 学习状态同步任务。 |
 | [study_sync.py](study_sync.py) | 变更合并、冲突及同步基线。 |
-| [share.py](share.py) | 学习记录交换包。 |
+| [share.py](share.py) | 读取、校验与写入 v1 学习记录交换包。 |
+| [single_share.py](single_share.py) | 桌面单视频导出预检与题目遗漏确认。 |
 | [wpd.py](wpd.py) | Windows USB 传输适配。 |
 | [wpd_worker.py](wpd_worker.py) | 独立 Windows 设备工作进程。 |
 

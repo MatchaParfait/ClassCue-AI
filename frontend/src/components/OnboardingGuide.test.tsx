@@ -107,7 +107,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => { root.unmount(); client.clear(); router?.dispose(); });
-  host.remove(); vi.restoreAllMocks();
+  host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 async function settle(check: () => void) {
   let failure: unknown;
@@ -191,11 +191,12 @@ it("can be dismissed before setup is complete and reopened explicitly later", as
 });
 
 it.each([true, false])("confirms existing storage with delete_source_after_import=%s without requiring or changing that choice", async deleteSource => {
+  vi.stubGlobal("pywebview", { api: { describe: vi.fn(), respond: vi.fn(), retry: vi.fn(), set_hotkey: vi.fn(), set_close_behavior: vi.fn() } });
   vi.mocked(api.getStorageDirectories).mockResolvedValue({ ...directories, delete_source_after_import: deleteSource });
   await mount(undefined, "/settings");
   await settle(() => expect(button("继续", tip()!).disabled).toBe(false));
-  expect(tip()?.textContent).not.toContain("删除原文件");
-  expect(tip()?.textContent).not.toContain("保留原文件");
+  expect(tip()?.textContent?.includes("校验入库后会删除原文件")).toBe(deleteSource);
+  expect(tip()?.textContent?.includes("改选「复制到视频库」")).toBe(deleteSource);
   expect(api.saveStorageDirectories).not.toHaveBeenCalled();
   await click("继续", tip()!);
   await settle(() => expect(title()).toBe("准备字幕模型"));

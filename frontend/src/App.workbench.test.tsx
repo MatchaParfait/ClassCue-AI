@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Link, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
+import * as desktop from "./hooks/useDesktopAPI";
 import * as api from "./api/client";
 import type { Video } from "./types";
 
@@ -60,6 +61,7 @@ const readyModel = { id: "model", name: "Model", engine: "whisper", downloaded: 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  vi.spyOn(desktop, "useCanImportLocalVideo").mockReturnValue(true);
   materialFeature.enabled = false;
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -103,6 +105,23 @@ function type(element: HTMLInputElement, value: string) {
     element.dispatchEvent(new Event("input", { bubbles: true })); });
 }
 async function back() { await act(async () => { window.history.back(); await new Promise((resolve) => setTimeout(resolve, 20)); }); }
+
+it("shows the desktop handoff for both browser import buttons and the empty-library action without navigation", async () => {
+  vi.spyOn(desktop, "useCanImportLocalVideo").mockReturnValue(false);
+  localStorage.setItem('classroom-onboarding:v1:D:\\Course', JSON.stringify({ dismissed: true }));
+  videos.splice(0);
+  vi.mocked(api.getLibrary).mockResolvedValue({ folder: null, parent_id: null, sort: "manual", order: "asc", items: [] });
+  await mount("/");
+  await settle(() => expect(container.querySelector(".empty-library")).not.toBeNull());
+  const importButtons = [...container.querySelectorAll(".library-heading-actions button, .empty-library button")];
+  expect(importButtons.map(button => button.textContent)).toEqual(["导入视频", "导入文件夹", "导入视频"]);
+  for (const entry of importButtons) {
+    click(entry);
+    expect(container.querySelector(".library-operation-error")?.textContent).toContain("请在 ClassCue-AI 桌面应用中导入视频");
+    expect(window.location.pathname).toBe("/");
+    click(container.querySelector('[aria-label="关闭错误提示"]')!);
+  }
+});
 
 it("shows both import links directly and opens complete pages", async () => {
   await mount();

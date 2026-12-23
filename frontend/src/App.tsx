@@ -4,7 +4,7 @@ import { useDragTextHints } from "./libraryPreferences";
 import { useModalFocus } from "./hooks/useModalFocus";
 import { useStartupLibraryView } from "./hooks/useStartupLibraryView";
 import { useLibraryPointerDrag } from "./hooks/useLibraryPointerDrag";
-import type { StartupLibraryView } from "./hooks/useDesktopAPI";
+import { DESKTOP_VIDEO_IMPORT_HINT, useCanImportLocalVideo, type StartupLibraryView } from "./hooks/useDesktopAPI";
 import { releaseStartupCover } from "./startupTransition";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Announcements, UpdateNotice } from "./components/Announcements";
@@ -65,6 +65,7 @@ import { RecallSelectionScope, RecallSelectionSync, useRecallSelection } from ".
 import { WorkbenchPanel } from "./components/WorkbenchPanel";
 import { ToolbarMenu } from "./components/ToolbarMenu";
 import { VideoMoveMenu } from "./components/VideoMoveMenu";
+import { FolderStudyBundleButton } from "./components/FolderStudyBundleButton";
 import { StudyShareExportMenuItem, StudyShareImportButton } from "./components/StudyShareControls";
 import { DeviceTransferButton, DeviceTransferSendMenuItem } from "./components/DeviceTransferControls";
 import { openDeviceTransfer } from "./api/deviceTransfers";
@@ -350,6 +351,7 @@ interface LibraryPageProps {
 
 function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, startupView, onStartupRestored, routeFolderId, onOpenPanel, onJob, processingBlocked, processingQueued, fileChangeJobs }: LibraryPageProps) {
   const showDragTextHints = useDragTextHints();
+  const desktopImport = useCanImportLocalVideo();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const navigationKey = `classroom-library-navigation:${scope}`;
@@ -1394,7 +1396,7 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
             {libraryId && <button type="button" role="menuitem" onClick={() => {
               setBookmarkScope({ title: video.display_name, videoId: video.id, positionMs: null, create: true });
             }}><BookmarkPlus size={15} />添加复习提醒</button>}
-            <StudyShareExportMenuItem video={video} blockReason={renameBlockReason} />
+            <StudyShareExportMenuItem key={`${scope}:${video.id}`} video={video} libraryId={libraryId} blockReason={renameBlockReason} />
             <DeviceTransferSendMenuItem selection={{ title: video.display_name || video.filename, videoIds: [video.id] }} disabled={Boolean(renameBlockReason) || !libraryId} />
             <VideoMoveMenu currentFolder={parseFolderId(libraryState.assignments[String(video.id)] ?? null)}
               onMove={(id) => void moveVideo(video.id, id === null ? "" : `folder-${id}`)} />
@@ -1440,8 +1442,13 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           <div className="library-heading-copy"><p className="character-tagline">收藏课程，温习重点。</p><h1 tabIndex={-1}>视频库</h1><span className="library-total">{videoList.length} 个视频 · {visibleFolders.length} 个文件夹</span></div>
           <div className="library-heading-actions">
             {MATERIALS_ENABLED && <Link className="secondary-button" to="/materials"><BookOpen size={17} />复习资料</Link>}
-            <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
-            <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
+            {desktopImport ? <>
+              <Link className="primary-button" to="/process"><FileVideo size={17} />导入视频</Link>
+              <Link className="secondary-button" to="/batch-process"><FolderOpen size={17} />导入文件夹</Link>
+            </> : <>
+              <button className="primary-button" type="button" onClick={() => setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><FileVideo size={17} />导入视频</button>
+              <button className="secondary-button" type="button" onClick={() => setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><FolderOpen size={17} />导入文件夹</button>
+            </>}
           </div>
           <HomeMascot visible={active} interactive={!suspended && !folderId && !renamingFolder && !isCreatingFolder && draggedKey === null} />
         </div>
@@ -1496,8 +1503,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           <div className="empty-library">
             <FolderOpen size={24} />
             <strong>{videoList.length === 0 ? "视频库还没有视频" : "视频已收纳到文件夹"}</strong>
-            {videoList.length === 0 && <p className="empty-library-import-hint">可以把视频文件直接拖入视频库，也可以选择下方的导入按钮。</p>}
-            <button className="secondary-button" onClick={() => onOpenPanel("/process")}><Upload size={16} />导入视频</button>
+            {videoList.length === 0 && <p className="empty-library-import-hint">{desktopImport
+              ? "可以把视频文件直接拖入视频库，也可以选择下方的导入按钮。" : "在桌面应用中导入后，即可在这里复习。"}</p>}
+            <button className="secondary-button" onClick={() => desktopImport ? onOpenPanel("/process") : setOperationError({ text: DESKTOP_VIDEO_IMPORT_HINT })}><Upload size={16} />导入视频</button>
           </div>
         )}
         {libraryReady && rootVideos.length > 0 && (
@@ -1514,7 +1522,9 @@ function LibraryPage({ active, suspended, scope, libraryId, workspaceSettled, st
           breadcrumbs={folderBreadcrumbs}
           onNavigate={(id) => { clearDragState(); if (id) setFolderId(id); else closeFolder(); }}
           onCreateFolder={() => { setCreateError(null); setIsCreatingFolder(true); }}
-          toolbarActions={<>{libraryHistoryControls}{libraryId && <button type="button" className="icon-button" title="本文件夹书签" aria-label="本文件夹书签" aria-haspopup="dialog"
+          toolbarActions={<>{libraryHistoryControls}{libraryId && activeFolder && parseFolderId(folderId) != null &&
+            <FolderStudyBundleButton key={`${libraryId}:${folderId}`} libraryId={libraryId}
+              folderId={parseFolderId(folderId)!} folderName={activeFolder.name} />}{libraryId && <button type="button" className="icon-button" title="本文件夹书签" aria-label="本文件夹书签" aria-haspopup="dialog"
             onClick={() => setBookmarkScope({ title: activeFolder?.name ?? "文件夹", folderId: parseFolderId(folderId) ?? undefined })}><Bookmark size={16} /></button>}</>}
           outsideDropLabel={activeFolder?.parentId ? "移至上一级文件夹" : "移至一级目录"}
           sortMode={folderSortMode} onSortChange={setFolderSortMode} onClose={closeFolder}

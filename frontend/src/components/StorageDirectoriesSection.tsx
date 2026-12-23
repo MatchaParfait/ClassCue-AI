@@ -1,7 +1,8 @@
 import { useUnsavedDraft } from "./UnsavedChanges";
+import { VideoLibraryLocation } from "./VideoLibraryLocation";
 import { CharacterEye } from "./CharacterAccent";
 import { AlertCircle, FolderOpen, HardDrive, LoaderCircle, RefreshCw, RotateCcw, Save } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createPicker, getJobStatus, getStorageDirectories, pollPicker, previewStorageMigration, saveStorageDirectories, startStorageMigration } from "../api/client";
 import type { StorageDirectories, StorageDirectoryValues, StorageMigrationPlan } from "../types";
@@ -35,7 +36,11 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
   const [plan, setPlan] = useState<StorageMigrationPlan | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const notified = useRef<string | number | null>(null);
-  const activeId = jobId ?? (data?.migration_job && ["queued", "running"].includes(data.migration_job.status) ? String(data.migration_job.id) : null);
+  const serverActive = data?.migration_job && ["queued", "running"].includes(data.migration_job.status) ? String(data.migration_job.id) : null;
+  const activeId = serverActive ?? jobId;
+  useEffect(() => {
+    if (serverActive && jobId && serverActive !== jobId) setJobId(null);
+  }, [serverActive, jobId]);
   const progress = useQuery({
     queryKey: ["storage-migration", activeId], queryFn: () => getJobStatus(activeId!),
     enabled: Boolean(activeId),
@@ -45,17 +50,29 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
   const job = progress.data ?? data?.migration_job;
   const showMigrationProgress = job && (job.status !== "completed" || String(job.id) === activeId);
   const migrating = Boolean(activeId && (!progress.data || ["queued", "running"].includes(progress.data.status)));
+  const completedId = activeId && String(job?.id) === activeId && job?.status === "completed" ? activeId : null;
+  const currentCompletion = useRef(completedId);
+  currentCompletion.current = completedId;
+  const [confirmedCompletion, setConfirmedCompletion] = useState<string | null>(null);
+  const [refreshFailure, setRefreshFailure] = useState<string | null>(null);
+  const refreshLocation = useCallback((id: string) => {
+    setRefreshFailure(null);
+    void getStorageDirectories().then((value) => {
+      if (currentCompletion.current !== id) return;
+      setDraft(null); setMediaRootDraft(null); setPlan(null); onSuccess(value);
+      setConfirmedCompletion(id);
+    }).catch((error) => {
+      if (currentCompletion.current !== id) return;
+      setRefreshFailure(id); onError(error);
+    });
+  }, [onSuccess, onError]);
   useEffect(() => {
     if (!activeId || !job || String(job.id) !== activeId || notified.current === job.id || ["queued", "running"].includes(job.status)) return;
     notified.current = job.id;
-    if (job.status === "completed") {
-      void getStorageDirectories().then((value) => {
-        setDraft(null); setMediaRootDraft(null); setPlan(null); onSuccess(value);
-      }).catch(onError);
-    } else if (activeId) {
-      onError(new Error(job.error_message || job.message || "迁移未完成，原文件保留"));
-    }
-  }, [job, activeId, onSuccess, onError]);
+    if (job.status === "completed") refreshLocation(activeId);
+    else onError(new Error(job.error_message || job.message || "迁移未完成，原文件保留"));
+  }, [job, activeId, refreshLocation, onError]);
+  const pendingLocation = completedId !== null && confirmedCompletion !== completedId;
   const save = useMutation({
     mutationFn: (values: StorageDirectoryValues & { library_id: string }) => saveStorageDirectories(values),
     onSuccess: (value) => { setDraft(null); setMediaRootDraft(null); clearUnsaved(); onSuccess(value); },
@@ -72,6 +89,7 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
     onError: (error) => { setPlan(null); onError(error); },
   });
   const form = draft ?? data;
+  const moveOnImport = form?.delete_source_after_import ?? true;
   const savedMediaRoot = data?.media_storage_root ?? (data && parentPath(data.video_library_dir) === parentPath(data.audio_cache_dir)
     ? parentPath(data.video_library_dir) : "");
   const mediaRoot = mediaRootDraft ?? savedMediaRoot;
@@ -80,7 +98,7 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
   const pathsChanged = Boolean(mediaChanged || data && form && DIRECTORY_FIELDS.some(({ key }) => form[key].trim() !== data[key]));
   const changed = Boolean(data && form && (
     mediaChanged || DIRECTORY_FIELDS.some(({ key }) => form[key].trim() !== data[key]) ||
-    (form.delete_source_after_import ?? false) !== (data.delete_source_after_import ?? false)
+    moveOnImport !== (data.delete_source_after_import ?? true)
   ));
   const valid = Boolean(form && DIRECTORY_FIELDS.every(({ key }) => form[key].trim())
     && (mediaRootDraft === null || mediaRoot.trim()));
@@ -88,14 +106,14 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
     if (!form) return;
     setPlan(null);
     if (key === "media_storage_root") { setMediaRootDraft(String(value)); return; }
-    setDraft({ asr_storage_root: form.asr_storage_root, audio_cache_dir: form.audio_cache_dir, log_dir: form.log_dir, video_library_dir: form.video_library_dir, delete_source_after_import: form.delete_source_after_import ?? false, [key]: value });
+    setDraft({ asr_storage_root: form.asr_storage_root, audio_cache_dir: form.audio_cache_dir, log_dir: form.log_dir, video_library_dir: form.video_library_dir, delete_source_after_import: form.delete_source_after_import, [key]: value });
   };
   const values = () => ({
     asr_storage_root: form!.asr_storage_root.trim(), log_dir: form!.log_dir.trim(),
     ...(mediaRootDraft !== null ? { media_storage_root: mediaRoot.trim() } : {
       audio_cache_dir: data!.audio_cache_dir, video_library_dir: data!.video_library_dir,
     }),
-    delete_source_after_import: form!.delete_source_after_import ?? false, library_id: data!.library_id,
+    delete_source_after_import: form!.delete_source_after_import, library_id: data!.library_id,
   });
   const clearUnsaved = useUnsavedDraft({ label: "存储与导入", dirty: changed && !migrating,
     busy: save.isPending || preview.isPending || start.isPending || Boolean(pickerKey),
@@ -135,22 +153,36 @@ export function StorageDirectoriesSection({ data, isLoading, isError, onRetry, o
       {isError && <div className="settings-error" role="alert"><AlertCircle size={18} /><span>存储目录读取失败</span><button className="icon-button" type="button" aria-label="重新读取存储目录" title="重新读取存储目录" onClick={onRetry}><RefreshCw size={16} /></button></div>}
       {!isLoading && !isError && data && form && (
         <>
-          <fieldset className="storage-directory-fields" disabled={busy}>
-            <fieldset className="storage-import-mode settings-choice-selector" aria-label="本机视频导入方式">
+          <div className="storage-import-group"><div className="storage-import-layout">
+            <fieldset className="storage-import-mode settings-choice-selector" aria-label="本机视频导入方式" disabled={busy}>
               <legend>本机视频导入方式</legend>
               <div className="storage-import-options settings-choice-options">
                 <label>
-                  <input type="radio" name={importModeName} value="copy" checked={!(form.delete_source_after_import ?? false)}
+                  <input type="radio" name={importModeName} value="copy" checked={!moveOnImport}
                     onChange={() => update("delete_source_after_import", false)} />
-                  <span><strong>复制到视频库</strong><small>保留原文件</small></span>
+                  <span>
+                    <strong>复制到视频库</strong>
+                    <small>保留原文件</small>
+                    <small>首次导入新视频会产生双倍存储占用，不建议。</small>
+                  </span>
                 </label>
                 <label>
-                  <input type="radio" name={importModeName} value="move" checked={form.delete_source_after_import ?? false}
+                  <input type="radio" name={importModeName} value="move" checked={moveOnImport}
                     onChange={() => update("delete_source_after_import", true)} />
-                  <span><strong>移动到视频库</strong><small>校验成功后删除原文件</small></span>
+                  <span>
+                    <strong>移动到视频库</strong>
+                    <small>校验成功后删除原文件</small>
+                    <small>推荐。视频存入当前设置的视频库，默认在项目数据目录的 videos 文件夹中。</small>
+                  </span>
                 </label>
               </div>
             </fieldset>
+            <VideoLibraryLocation path={data.video_library_dir} libraryId={data.library_id} move={data.delete_source_after_import ?? true}
+              migrating={migrating || ["pending", "copying", "committed"].includes(data.application_data?.migration?.status ?? "")}
+              refreshing={pendingLocation} retry={pendingLocation && refreshFailure === completedId ? () => refreshLocation(completedId!) : undefined}
+              onReload={onRetry} onError={onError} />
+          </div></div>
+          <fieldset className="storage-directory-fields" disabled={busy}>
             <div className="storage-directory-row">
               <label className="settings-field grow"><span>{mediaLabel}<small>视频与转写缓存一起迁移</small></span>
                 <output className="storage-directory-path" title={mediaRoot}

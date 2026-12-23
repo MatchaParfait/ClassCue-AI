@@ -1,6 +1,7 @@
 """Isolated sender/receiver fixtures for sharing browser tests and local preview."""
 
 from pathlib import Path
+import os
 import shutil
 import sys
 
@@ -66,6 +67,9 @@ if not sender.list_videos():
 (root / "lesson.studyshare").write_bytes(export_package(sender, sender.list_videos()[0]["id"]))
 
 receiver = VideoStore(root / "receiver.sqlite")
+if not receiver.get_recall_selection()["initialized"]:
+    # Avoid the ordinary first-launch preference write while measuring share operations.
+    receiver.save_recall_selection(["medium_recall"], expected_revision=0)
 if not receiver.list_videos():
     local = root / "本地算法课_尚未处理.mp4"
     shutil.copyfile(source, local)
@@ -84,4 +88,7 @@ api_main.process_video_once = no_processing
 api_main.process_saved_analysis_once = no_processing
 api_main.run_transcription_task = no_processing
 application = api_main.create_app(receiver)
+if dist := os.environ.get("CLASSCUE_TEST_FRONTEND_DIST"):
+    from classcue.desktop.frontend_host import mount_frontend
+    mount_frontend(application, Path(dist).resolve().parents[1])
 uvicorn.run(application, host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")

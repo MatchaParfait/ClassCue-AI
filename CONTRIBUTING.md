@@ -44,6 +44,10 @@ pytest 的 JUnit 报告更新 `tests/ci_shards.py` 中的文件耗时。
 更新后的 `uv.lock`；一键启动器使用该锁定文件和隔离的 `.runtime` 环境。
 不要提交 `.runtime`。
 
+### 按需使用的验证工具
+
+需要为项目建立可重复的实测流程时，手动使用[创建验证流程](.agents/skills/create-verification-skill/SKILL.md)；已有功能地图时，可用[维护验证流程](.agents/skills/maintain-verification-skill/SKILL.md)逐项核验。配套的 Notes 是虚构示例，不是 ClassCue 的实测记录。这两份工具仅供贡献者使用，不随应用发行。
+
 ## 拉取请求
 
 - `main` 是默认开发分支，功能和常规修复的 PR 都提交到 `main`。

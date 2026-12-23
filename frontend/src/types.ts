@@ -228,6 +228,21 @@ export interface LibraryStatus {
   processing?: boolean;
 }
 
+export interface StudyShareExportPlan {
+  library_id: string;
+  video_id: number;
+  subtitle_count: number;
+  marker_count: number;
+  question_count: number; // Non-excluded questions.
+  manual_question_count: number; // Part of question_count.
+  excluded_question_count: number;
+  attached_question_marker_count: number; // Ordinary points with question materials; counted once per point.
+  requires_consent: boolean;
+  can_export: boolean;
+  block_reason: string | null;
+  snapshot_id: string | null;
+}
+
 export interface StudySharePreview {
   package_hash: string;
   library_id: string;

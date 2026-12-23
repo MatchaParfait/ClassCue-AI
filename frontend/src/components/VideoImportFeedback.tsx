@@ -8,17 +8,13 @@ export function VideoImportFeedback({ importer }: { importer: VideoImportView })
     if (canAcknowledge && summary && receipt && !progress && !blocked) acknowledgeDisplayed(receipt);
   }, [canAcknowledge, summary, receipt, progress, blocked, acknowledgeDisplayed]);
   if (!progress && !summary) return null;
-  const stage = !progress ? null
-    : progress.local ? "正在校验入库…"
-      : progress.percent === 100 ? "已上传，正在校验入库…"
-        : progress.percent !== undefined ? `上传 ${progress.percent}%` : "正在连接…";
   return <div className={`library-import-feedback${issues.length ? " has-issues" : ""}`}
     role={issues.length ? "alert" : "status"} aria-live="polite" aria-busy={Boolean(progress) || checking}>
     <div className="library-import-status">
       {progress ? <LoaderCircle className="spin" size={18} /> : issues.length ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
       <div className="library-import-details">
         <strong className="library-import-stage">
-          {progress ? `正在导入 ${progress.current}/${progress.total} · ${stage}` : summary}
+          {progress ? `正在导入 ${progress.current}/${progress.total} · 正在校验入库…` : summary}
         </strong>
         {progress && <span className="library-import-filename">{progress.name}</span>}
       </div>

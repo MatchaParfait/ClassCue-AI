@@ -150,7 +150,12 @@ def prepare_asr_model(model_id: str, progress=None, *, paraformer_device: str | 
         "dolphin": lambda: dolphin_device or selected_dolphin_device(),
         "nano": lambda: nano_device or selected_nano_device(),
     }.get(model.engine, lambda: None)()
-    with model_operation(model.id), download_session(model.id, device=device):
+    from classcue.desktop.install_receipt import record_provisioning
+    from classcue.storage.directories import active_storage_root
+    environments = {"qwen": "qwen-asr", "firered": "firered-asr2", "dolphin": f"dolphin-{device}",
+                    "nano": f"fun-asr-nano-{device}", "paraformer": f"paraformer-{device}"}
+    component = active_storage_root(ROOT) / ".runtime" / environments.get(model.engine, "none")
+    with model_operation(model.id), download_session(model.id, device=device), record_provisioning(ROOT, component):
         stage("checking", f"检查 {model.label} 已有环境与权重", model_id=model.id)
         runtime_progress = (lambda value, message: progress(.25 * value, message)) if progress else None
         weight_progress = (lambda value, message: progress(.25 + .7 * value, message)) if progress else None

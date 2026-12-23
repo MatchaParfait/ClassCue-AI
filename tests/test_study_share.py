@@ -298,3 +298,169 @@ def test_import_receipt_survives_recycle_restore_and_is_cleared_by_retranscripti
     assert not rechecked["already_imported"] and not rechecked["can_import"]
     assert commit(client, content, plan).status_code == 409
     assert target.get_segments(tid)[0].text == "我的新字幕"
+
+
+@pytest.fixture
+def sender_export(shared, monkeypatch):
+    source, sid, *_ = shared
+    for name in ("process_video_once", "process_saved_analysis_once", "run_transcription_task"):
+        monkeypatch.setattr(api_main, name, lambda *a, **kw: pytest.fail("Sharing must not start processing"))
+    application = api_main.create_app(source)
+    try:
+        yield source, sid, TestClient(application), f"/api/videos/{sid}/study-share"
+    finally:
+        application.state.jobs.shutdown(wait=True)
+
+
+def export_request(plan, consent=False):
+    return {"library_id": plan["library_id"], "snapshot_id": plan["snapshot_id"],
+            "allow_omitting_questions": consent}
+
+
+def test_desktop_preflight_matches_old_question_free_export(sender_export):
+    source, sid, client, url = sender_export
+    preview = client.get(url + "/preview")
+    plan = preview.json()
+    assert preview.headers["cache-control"] == "no-store"
+    assert plan["video_id"] == sid and plan["can_export"] and not plan["requires_consent"]
+    assert (plan["subtitle_count"], plan["marker_count"], plan["question_count"]) == (2, 2, 0)
+    assert client.get(url + "/preview").json()["snapshot_id"] == plan["snapshot_id"]
+    legacy = sharing.decode_package(client.get(url).content)
+    new = sharing.decode_package(client.post(url, json=export_request(plan)).content)
+    assert new.model_dump(exclude={"exported_at"}) == legacy.model_dump(exclude={"exported_at"})
+    assert source.list_active_jobs() == []
+
+
+@pytest.mark.parametrize("kind", ["manual_without_run", "analysis", "both", "only_excluded"])
+def test_question_omission_requires_explicit_snapshot_consent_and_roundtrips(shared, sender_export, kind):
+    source, sid, client, url = sender_export
+    _, _, target, tid, recipient, _ = shared
+    manual = int(kind in ("manual_without_run", "both"))
+    auto = int(kind in ("analysis", "both"))
+    if manual:
+        source.create_manual_question(sid, 1100)
+    if auto:
+        source.set_analysis_run(sid, "question_extraction", "completed", 1)
+        source.add_marker(sid, 0, 1500, "题卡专用标题", "不传的解答", "", "题卡定位", .9, "question_extraction")
+    excluded = source.create_manual_question(sid, 2700)["id"]
+    source.set_marker_review_status(excluded, "excluded")
+    # Genuine subtitle text still appears, even when it literally contains a question.
+    with source.connect() as c:
+        c.execute("UPDATE video_transcript_segments SET text='老师：第一题该怎么算？' WHERE video_id=? AND segment_id=1", (sid,))
+    plan = client.get(url + "/preview").json()
+    assert (plan["can_export"], plan["requires_consent"]) == (True, True)
+    assert (plan["question_count"], plan["manual_question_count"], plan["excluded_question_count"]) == (manual + auto, manual, 1)
+    assert (plan["subtitle_count"], plan["marker_count"]) == (2, 2)
+    for params in ({}, export_request(plan, True)):
+        blocked = client.get(url, params=params)
+        assert blocked.status_code == 409 and "预检" in blocked.json()["detail"]
+        assert "content-disposition" not in blocked.headers
+    assert client.post(url, json=export_request(plan)).status_code == 409
+    assert client.post(url, json={**export_request(plan), "allow_omitting_questions": "true"}).status_code == 422
+    assert client.post(url, json={"allow_omitting_questions": True}).status_code == 422
+    with pytest.raises(sharing.ShareError, match="明确确认"):
+        sharing.export_package(source, sid)
+    result = client.post(url, json=export_request(plan, True))
+    assert result.status_code == 200
+    raw = json.loads(result.content)
+    assert set(raw) == {"format", "version", "exported_at", "video", "transcription_model", "subtitles", "markers", "analysis_runs"}
+    assert "老师：第一题该怎么算？" == raw["subtitles"][0]["text"] and len(raw["markers"]) == 2
+    assert not any(x in result.text for x in ("题卡专用标题", "不传的解答", "question_extraction", "MANUAL-question", "snapshot_id"))
+    received = preview(recipient, result.content).json()
+    assert commit(recipient, result.content, received).status_code == 200
+    assert len(target.list_markers(tid)) == 2 and len(target.get_segments(tid)) == 2
+    assert source.list_active_jobs() == target.list_active_jobs() == []
+
+
+@pytest.mark.parametrize("reason", ["question_only", "no_transcript", "unknown_run", "unknown_marker", "unfinished_points"])
+def test_unrepresentable_desktop_source_never_generates_a_file(sender_export, reason):
+    source, sid, client, url = sender_export
+    source.create_manual_question(sid, 100)
+    with source.connect() as c:
+        if reason == "question_only":
+            c.execute("DELETE FROM video_markers WHERE video_id=? AND analysis_mode!='question_extraction'", (sid,))
+            c.execute("DELETE FROM video_analysis_runs WHERE video_id=?", (sid,))
+        elif reason == "no_transcript":
+            c.execute("DELETE FROM video_transcript_segments WHERE video_id=?", (sid,))
+        elif reason == "unknown_run":
+            c.execute("UPDATE video_analysis_runs SET analysis_mode='future_mode' WHERE analysis_mode='low_recall'")
+        elif reason == "unknown_marker":
+            c.execute("UPDATE video_markers SET analysis_mode='future_mode' WHERE analysis_mode='medium_recall'")
+        else:
+            c.execute("UPDATE video_analysis_runs SET status='failed' WHERE analysis_mode='medium_recall'")
+    if reason == "question_only":
+        source.set_analysis_run(sid, "question_extraction", "completed", 1)
+    plan = client.get(url + "/preview").json()
+    assert not plan["can_export"] and plan["snapshot_id"] is None and plan["question_count"] == 1
+    expected = {"question_only": "没有已完成的普通召回", "no_transcript": "没有字幕",
+                "unknown_run": "未知分析模式", "unknown_marker": "未知分析模式", "unfinished_points": "缺少已完成召回"}[reason]
+    assert expected in plan["block_reason"] and expected in client.get(url).json()["detail"]
+    assert client.post(url, json={**export_request(plan, True), "snapshot_id": "a"*64}).status_code == 409
+    if reason == "question_only":
+        # This desktop guard does not change the behavior of the separate, existing USB v1 path.
+        assert sharing.decode_package(sharing.export_package(source, sid, transfer=True)).analysis_runs[0].analysis_mode == "medium_recall"
+
+
+def test_completed_real_zero_point_scheme_is_not_synthesized(sender_export):
+    source, sid, client, url = sender_export
+    with source.connect() as c:
+        c.execute("DELETE FROM video_markers WHERE video_id=?", (sid,))
+        c.execute("DELETE FROM video_analysis_runs WHERE video_id=? AND analysis_mode!='low_recall'", (sid,))
+    source.create_manual_question(sid, 50)
+    plan = client.get(url + "/preview").json()
+    assert plan["can_export"] and plan["requires_consent"] and plan["marker_count"] == 0
+    out = sharing.decode_package(client.post(url, json=export_request(plan, True)).content)
+    assert len(out.subtitles) == 2 and not out.markers and [r.analysis_mode for r in out.analysis_runs] == ["low_recall"]
+
+
+@pytest.mark.parametrize("change", ["new_question", "removed_question", "rename_same_count", "material", "evidence", "subtitle", "point", "file"])
+def test_stale_export_consent_is_not_reused(sender_export, change):
+    from pathlib import Path
+    source, sid, client, url = sender_export
+    qid = source.create_manual_question(sid, 2200)["id"]
+    plan = client.get(url + "/preview").json()
+    if change == "new_question":
+        source.create_manual_question(sid, 2250)
+    elif change == "removed_question":
+        source.set_marker_review_status(qid, "excluded")
+    elif change == "rename_same_count":
+        source.rename_manual_question(qid, "数量没变，但题卡标题改了")
+    elif change == "file":
+        Path(source.get_video(sid)["video_path"]).write_bytes(b"other original bytes")
+    else:
+        with source.connect() as c:
+            if change == "material":
+                c.execute("INSERT INTO question_materials(marker_id,payload_json) VALUES(?,?)", (qid, '{"text":"改过的题干"}'))
+            elif change == "evidence":
+                c.execute("INSERT INTO question_visuals VALUES(?,?,?,?)", (qid, sid, "new-choice", '{"binding_mode":"manual"}'))
+            elif change == "subtitle":
+                c.execute("UPDATE video_transcript_segments SET text='更正字幕' WHERE video_id=? AND segment_id=1", (sid,))
+            else:
+                c.execute("UPDATE video_markers SET title='考点已修改' WHERE video_id=? AND analysis_mode='medium_recall'", (sid,))
+    result = client.post(url, json=export_request(plan, True))
+    assert result.status_code == 409 and "content-disposition" not in result.headers
+    assert "重新预检" in result.json()["detail"]
+    if change != "file":
+        fresh = client.get(url + "/preview").json()
+        assert fresh["snapshot_id"] != plan["snapshot_id"]
+        assert client.post(url, json=export_request(fresh, True)).status_code == 200
+
+
+def test_confirmation_belongs_to_library_even_with_same_video_id_file_and_data(sender_export, tmp_path):
+    source, sid, client, url = sender_export
+    source.create_manual_question(sid, 200)
+    plan = client.get(url + "/preview").json()
+    duplicate = VideoStore(tmp_path / "separate-library.sqlite")
+    with source.connect() as src, duplicate.connect() as dest:
+        src.backup(dest)
+    app2 = api_main.create_app(duplicate)
+    try:
+        other = TestClient(app2)
+        other_plan = other.get(url + "/preview").json()
+        assert (other_plan["video_id"], other_plan["question_count"]) == (sid, 1)
+        assert other_plan["snapshot_id"] != plan["snapshot_id"]
+        assert other.get(url + "/preview", params={"library_id": plan["library_id"]}).status_code == 409
+        assert "视频库已切换" in other.post(url, json=export_request(plan, True)).json()["detail"]
+        assert other.post(url, json={**export_request(plan, True), "library_id": other_plan["library_id"]}).status_code == 409
+    finally:
+        app2.state.jobs.shutdown(wait=True)

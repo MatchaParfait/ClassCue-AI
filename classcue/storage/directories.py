@@ -157,15 +157,18 @@ def resolve_media_directories(project_root: Path, data_root: Path, *,
     return None, videos, audio
 
 
+_DEFAULT_DELETE_SOURCE_AFTER_IMPORT = True
+
+
 def delete_source_after_import(project_root: Path, data_root: Path) -> bool:
-    value = read_configuration(project_root).get("delete_source_after_import", False)
+    value = read_configuration(project_root).get("delete_source_after_import", _DEFAULT_DELETE_SOURCE_AFTER_IMPORT)
     if not isinstance(value, bool):
         raise ValueError("视频导入设置必须为布尔值")
     return value
 
 
 def initialize_import_preference(project_root: Path, data_root: Path) -> None:
-    """Use copying unless the user has explicitly saved an import preference."""
+    """Default new local imports to move without changing any stored preference."""
     from filelock import FileLock
 
     configuration = project_root / "data" / "asr_storage.json"
@@ -174,7 +177,7 @@ def initialize_import_preference(project_root: Path, data_root: Path) -> None:
         settings = read_configuration(project_root)
         if "delete_source_after_import" in settings:
             return
-        settings["delete_source_after_import"] = False
+        settings["delete_source_after_import"] = _DEFAULT_DELETE_SOURCE_AFTER_IMPORT
         temporary = None
         try:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=configuration.parent,

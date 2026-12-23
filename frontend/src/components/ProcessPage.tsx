@@ -49,6 +49,8 @@ import { ASR_PREPARATION_MESSAGE, asrModelReadiness, useAsrStatus } from "../hoo
 import { useTaskStatus } from "../hooks/useTaskStatus";
 import { useRecallSelection } from "../hooks/useRecallSelection";
 import { useVideoImport } from "../hooks/useVideoImport";
+import { DESKTOP_VIDEO_IMPORT_HINT, useCanImportLocalVideo } from "../hooks/useDesktopAPI";
+import { LocalImportNotice } from "./LocalImportNotice";
 import { VideoImportFeedback } from "./VideoImportFeedback";
 
 const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"];
@@ -84,7 +86,8 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const importer = useVideoImport(active);
+  const canImportLocal = useCanImportLocalVideo();
+  const importer = useVideoImport(active && canImportLocal);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialVideoId = videoId ?? Number(searchParams.get("videoId") ?? 0);
   const requestedJobId = guided ? null : searchParams.get("jobId");
@@ -163,13 +166,13 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   const ai = useQuery({
     queryKey: ["settings", "ai"],
     queryFn: getAiSettings,
-    enabled: active,
+    enabled: active && (canImportLocal || initialVideoId > 0 || Boolean(registeredVideo)),
     staleTime: 30_000,
   });
   const selection = useQuery({
     queryKey: ["settings", "asr", "selection"],
     queryFn: getAsrSelection,
-    enabled: active && !registeredVideo && initialVideoId <= 0,
+    enabled: active && canImportLocal && !registeredVideo && initialVideoId <= 0,
     staleTime: 30_000,
   });
 
@@ -184,7 +187,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   const picker = useQuery({
     queryKey: ["picker", pickerId],
     queryFn: () => getPicker(pickerId!),
-    enabled: active && pickerId !== null,
+    enabled: active && canImportLocal && pickerId !== null,
     refetchInterval: (query) => {
       const state = query.state.data;
       return state && isPickerTerminal(state) ? false : 500;
@@ -387,6 +390,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   }, [notice, active]);
 
   const chooseFile = async () => {
+    if (!canImportLocal) { setPickerError(DESKTOP_VIDEO_IMPORT_HINT); return; }
     if (pickerBusy) return;
     setOpeningPicker(true);
     setPickerError(null);
@@ -410,6 +414,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
   };
 
   const register = () => {
+    if (!canImportLocal) { setFormError(DESKTOP_VIDEO_IMPORT_HINT); return; }
     setFormError(null);
     if (!videoPath.trim()) {
       setFormError("请输入视频文件路径，或使用本机选择器");
@@ -439,7 +444,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
     });
   };
 
-  if (existingVideo.isLoading) {
+  if (existingVideo.isLoading || (initialVideoId > 0 && existingVideo.data?.value && !registeredVideo && !hydratedExisting.current)) {
     return <div className="loading-screen"><LoaderCircle className="spin" size={24} /><span>正在读取视频信息…</span></div>;
   }
 
@@ -455,6 +460,16 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
       <div className="process-header"><h1>处理视频</h1>{!guided && <Link className="secondary-button" to="/">返回视频库 <ArrowRight size={16} /></Link>}</div>
       <p className="field-error" role="alert"><AlertCircle size={16} />{errorMessage(existingVideo.error)}</p>
       <button className="secondary-button" type="button" onClick={() => void existingVideo.refetch()}><RefreshCw size={16} />重新读取视频</button>
+    </div></main>;
+  }
+
+  if (!canImportLocal && !registeredVideo) {
+    return <main className="process-page has-warm-atmosphere"><WarmAtmosphere active={active} /><div className="process-inner">
+      <div className="process-header"><h1 tabIndex={-1}>导入视频</h1>
+        {!guided && (embedded ? <button className="secondary-button panel-return" onClick={onClose}>返回视频库</button>
+          : <Link className="secondary-button" to="/">返回视频库 <ArrowRight size={16} /></Link>)}
+      </div>
+      <p className="local-import-notice" role="status">{DESKTOP_VIDEO_IMPORT_HINT}</p>
     </div></main>;
   }
 
@@ -480,7 +495,6 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <p className="eyebrow">单视频处理</p>
             <h1 tabIndex={-1}>{registeredVideo ? "处理视频" : "导入视频"}</h1>
             {spacePreference !== "off" && currentJob && !spaceOpen && <button className="text-button" type="button" onClick={() => setSpaceOpen(true)}><Sparkles size={16} />打开字幕空间</button>}
-            {!registeredVideo && <p>视频将保存到视频库，是否保留原文件取决于设置中的“本机视频导入方式”。</p>}
           </div>
           {!guided && (embedded ? <button className="secondary-button panel-return" onClick={onClose}>返回视频库</button>
             : <Link className="secondary-button" to="/"><ArrowRight size={16} /> 返回视频库</Link>)}
@@ -499,6 +513,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             <div><p className="eyebrow">当前视频库</p><h2><CharacterEye heading />视频选择</h2></div>
             <span className="process-section-step">1</span>
           </div>}
+          {!registeredVideo && <p className="local-import-notice"><LocalImportNotice active={active} /></p>}
           {!registeredVideo && <div className="path-picker-row">
             <div className={`video-file-picker${videoPath.trim() ? " has-chosen-file" : ""}`} aria-busy={pickerBusy}>
               <FileVideo className="video-file-picker-icon" size={36} aria-hidden="true" />
@@ -583,7 +598,7 @@ export function ProcessPage({ embedded = false, active = true, onClose, onJob, o
             {!guided && registeredVideo?.status === "review_ready" && <button className="secondary-button" type="button" onClick={() => navigate(`/review/${registeredVideo.id}`)}>打开复习页面 <ArrowRight size={16} /></button>}
             {!guided && registeredVideo?.has_transcript && registeredVideo.status !== "review_ready" && !isProcessing && <button className="secondary-button" type="button" onClick={() => navigate(`/review/${registeredVideo.id}`)}>查看已保存字幕 <ArrowRight size={16} /></button>}
           </div>}
-          {active && !showSpace && <VideoImportFeedback importer={importer} />}
+          {active && canImportLocal && !showSpace && <VideoImportFeedback importer={importer} />}
         </section>
 
         <section hidden={showSpace} className="process-section process-options-section">

@@ -49,12 +49,14 @@ def state(library, operation):
     return response.json()
 
 
-def test_controlled_path_import_defaults_to_copy_and_keeps_queryable_result(library):
+def test_controlled_path_import_defaults_to_move_and_keeps_queryable_result(library):
+    original = library.source.read_bytes()
     operation = reserve(library)
     response = send(library, operation)
     assert response.status_code == 200, response.text
     result = response.json()
-    assert library.source.read_bytes() == Path(result["video"]["video_path"]).read_bytes()
+    assert Path(result["video"]["video_path"]).read_bytes() == original
+    assert not library.source.exists()
     assert state(library, operation)["status"] == "succeeded"
     assert state(library, operation)["result"] == result
     pending = library.client.get("/api/videos/imports").json()
@@ -69,6 +71,19 @@ def test_controlled_path_import_defaults_to_copy_and_keeps_queryable_result(libr
     assert again.status_code == 409
     assert len(library.store.list_videos()) == 1
     assert state(library, operation)["result"] == result
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+def test_invalid_display_name_is_rejected_before_moving_source(library, controlled):
+    operation = reserve(library) if controlled else None
+    response = library.client.post("/api/videos/register", json={
+        "path": str(library.source), "display_name": "   ",
+        **({"operation_id": operation.id} if operation else {}),
+    })
+    assert response.status_code == 422
+    assert library.source.read_bytes() == b"synthetic video"
+    assert not library.store.list_videos()
+    assert not list(library.root.rglob("*.mp4"))
 
 
 def test_cancel_before_copy_prevents_late_request_from_starting(library):
@@ -156,14 +171,15 @@ def test_cancel_waits_for_safe_boundary_and_preserves_only_committed_video(libra
         response = future.result(timeout=15)
     final = state(library, operation)
     assert not list(library.root.rglob("*.part"))
-    assert library.source.is_file()
     assert unrelated.read_bytes() == b"do not remove"
     if phase == "commit":
         assert response.status_code == 200, response.text
         assert final["status"] == "succeeded"
         assert len(library.store.list_videos()) == 1
-        assert Path(final["result"]["video"]["video_path"]).read_bytes() == library.source.read_bytes()
+        assert Path(final["result"]["video"]["video_path"]).read_bytes() == b"synthetic video"
+        assert not library.source.exists()
     else:
+        assert library.source.is_file()
         assert response.status_code == 409, response.text
         assert final["status"] == "cancelled"
         assert final["result"] is None
@@ -278,6 +294,59 @@ def test_partial_upload_cancellation_closes_writer_and_removes_upload_directory(
     assert not library.store.list_videos()
 
 
+@pytest.mark.parametrize("secondary", [False, True])
+@pytest.mark.parametrize("controlled", [False, True])
+def test_browser_video_upload_is_rejected_before_read_staging_or_receipt_change(library, monkeypatch, secondary, controlled):
+    client = library.client
+    target = {}
+    if secondary:
+        target["secondary_for"] = library.store.create_video("primary", "primary.mp4", str(library.source),
+                                                             str(library.source.with_suffix(".wav")), 1000)
+    receipt = None
+    params = {"filename": "camera.mp4", **target}
+    if controlled:
+        reserved = client.post("/api/videos/imports", params=params)
+        reserved.raise_for_status()
+        receipt = reserved.json()
+        params["operation_id"] = receipt["id"]
+    root_existed = library.root.exists()
+
+    def no_staging(*args, **kwargs):
+        pytest.fail("web video uploads must not create a staging directory")
+
+    def unread_body():
+        pytest.fail("web video uploads must be rejected before consuming the request body")
+        yield b"unused"
+
+    monkeypatch.setattr(api_main, "TemporaryDirectory", no_staging)
+    monkeypatch.setattr(api_main, "mkdtemp", no_staging)
+    response = client.post("/api/videos/upload", params=params, content=unread_body(), headers={
+        "Origin": str(client.base_url).rstrip("/"), "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
+    })
+    assert response.status_code == 403
+    assert response.json() == {"detail": "请在 ClassCue-AI 桌面应用中导入视频"}
+    assert library.root.exists() == root_existed
+    assert not list(library.root.glob("classroom-upload-*"))
+    assert len(library.store.list_videos()) == int(secondary)
+    if secondary:
+        assert library.store.get_secondary_view(target["secondary_for"]) is None
+    if receipt is not None:
+        assert client.get(f"/api/videos/imports/{receipt['id']}").json() == receipt
+
+
+@pytest.mark.parametrize("caller", ["origin-header", "node-fetch"])
+def test_programmatic_upload_keeps_the_existing_api(library, caller):
+    client = library.client
+    headers = ({"Origin": str(client.base_url).rstrip("/"), "User-Agent": "ClassCue import client"}
+               if caller == "origin-header" else {"Sec-Fetch-Mode": "cors", "User-Agent": "node"})
+    response = client.post("/api/videos/upload", params={"filename": "archive.mp4"},
+                           headers=headers, content=library.source.read_bytes())
+    assert response.status_code == 200, response.text
+    assert Path(response.json()["video"]["video_path"]).read_bytes() == library.source.read_bytes()
+    assert not response.json()["existed"]
+
+
 def test_lost_upload_response_is_queryable_and_retry_preserves_one_video_and_learning(library, monkeypatch):
     operation = reserve(library)
     handle_request = library.client._transport.handle_request
@@ -362,6 +431,7 @@ def test_post_commit_receipt_error_then_retry_preserves_the_video_and_learning(l
 
 
 def test_missing_file_recovery_preserves_identity_folder_and_learning_results(library):
+    backup = library.source.read_bytes()
     first = send(library, reserve(library)).json()
     video_id = first["video_id"]
     folder_id = library.store.create_folder("synthetic course")
@@ -369,6 +439,8 @@ def test_missing_file_recovery_preserves_identity_folder_and_learning_results(li
     library.store.update_video_display_name(video_id, "saved name")
     library.store.mark_transcribed(video_id, [TranscriptSegment(1, 0, 1000, "synthetic transcript")])
     Path(first["video"]["video_path"]).unlink()
+    assert not library.source.exists()
+    library.source.write_bytes(backup)  # User supplies a fresh source for recovery.
     operation = reserve(library)
     response = send(library, operation)
     assert response.status_code == 200, response.text

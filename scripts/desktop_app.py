@@ -275,6 +275,52 @@ class NativeAPI:
         os.startfile(str(log_directory(PROJECT)))
         return {"ok": True}
 
+    def open_video_library(self):
+        """Explore the running library's effective directory; never take a path from the page."""
+        self._check_origin()
+        lifecycle = self._lifecycle
+        if not lifecycle.ready or lifecycle.starting or lifecycle.exiting:
+            raise RuntimeError("桌面服务尚未就绪，请稍后再打开视频库。")
+        from contextlib import closing
+        import sqlite3
+        from classcue.desktop.runtime import http_json
+        from classcue.storage.directories import validate_directory, video_directory
+
+        services = lifecycle.services
+        try:
+            state = services.status()  # Checks the owned launcher and running library.
+            settings = http_json(f"{services.origin}/api/settings/directories")
+            if not state.get("library_id") or settings["library_id"] != state["library_id"]:
+                raise RuntimeError("视频库身份已变化，请刷新设置后重试。")
+            media_job = settings.get("migration_job") or {}
+            data_move = settings["application_data"].get("migration") or {}
+            if (media_job.get("status") in {"queued", "running"}
+                    or data_move.get("status") in {"pending", "copying", "committed"}):
+                raise RuntimeError("视频库目录正在迁移，请在迁移完成后打开。")
+            path = validate_directory(settings["video_library_dir"])
+            if path != video_directory(services.project, Path(state["data_root"])):
+                raise RuntimeError("视频库目录已变化，请刷新设置后重试。")
+            self._check_origin()
+            if not path.exists():
+                missing = "已登记的视频库文件夹不在原位置。请检查磁盘或恢复文件夹，不会重新创建空目录。"
+                if state.get("video_count") != 0:
+                    raise RuntimeError(missing)
+                # The visible count excludes secondary-only videos. Confirm an
+                # empty registry with a bounded existence check before mkdir.
+                database = Path(state["database_path"])
+                with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                    if db.execute("SELECT 1 FROM videos LIMIT 1").fetchone() is not None:
+                        raise RuntimeError(missing)
+                # Only a genuinely empty library gets its missing leaf created;
+                # never recreate a missing external drive or parent.
+                path.mkdir(exist_ok=True)
+            if not validate_directory(str(path)).is_dir():
+                raise RuntimeError("视频库目录已不可用，请刷新设置后重试。")
+            os.startfile(str(path), "explore")
+        except (KeyError, OSError, ValueError, sqlite3.Error) as exc:
+            raise RuntimeError("无法打开当前视频库，请确认目录可用且有访问权限。") from exc
+        return {"ok": True}
+
     def install_update(self):
         self._check_origin()
         lifecycle = self._lifecycle
@@ -328,6 +374,8 @@ class NativeAPI:
 
 
 def main(action="activate"):
+    if action != "exit" and (PROJECT / ".classcue-uninstall-pending").exists():
+        return 1
     if os.name != "nt":
         raise RuntimeError("当前桌面入口面向 Windows；其他平台请使用网页入口。")
     from classcue.storage.directories import log_directory
@@ -442,9 +490,10 @@ def main(action="activate"):
 
         # Prepare the API while WebView2 itself is initializing, not after its first load.
         background(lifecycle.start, "restart" if action == "restart" else "start")
+        from classcue.desktop.install_receipt import desktop_profile
         webview.start(
             run, gui="edgechromium", private_mode=False,
-            storage_path=str(PROJECT / ".runtime" / "webview"),
+            storage_path=str(desktop_profile(PROJECT)),
             icon=str(PROJECT / "assets" / "desktop.ico"),
         )
         return 0
