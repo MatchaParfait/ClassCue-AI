@@ -674,7 +674,9 @@ def test_publisher_includes_only_tracked_program_files_and_prebuilt_frontend(dis
                    cwd=d.root, check=True, capture_output=True)
     (d.root / "credentials.py").write_text("PRIVATE_UNTRACKED_VALUE")
     write_json(d.root / "data/settings.json", {"private": "USER_DATA"})
-    package = build(d.root, d.directory / "dist")
+    uninstaller = d.directory / "Uninstall.exe"
+    uninstaller.write_bytes(b"MZfixture")
+    package = build(d.root, d.directory / "dist", uninstaller=uninstaller)
     payload = verify_package(d.root, package)
     assert "frontend/dist/index.html" in payload["files"]
     with zipfile.ZipFile(package) as archive:
@@ -695,3 +697,73 @@ def test_successful_api_start_acknowledges_matching_portable_install(distributio
     with TestClient(api_main.create_app(), base_url="http://127.0.0.1:8765") as client:
         assert client.get("/api/health").json()["version"] == VERSION
         assert read_json(d.directory / "transaction.json")["status"] == "completed"
+
+
+def test_uninstaller_zip_is_accepted_by_actual_v033_updater_and_retains_data(distribution, tmp_path):
+    # Use the published implementation unchanged, isolated from current imports.
+    import tarfile
+    import hashlib
+    import sys
+    from scripts.release import UNINSTALL_ARTIFACT
+    legacy = "c39bd54e3400af6d7a3a863097041c4c55a205ac"  # published v0.3.3 commit
+    repo = Path(__file__).resolve().parents[1]
+    material = subprocess.run(["git","archive",legacy,"classcue","pyproject.toml"],cwd=repo,capture_output=True)
+    if material.returncode != 0 and __import__("os").environ.get("GITHUB_ACTIONS") == "true":
+        subprocess.run(["git","fetch","--no-tags","--depth=1","origin",legacy],cwd=repo,check=True,timeout=60)
+        material = subprocess.run(["git","archive",legacy,"classcue","pyproject.toml"],cwd=repo,capture_output=True)
+    if material.returncode != 0:
+        pytest.fail("Missing v0.3.3 archive: git fetch --depth=1 origin " + legacy)
+    source = tmp_path / "legacy-src"
+    with tarfile.open(fileobj=io.BytesIO(material.stdout)) as archive:
+        archive.extractall(source, filter="data")
+    d=distribution
+    known = d.center.package_path(d.payload["release"])
+    with zipfile.ZipFile(known) as archive:
+        program={name:archive.read(name) for name in d.new["files"]}
+    program[UNINSTALL_ARTIFACT]=b"MZ frozen uninstall fixture"
+    for metadata in ("pyproject.toml","uv.lock"):
+        old=d.root/metadata
+        old.write_bytes(old.read_bytes().replace(VERSION.encode(),b"0.3.3"))
+        d.old["files"][metadata]=digest(old)
+    d.old["version"]="0.3.3"
+    write_json(d.root/MARKER,sign(d.old,d.private))
+    d.new["files"]={name:hashlib.sha256(data).hexdigest() for name,data in program.items()}
+    course=d.root/"data/library/only-copy.mp4"
+    course.parent.mkdir(parents=True)
+    course.write_bytes(b"course must not be removed by automatic update")
+    configuration=d.root/"data/settings.json"
+    configuration.write_text("{}",encoding="utf-8")
+    local_model=d.root/"models/private-model.bin"
+    local_model.parent.mkdir()
+    local_model.write_bytes(b"keep")
+    database=course.parent/"project.db"
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE proof(keep)")
+    with zipfile.ZipFile(known,"w") as archive:
+        for name,data in program.items():
+            archive.writestr(name,data)
+        archive.writestr(MARKER,canonical(sign(d.new,d.private)))
+    release=d.payload["release"]
+    release.update(size=known.stat().st_size,sha256=digest(known))
+    known.rename(d.center.package_path(release))
+    plan={"id":uuid4().hex,"release":release,"version":release["version"],"repository":d.cfg["repository"],
+          "feed":sign(d.payload,d.private),"database_path":str(database)}
+    subprocess.run([sys.executable,"-c",'''
+import json
+from pathlib import Path
+import sys
+from classcue.updates.install import stage, apply
+from classcue.updates.security import managed_name
+assert managed_name("scripts/Uninstall.exe") == "scripts/Uninstall.exe"
+try:
+    managed_name("Uninstall.exe")
+except ValueError:
+    pass
+else:
+    raise AssertionError("Legacy gate unexpectedly accepts a root binary")
+root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
+staged, old, new = stage(root, plan)
+apply(root, plan, staged, old, new)
+''',str(d.root),json.dumps(plan)],cwd=source,check=True,timeout=45)
+    assert (d.root/UNINSTALL_ARTIFACT).read_bytes()==program[UNINSTALL_ARTIFACT]
+    assert course.is_file() and configuration.is_file() and database.is_file() and local_model.is_file()
