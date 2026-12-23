@@ -243,6 +243,13 @@ async def _check_video_upload_channel(request: Request) -> None:
         raise HTTPException(status_code=403, detail="请在 ClassCue-AI 桌面应用中导入视频")
 
 
+class SingleShareDownload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    library_id: str = Field(min_length=1, max_length=100)
+    snapshot_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    allow_omitting_questions: bool = False
+
+
 class MarkerPatch(BaseModel):
     """Accept either frontend marker field spelling, and no other fields."""
 
@@ -3913,18 +3920,48 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
             content.extend(chunk)
         return await run_in_threadpool(study_share.decode_package, bytes(content))
 
-    @api.get("/api/videos/{video_id}/study-share")
-    def export_study_share(video_id: int):
+    def single_share_snapshot(video_id: int, expected_library: str | None = None):
+        from classcue.device_exchange.single_share import desktop_snapshot
+        from classcue.question_evidence.captures import QuestionCaptures
+
         with jobs._lock:
-            _video_or_404(provider.get(), video_id)
+            library_id = provider.library_id()
+            if expected_library is not None and expected_library != library_id:
+                raise study_share.ShareError("当前视频库已切换，请重新预检分享范围", 409)
             if reason := share_block_reason(video_id):
                 raise study_share.ShareError(reason, 409)
-            content = study_share.export_package(provider.get(), video_id)
+            current_store = provider.get()
+            with study_share.export_source(current_store, video_id) as (connection, source):
+                return desktop_snapshot(connection, source, library_id,
+                    slide_root=lambda: asr_storage.slide_directory(DIRECTORY_PROJECT_ROOT, provider.data_root()),
+                    capture_resolver=lambda: QuestionCaptures(current_store).path)
+
+    def share_download_response(content: bytes):
         return Response(content, media_type="application/octet-stream", headers={
             "Content-Disposition": "attachment; filename=\"study.studyshare\"; filename*=UTF-8''"
             + quote("课堂学习资料.studyshare"),
             "Cache-Control": "no-store",
         })
+
+    @api.get("/api/videos/{video_id}/study-share/preview")
+    def preview_study_share_export(video_id: int, library_id: str | None = Query(default=None, max_length=100)):
+        plan = single_share_snapshot(video_id, library_id)
+        return JSONResponse(plan.preview(), headers={"Cache-Control": "no-store"})
+
+    @api.get("/api/videos/{video_id}/study-share")
+    def export_study_share(video_id: int):
+        return share_download_response(single_share_snapshot(video_id).download())
+
+    @api.post("/api/videos/{video_id}/study-share")
+    def download_previewed_study_share(video_id: int, payload: SingleShareDownload):
+        try:
+            plan = single_share_snapshot(video_id, payload.library_id)
+            content = plan.download(payload.snapshot_id, allow_omitting_questions=payload.allow_omitting_questions)
+        except study_share.ShareError as exc:
+            if "预检" in str(exc):
+                raise
+            raise study_share.ShareError(f"{exc}。请解决后重新预检", exc.status) from exc
+        return share_download_response(content)
 
     @api.post("/api/study-shares/preview")
     async def preview_study_share(request: Request):
@@ -4694,6 +4731,8 @@ def create_app(store: VideoStore | None = None) -> FastAPI:
     api.include_router(retired_vectors_router(
         DIRECTORY_PROJECT_ROOT, provider, jobs, ensure_file_changes_allowed, updating, recovery_needs_restart,
     ))
+    from api.study_bundles import router as study_bundle_router
+    api.include_router(study_bundle_router(provider, jobs._lock, share_block_reason))
     from api.desktop_links import router as desktop_links_router
     api.include_router(desktop_links_router(DIRECTORY_PROJECT_ROOT, provider, jobs))
     from classcue.desktop.frontend_host import mount_frontend

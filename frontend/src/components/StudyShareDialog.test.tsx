@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 import { StudyShareDialog } from "./StudyShareDialog";
 import { StudyShareExportMenuItem } from "./StudyShareControls";
-import type { StudySharePreview, Video } from "../types";
+import type { StudyShareExportPlan, StudySharePreview, Video } from "../types";
 
 vi.mock("../api/client");
 const plan: StudySharePreview = {
@@ -14,6 +14,11 @@ const plan: StudySharePreview = {
   shared_video_name: "分享课程", duration_ms: 60_000, subtitle_count: 83, marker_count: 12,
   analysis_runs: [{ analysis_mode: "medium_recall", name: "中召回", scheme_revision: 0 }],
   can_import: true, already_imported: false, block_reason: null,
+};
+const exportPlan: StudyShareExportPlan = {
+  library_id: "library-a", video_id: 7, snapshot_id: "b".repeat(64), can_export: true,
+  requires_consent: false, question_count: 0, manual_question_count: 0,
+  excluded_question_count: 0, attached_question_marker_count: 0, subtitle_count: 2, marker_count: 1, block_reason: null,
 };
 let root: Root, container: HTMLDivElement, query: QueryClient;
 const close = vi.fn();
@@ -26,6 +31,7 @@ beforeEach(() => {
   root = createRoot(container);
   query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(api.previewStudyShare).mockResolvedValue(plan);
+  vi.mocked(api.previewStudyShareExport).mockResolvedValue(exportPlan);
   vi.mocked(api.importStudyShare).mockResolvedValue({ video: { id: 7 } as Video });
 });
 afterEach(() => {
@@ -172,4 +178,62 @@ it("disables exporting incomplete or occupied video and allows an error retry", 
   await click("重试导出分享包");
   expect(api.downloadStudyShare).toHaveBeenCalledTimes(2);
   expect(document.body.textContent).toContain("分享包已生成");
+});
+
+
+it("opens no file until the user confirms the exact omission, supports cancellation and requires a new preflight after changes", async () => {
+  const mixed = { ...exportPlan, requires_consent: true, question_count: 2, manual_question_count: 1, excluded_question_count: 1 };
+  vi.mocked(api.previewStudyShareExport).mockResolvedValue(mixed);
+  const video = { id: 7, status: "review_ready" } as Video;
+  await mount(<StudyShareExportMenuItem video={video} libraryId="library-a" />);
+  await click("导出分享包");
+  expect(document.body.textContent).toContain("2 个未排除（手动 1、识别 1），另有 1 个已排除");
+  expect(document.activeElement).toBe(button("取消导出"));
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+  await click("取消导出");
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+  await click("导出分享包");
+  vi.mocked(api.downloadStudyShare).mockRejectedValueOnce(new Error("视频或学习资料已变化，请重新预检"));
+  await click("确认只导出字幕和普通考点，不含 3 个题目条目");
+  expect(api.downloadStudyShare).toHaveBeenCalledWith(video, mixed, true, expect.any(AbortSignal));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("重新预检");
+  expect(document.body.textContent).not.toContain("确认只导出");
+  await click("重试导出分享包");
+  expect(api.previewStudyShareExport).toHaveBeenCalledTimes(3);
+  expect(api.downloadStudyShare).toHaveBeenCalledTimes(1);
+});
+
+it("does not offer confirmation for question-only data, another library, or a dismissed preflight", async () => {
+  const video = { id: 7, status: "review_ready" } as Video;
+  await mount(<StudyShareExportMenuItem video={video} libraryId="library-a" />);
+  vi.mocked(api.previewStudyShareExport).mockResolvedValueOnce({
+    ...exportPlan, can_export: false, snapshot_id: null, block_reason: "没有已完成的普通召回方案",
+    requires_consent: true, question_count: 1,
+  }).mockResolvedValueOnce({ ...exportPlan, library_id: "other" });
+  await click("导出分享包");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("没有已完成的普通召回");
+  expect(document.body.textContent).not.toContain("确认只导出");
+  await click("重新预检分享包");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("视频库已切换");
+  let finish!: (p: StudyShareExportPlan) => void;
+  vi.mocked(api.previewStudyShareExport).mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  await click("重试导出分享包");
+  const signal = vi.mocked(api.previewStudyShareExport).mock.lastCall![2]!;
+  await mount(<span>closed</span>);
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish(exportPlan));
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+});
+
+it("requires explicit consent for material attached to an ordinary recall point, even with zero question cards", async () => {
+  const plan = { ...exportPlan, attached_question_marker_count: 1, requires_consent: true };
+  vi.mocked(api.previewStudyShareExport).mockResolvedValue(plan);
+  const video = { id: 7, status: "review_ready" } as Video;
+  await mount(<StudyShareExportMenuItem video={video} libraryId="library-a" />);
+  await click("导出分享包");
+  expect(document.body.textContent).toContain("1 个普通考点附带题目资料");
+  expect(document.activeElement).toBe(button("取消导出"));
+  expect(api.downloadStudyShare).not.toHaveBeenCalled();
+  await click("确认只导出字幕和普通考点，不含 1 个普通考点的附加题目资料");
+  expect(api.downloadStudyShare).toHaveBeenCalledWith(video, plan, true, expect.any(AbortSignal));
 });
