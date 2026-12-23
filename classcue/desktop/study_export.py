@@ -142,9 +142,11 @@ def _pinned(directory):
     kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
     kernel.CreateFileW.restype = w.HANDLE
     kernel.CloseHandle.argtypes = [w.HANDLE]
-    # Directory handle with FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE:
-    # moving/replacing this folder while its temporary is open must not redirect the save.
-    handle = kernel.CreateFileW(str(directory), 0, 3, None, 3, 0x02000000 | 0x00200000, None)
+    # Zero desired access opens a metadata-only handle; its share mode does not
+    # pin the directory name. Request the narrow directory read right so Windows
+    # enforces FILE_SHARE_READ | FILE_SHARE_WRITE (without FILE_SHARE_DELETE).
+    file_list_directory = 0x0001
+    handle = kernel.CreateFileW(str(directory), file_list_directory, 3, None, 3, 0x02000000 | 0x00200000, None)
     if handle == c.c_void_p(-1).value:
         raise c.WinError(c.get_last_error())
     try:
