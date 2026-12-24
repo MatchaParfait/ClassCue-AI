@@ -41,7 +41,7 @@ export async function downloadExport(plan: ExportPlan, allowPartial: boolean, fo
     throw new Error(error?.detail || `学习包下载失败：HTTP ${response.status}`);
   }
   const blob = await response.blob();
-  if (signal.aborted) return;
+  signal.throwIfAborted();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

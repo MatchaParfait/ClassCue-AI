@@ -8,6 +8,8 @@ import type { Job, Video, VideoSlide } from "../types";
 import { canOpenReview, formatTime } from "../utils";
 import { AnimatedOverlay, motion, useMotionTransition, useReducedMotion } from "./Motion";
 import { useModalFocus } from "../hooks/useModalFocus";
+import { newStudyRequestId, useStudyExport } from "../hooks/useStudyExport";
+import { StudyExportFeedback } from "./StudyExportFeedback";
 
 export function PptViewer({
   video,
@@ -68,9 +70,17 @@ export function PptViewer({
     onSuccess: (result) => queryClient.setQueryData(["jobs", jobId], result),
     onError: (reason) => setExtractError(reason instanceof Error ? reason.message : "停止提取失败"),
   });
+  const { host, save } = useStudyExport();
   const exportPdf = useMutation({
-    mutationFn: () => downloadSlidePdf(video!, exportMode),
-    onSuccess: () => setExportOpen(false),
+    mutationFn: () => {
+      if (!video) throw new Error("请重新打开 PPT 查看器。");
+      if (host.kind === "desktop" && !libraryId) throw new Error("正在连接当前视频库，请稍后重试。");
+      const label = exportMode === "preferred_pages" ? "PPT 页面精选" : "PPT 时间轴状态";
+      return save({ kind: "slide_pdf", library_id: libraryId ?? "", request_id: newStudyRequestId(),
+        video_id: video.id, mode: exportMode, filename_stem: `${video.display_name || video.filename} - ${label}` },
+        signal => downloadSlidePdf(video, exportMode, signal));
+    },
+    onSuccess: result => setExportOpen(result.kind === "saved"),
   });
 
   useModalFocus(open, dialogRef, closeRef, onClose, backgroundRef);
@@ -235,12 +245,14 @@ export function PptViewer({
                       PPT 时间轴状态 <span>{allItems.length} 页</span>
                     </label>
                   </fieldset>
+                  {exportPdf.data?.kind === "saved" && <StudyExportFeedback result={exportPdf.data} label=" PDF" />}
+                  {host.kind !== "desktop" && host.kind !== "browser" && <p role="status">{host.hint}</p>}
                   {exportPdf.isError && <p role="alert">{exportPdf.error instanceof Error ? exportPdf.error.message : "PDF 导出失败，请重试"}</p>}
                   <button className="primary-button compact" type="button"
-                    disabled={exportPdf.isPending || (exportMode === "preferred_pages" ? preferredItems.length : allItems.length) === 0}
+                    disabled={exportPdf.isPending || (host.kind !== "desktop" && host.kind !== "browser") || (exportMode === "preferred_pages" ? preferredItems.length : allItems.length) === 0}
                     onClick={() => exportPdf.mutate()}>
                     {exportPdf.isPending ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
-                    {exportPdf.isPending ? "正在导出…" : "下载 PDF"}
+                    {exportPdf.isPending ? "正在导出…" : host.kind === "browser" ? "下载 PDF" : "保存 PDF"}
                   </button>
                 </div>
               )}

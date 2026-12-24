@@ -188,7 +188,7 @@ public static class ClassCueEntries
     static extern bool FindNextFile(IntPtr h, out FindData d);
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool FindClose(IntPtr h);
-    static void Capture(string p, string rel, string expected, List<Member> result) {
+    static void Capture(string p, string rel, string expected, List<Member> result, Dictionary<string,string> versions = null) {
         // A live browser can unlink or exclusively lock a cache entry between
         // enumeration and inspection. Never adopt such a file later.
         using (var h = Open(p, Attr, 3, expected == null, expected == null)) {
@@ -204,14 +204,30 @@ public static class ClassCueEntries
                 } else try {
                     do {
                         if (d.Name=="." || d.Name==".." || (d.Attr & Reparse)!=0) continue;
-                        Capture(p + "\\" + d.Name, rel.Length==0 ? d.Name : rel + "/" + d.Name, null, result);
+                        Capture(p + "\\" + d.Name, rel.Length==0 ? d.Name : rel + "/" + d.Name, null, result, versions);
                     } while(FindNextFile(find, out d));
                     int error=Marshal.GetLastWin32Error(); if(error!=18) throw new Win32Exception(error);
                 } finally { FindClose(find); }
             }
+            if (versions != null) {
+                if (versions.Count >= 100000) throw new IOException("Bootstrap file inventory too large.");
+                if ((i.Attr & Dir) == 0) {
+                    ulong size = ((ulong)i.SizeHigh << 32) | i.SizeLow;
+                    ulong written = ((ulong)(uint)i.Write.dwHighDateTime << 32) | (uint)i.Write.dwLowDateTime;
+                    versions.Add(rel, id + ":" + size + ":" + written);
+                }
+                return;
+            }
             if (result.Count>=100000) throw new IOException("Private profile inventory too large.");
             result.Add(new Member { Name=rel, Id=id, Directory=(i.Attr & Dir)!=0 });
         }
+    }
+    // Bootstrap runs before a Python interpreter is necessarily available. Capture only
+    // metadata, from the same non-link handle, without hashing every installed wheel.
+    public static Dictionary<string,string> ProvisioningFiles(string path, string expectedId) {
+        var versions=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        Under(path, false, delegate { Capture(path, "", expectedId, null, versions); });
+        return versions;
     }
     public static List<Member> Snapshot(string path, string expectedId) {
         var members=new List<Member>();

@@ -43,8 +43,8 @@ Source: "{#Payload}\scripts\Uninstall.exe"; DestDir: "{app}"; DestName: ".classc
 Name: "{userdesktop}\ClassCue-AI"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\scripts\desktop_launcher.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
 Name: "{userprograms}\ClassCue-AI\ClassCue-AI"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\scripts\desktop_launcher.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\desktop.ico"
 
-; The in-app path never executes a program from an editable install directory.
-; Normal Windows uninstall still uses Inno itself and preserves user data.
+; Silent and legacy uninstall use Inno itself and preserve user data.
+; A current interactive install delegates once to the externally confirmed cleanup.
 [UninstallDelete]
 Type: files; Name: "{app}\.classcue-inno-registration"
 

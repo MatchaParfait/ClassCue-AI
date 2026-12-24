@@ -257,44 +257,10 @@ class UpdateCenter:
     def _download(self, release):
         target = self.package_path(release)
         partial = target.with_suffix(".part")
+        from classcue.desktop.transient_receipts import track
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            offset = partial.stat().st_size if partial.exists() else 0
-            if offset > release["size"]:
-                partial.unlink()
-                offset = 0
-            if offset < release["size"]:
-                headers = {"Range": f"bytes={offset}-"} if offset else {}
-                with self.download(release["url"], headers=headers) as response:
-                    resumed = getattr(response, "status", 200) == 206
-                    if resumed and response.headers.get("Content-Range") != f"bytes {offset}-{release['size'] - 1}/{release['size']}":
-                        raise ValueError("下载续传范围无效")
-                    if not resumed:
-                        offset = 0
-                    self.downloaded_bytes = offset
-                    deadline = time.monotonic() + 1800
-                    with partial.open("ab" if resumed else "wb") as output:
-                        while True:
-                            if self.stop_event.is_set() or self.download_stop.is_set():
-                                raise InterruptedError("下载已暂停")
-                            if time.monotonic() > deadline:
-                                raise TimeoutError("下载超时")
-                            chunk = response.read(256 * 1024)
-                            if not chunk:
-                                break
-                            self.downloaded_bytes += len(chunk)
-                            if self.downloaded_bytes > release["size"]:
-                                raise ValueError("下载超出已签名的文件大小")
-                            output.write(chunk)
-            if partial.stat().st_size < release["size"]:
-                raise OSError("下载中断，已保留文件，可重试续传")
-            if partial.stat().st_size != release["size"] or digest(partial) != release["sha256"]:
-                partial.unlink(missing_ok=True)
-                raise ValueError("下载不完整或哈希校验失败")
-            partial.replace(target)
-            with self.guard:
-                self.state.update(download_sha256=release["sha256"], download_error=None)
-                self._save()
+            with track(self.root, [partial]):
+                self._receive(release, target, partial)
         except InterruptedError:
             with self.guard:
                 self.state["download_error"] = None
@@ -306,6 +272,45 @@ class UpdateCenter:
         finally:
             with self.guard:
                 self.downloading = False
+
+    def _receive(self, release, target, partial):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        offset = partial.stat().st_size if partial.exists() else 0
+        if offset > release["size"]:
+            partial.unlink()
+            offset = 0
+        if offset < release["size"]:
+            headers = {"Range": f"bytes={offset}-"} if offset else {}
+            with self.download(release["url"], headers=headers) as response:
+                resumed = getattr(response, "status", 200) == 206
+                if resumed and response.headers.get("Content-Range") != f"bytes {offset}-{release['size'] - 1}/{release['size']}":
+                    raise ValueError("下载续传范围无效")
+                if not resumed:
+                    offset = 0
+                self.downloaded_bytes = offset
+                deadline = time.monotonic() + 1800
+                with partial.open("ab" if resumed else "wb") as output:
+                    while True:
+                        if self.stop_event.is_set() or self.download_stop.is_set():
+                            raise InterruptedError("下载已暂停")
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("下载超时")
+                        chunk = response.read(256 * 1024)
+                        if not chunk:
+                            break
+                        self.downloaded_bytes += len(chunk)
+                        if self.downloaded_bytes > release["size"]:
+                            raise ValueError("下载超出已签名的文件大小")
+                        output.write(chunk)
+        if partial.stat().st_size < release["size"]:
+            raise OSError("下载中断，已保留文件，可重试续传")
+        if partial.stat().st_size != release["size"] or digest(partial) != release["sha256"]:
+            partial.unlink(missing_ok=True)
+            raise ValueError("下载不完整或哈希校验失败")
+        partial.replace(target)
+        with self.guard:
+            self.state.update(download_sha256=release["sha256"], download_error=None)
+            self._save()
 
     def reserve_install(self):
         with self.guard:

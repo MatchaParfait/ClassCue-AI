@@ -180,7 +180,7 @@ def transcribe_qwen(
 def _transcribe_with_silence_skipping(
     model, audio, progress, chunk_seconds, batch_size, padding, minimum, report,
 ):
-    import tempfile
+    from classcue.storage.business_temp import WorkDirectory
     import wave
     import numpy as np
     from classcue.video_transcription.qwen.boundaries import plan_spans
@@ -191,7 +191,7 @@ def _transcribe_with_silence_skipping(
         raise ValueError("batch_size must be positive")
     if progress:
         progress(.02, "FireRedVAD 检测人声与无人声区域")
-    with tempfile.TemporaryDirectory(prefix="qwen-silence-") as temporary:
+    with WorkDirectory("timeline.wav") as temporary:
         wav_path = Path(temporary) / "timeline.wav"
         with wave.open(str(wav_path), "wb") as target:
             target.setparams((1, 2, 16000, 0, "NONE", "not compressed"))

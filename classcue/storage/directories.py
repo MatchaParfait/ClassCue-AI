@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from contextlib import nullcontext
 from pathlib import Path
@@ -22,6 +23,15 @@ def read_configuration(project_root: Path) -> dict:
         return value
     except (OSError, ValueError) as exc:
         raise ValueError(f"Invalid local ASR storage configuration: {configuration}") from exc
+
+
+def active_library_directory(project: Path) -> Path:
+    """Canonical, side-effect-free library locator shared by the API, desktop and uninstaller."""
+    override = os.getenv("CLASSROOM_DATA_ROOT")
+    if override:
+        return Path(override).expanduser().resolve()
+    configured = read_configuration(project).get("library_data_dir")
+    return validate_directory(configured).resolve() if configured is not None else (project / "data/library").resolve()
 
 
 def application_config_directory(project_root: Path) -> Path:

@@ -389,7 +389,7 @@ def test_pending_migration_preserves_recovery_journal(install):
 @pytest.mark.parametrize("name", u.RECOVERY_JOURNALS)
 @pytest.mark.parametrize("raw", [b'{"source":"my-video.mp4"}', b"{damaged", b'{}',
                                  b'{"completed":1}', b'{"completed":true,"pending":"undo"}'])
-def test_unresolved_video_edit_blocks_full_uninstall_but_never_reads_in_advanced_retention(install, name, raw):
+def test_unresolved_video_edit_blocks_full_uninstall_but_not_program_only_plans(install, name, raw):
     library = install / "data/library"
     journal = put(library / name, raw)
     intermediate = put(library / "videos/.rename-a.tmp", b"only surviving video bytes")
@@ -481,7 +481,7 @@ def test_external_orchestration_requires_confirmation_and_durable_frozen_plan(in
     assert (install/u.MARKER).is_file()
 
 
-def test_advanced_retention_never_plans_course_settings_or_models(install):
+def test_program_only_plan_never_includes_course_settings_or_models(install):
     for path in ("data/library/project.db", "data/desktop_settings.json", "models/asr/weights.bin",
                  ".runtime/webview/session", "data/openai_compatible_api_key.dpapi"):
         put(install/path)  # even a malformed course DB must not be opened in preserve mode

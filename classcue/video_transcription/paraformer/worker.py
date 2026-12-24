@@ -48,9 +48,9 @@ class ParaformerWorker(ResidentWorker):
 
     def transcribe(self, audio_path: str | Path, paths: dict, progress, should_stop=None,
                    *, batch_size=None, cpu_threads=None):
-        from tempfile import TemporaryDirectory
+        from classcue.storage.business_temp import WorkDirectory
 
-        with TemporaryDirectory(prefix="paraformer-job-") as temporary:
+        with WorkDirectory("timeline.wav") as temporary:
             try:
                 request = {
                     "audio_path": str(Path(audio_path).resolve()),

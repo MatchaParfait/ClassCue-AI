@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Download, FileInput, LoaderCircle } from "lucide-react";
 import { downloadStudyShare, previewStudyShareExport } from "../api/client";
 import type { StudyShareExportPlan, Video } from "../types";
+import { newStudyRequestId, useStudyExport, type StudyExportResult } from "../hooks/useStudyExport";
+import { StudyExportFeedback } from "./StudyExportFeedback";
 import "../study-share-cream.css";
 
 const StudyShareDialog = lazy(() => import("./StudyShareDialog").then(module => ({ default: module.StudyShareDialog })));
@@ -23,6 +25,9 @@ export function StudyShareExportMenuItem({ video, libraryId, blockReason }: { vi
   const [plan, setPlan] = useState<StudyShareExportPlan | null>(null);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const [result, setResult] = useState<StudyExportResult | null>(null);
+  const { host, save, cancel, cancelNotice } = useStudyExport();
+  const unavailable = host.kind === "connecting" || host.kind === "unavailable";
   const summaryId = useId();
   const pending = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -43,7 +48,7 @@ export function StudyShareExportMenuItem({ video, libraryId, blockReason }: { vi
     const request = new AbortController();
     pending.current = request;
     setPhase(confirmed ? "download" : "preview");
-    setPlan(null); setError(""); setDone("");
+    setPlan(null); setError(""); setDone(""); setResult(null);
     try {
       const current = confirmed ?? await previewStudyShareExport(video.id, libraryId, request.signal);
       if (request.signal.aborted) return;
@@ -54,9 +59,15 @@ export function StudyShareExportMenuItem({ video, libraryId, blockReason }: { vi
         setPlan(current);
         return;
       }
+      if (!current.snapshot_id) throw new Error("请重新预检并确认导出范围");
       setPhase("download");
-      await downloadStudyShare(video, current, Boolean(confirmed), request.signal);
-      if (!request.signal.aborted) setDone(`分享包已生成：${counts(current)}${omissions(current) ? `；不含 ${omissions(current)}` : ""}。`);
+      const outcome = await save({ kind: "single", request_id: newStudyRequestId(), library_id: current.library_id,
+        video_id: video.id, snapshot_id: current.snapshot_id, filename_stem: video.display_name || video.filename || "课程",
+        allow_omitting_questions: Boolean(confirmed) }, signal => downloadStudyShare(video, current, Boolean(confirmed), signal));
+      if (!request.signal.aborted) {
+        setResult(outcome);
+        setDone(`${counts(current)}${omissions(current) ? `；不含 ${omissions(current)}` : ""}。`);
+      }
     } catch (reason) {
       if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -66,12 +77,17 @@ export function StudyShareExportMenuItem({ video, libraryId, blockReason }: { vi
   };
   return <>
     <button ref={trigger} className="study-share-export-action" type="button" role="menuitem" data-menu-keep-open
-      disabled={phase !== "idle" || blocked}
-      title={blockReason || (video.status !== "review_ready" ? "视频处理完成后可导出" : "核对字幕、普通考点及不支持的题目")}
+      disabled={phase !== "idle" || blocked || unavailable}
+      title={blockReason || (unavailable ? host.hint : "") || (video.status !== "review_ready" ? "视频处理完成后可导出" : host.kind === "desktop"
+        ? "核对后保存学习包；导出目录可在「设置 → 存储与导入」更改" : "核对字幕、普通考点及不支持的题目后，通过浏览器下载")}
       onClick={() => void start()}>
       {phase !== "idle" ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}
       {phase === "preview" ? "正在预检…" : phase === "download" ? "正在生成分享包…" : error ? "重试导出分享包" : plan ? "重新预检分享包" : "导出分享包"}
     </button>
+    {unavailable && <span className="share-menu-feedback" role="status">{host.hint}</span>}
+    {phase === "download" && <button type="button" role="menuitem" data-menu-keep-open disabled={!!cancelNotice}
+      onClick={() => void cancel()}>取消本次导出</button>}
+    {cancelNotice && <span className="share-menu-feedback" role="status">{cancelNotice}</span>}
     {plan && <>
       <span id={summaryId} className="share-menu-feedback" role="status">
         {plan.can_export ? "可导出：" : "当前记录："}{counts(plan)}。<br />
@@ -83,12 +99,13 @@ export function StudyShareExportMenuItem({ video, libraryId, blockReason }: { vi
         <button ref={cancelButton} type="button" role="menuitem" data-menu-keep-open onClick={() => {
           setPlan(null); setDone("已取消，未导出分享包"); trigger.current?.focus();
         }}>取消导出</button>
-        <button type="button" role="menuitem" data-menu-keep-open disabled={blocked} aria-describedby={summaryId} onClick={() => void start(plan)}>
+        <button type="button" role="menuitem" data-menu-keep-open disabled={blocked || unavailable} aria-describedby={summaryId} onClick={() => void start(plan)}>
           确认只导出字幕和普通考点，不含 {omissions(plan)}
         </button>
       </>}
     </>}
-    {done && <span className="share-menu-feedback" role="status">{done}</span>}
+    {result ? <StudyExportFeedback result={result} summary={done} menu />
+      : done && <span className="share-menu-feedback" role="status">{done}</span>}
     {error && <span className="share-menu-feedback field-error" role="alert">{error}</span>}
   </>;
 }

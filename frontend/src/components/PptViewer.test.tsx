@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 import type { Video, VideoSlide } from "../types";
 import { PptViewer } from "./PptViewer";
+import { connectExportBridge, exportBridge } from "../test/studyExportBridge";
 
 vi.mock("../api/client", () => ({
   cancelJob: vi.fn(),
@@ -68,6 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  delete window.pywebview;
   await act(async () => { root.unmount(); client.clear(); });
   document.querySelector(".ppt-viewer-dialog")?.remove();
   container.remove();
@@ -76,7 +78,7 @@ afterEach(async () => {
 async function mount() {
   act(() => root.render(
     <QueryClientProvider client={client}>
-      <PptViewer video={video} active backgroundRef={{ current: null }} onClose={() => undefined} />
+      <PptViewer video={video} libraryId="test-library" active backgroundRef={{ current: null }} onClose={() => undefined} />
     </QueryClientProvider>,
   ));
   await settle();
@@ -149,7 +151,7 @@ it("defaults PDF exports to preferred pages even while viewing timeline states",
   expect(checked.value).toBe("preferred_pages");
   act(() => buttonWithText("下载 PDF").click());
   await settle();
-  expect(api.downloadSlidePdf).toHaveBeenCalledWith(video, "preferred_pages");
+  expect(api.downloadSlidePdf).toHaveBeenCalledWith(video, "preferred_pages", expect.any(AbortSignal));
 });
 
 it("allows exporting timeline states and reports export errors", async () => {
@@ -160,7 +162,7 @@ it("allows exporting timeline states and reports export errors", async () => {
   act(() => radio.click());
   act(() => buttonWithText("下载 PDF").click());
   await settle();
-  expect(api.downloadSlidePdf).toHaveBeenCalledWith(video, "timeline_states");
+  expect(api.downloadSlidePdf).toHaveBeenCalledWith(video, "timeline_states", expect.any(AbortSignal));
   expect(document.querySelector(".ppt-viewer-export [role=alert]")?.textContent).toBe("PPT 图片缺失");
 });
 
@@ -171,4 +173,22 @@ it("allows switching to the timeline when there are no preferred pages", async (
   act(() => buttonWithText("查看 PPT 时间轴状态").click());
   await settle();
   expect(document.querySelectorAll(".ppt-viewer-item")).toHaveLength(2);
+});
+
+
+it("saves desktop PDFs to the shared directory and opens the actual successful location", async () => {
+  const bridge = exportBridge();
+  connectExportBridge(bridge);
+  await mount();
+  act(() => buttonWithText("导出 PDF").click());
+  act(() => buttonWithText("保存 PDF").click());
+  await settle();
+  expect(bridge.save_study_export).toHaveBeenCalledWith(expect.objectContaining({
+    kind: "slide_pdf", mode: "preferred_pages", video_id: video.id, library_id: "test-library",
+  }));
+  expect(api.downloadSlidePdf).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("已保存 PDF");
+  act(() => buttonWithText("Synthetic lesson - PPT 页面精选 (2).pdf").click());
+  await settle();
+  expect(bridge.open_study_export_folder).toHaveBeenCalledWith(expect.stringMatching(/^receipt-/));
 });

@@ -45,11 +45,14 @@ def _write(model_id, value):
     directory.mkdir(parents=True, exist_ok=True)
     path = _managed_path(directory / STATE_NAME)
     temporary = _managed_path(directory / (STATE_NAME + ".tmp"))
-    with temporary.open("w", encoding="utf-8") as target:
-        json.dump({**value, "updated_at": time.time()}, target, ensure_ascii=False)
-        target.flush()
-        os.fsync(target.fileno())
-    temporary.replace(path)
+    from classcue.paths import PROJECT_ROOT
+    from classcue.desktop.transient_receipts import track
+    with track(PROJECT_ROOT, [path, temporary]):
+        with temporary.open("w", encoding="utf-8") as target:
+            json.dump({**value, "updated_at": time.time()}, target, ensure_ascii=False)
+            target.flush()
+            os.fsync(target.fileno())
+        temporary.replace(path)
 
 
 @contextmanager

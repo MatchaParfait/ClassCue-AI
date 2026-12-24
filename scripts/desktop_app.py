@@ -182,6 +182,43 @@ class NativeAPI:
         self._lifecycle, self._ui = lifecycle, ui
         self._video_drop = None
         self._video_drop_lock = Lock()
+        self._study_exports = None
+        self._study_exports_lock = Lock()
+
+    def _check_export_page(self):
+        # Unlike startup controls these capabilities never belong to the boot page.
+        self._check_origin(allow_boot=False)
+        if not self._lifecycle.ready or self._lifecycle.starting or self._lifecycle.exiting:
+            raise RuntimeError("桌面服务尚未就绪，请稍后重试。")
+        owned = urlsplit(self._lifecycle.services.origin)
+        if owned.scheme != "http" or owned.hostname != "127.0.0.1" or not owned.port:
+            raise PermissionError("仅能从本机桌面服务导出学习包。")
+
+    def _exports(self):
+        self._check_export_page()
+        with self._study_exports_lock:
+            if self._study_exports is None:
+                from classcue.desktop.study_export import StudyExports
+                self._study_exports = StudyExports(self._lifecycle.services, self._ui.window, self._check_export_page)
+            return self._study_exports
+
+    def get_study_export_directory(self):
+        return self._exports().get_directory()
+
+    def choose_study_export_directory(self):
+        return self._exports().choose()
+
+    def reset_study_export_directory(self):
+        return self._exports().reset()
+
+    def save_study_export(self, spec):
+        return self._exports().save(spec)
+
+    def cancel_study_export(self, request_id):
+        return self._exports().cancel(request_id)
+
+    def open_study_export_folder(self, receipt):
+        return self._exports().open_folder(receipt)
 
     def bind_video_drop(self):
         self._check_origin()
@@ -196,14 +233,14 @@ class NativeAPI:
         if self._video_drop is not None:
             self._video_drop.unbind(token)
 
-    def _check_origin(self):
+    def _check_origin(self, *, allow_boot=True):
         current = self._ui.window.get_current_url()
         origin = self._lifecycle.services.origin
         if current:
             parsed = urlsplit(current)
             if origin and f"{parsed.scheme}://{parsed.netloc}" == origin:
                 return
-        if not self._lifecycle.ready and current in {None, "about:blank", self._ui.boot_origin}:
+        if allow_boot and not self._lifecycle.ready and current in {None, "about:blank", self._ui.boot_origin}:
             return
         raise PermissionError("桌面控制仅允许应用自己的页面调用。")
 
