@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
+from classcue.storage.business_temp import WorkDirectory
 import time
 
 from classcue.storage.directories import storage_root
@@ -27,7 +27,7 @@ def detect_speech(audio_path, backend: str, *, model_path=None, python_path=None
     )
     if not interpreter.is_file():
         raise RuntimeError(f"{backend} VAD runtime is not ready: {interpreter}")
-    with tempfile.TemporaryDirectory(prefix=f"{backend}-vad-") as temporary:
+    with WorkDirectory("speech.json") as temporary:
         output = Path(temporary) / "speech.json"
         command = [
             str(interpreter), str(ROOT / "scripts" / f"{backend}_vad_worker.py"),

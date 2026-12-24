@@ -503,6 +503,10 @@ def download_model(model_id: str, progress: Progress | None = None, *,
         directory = model_directory(model.id)
         directory.mkdir(parents=True, exist_ok=True)
         paths = component_paths(model.id)
+        # Standalone preparation can run without the desktop launcher.
+        import os
+        from classcue.paths import local_hf_cache
+        local_hf_cache(os.environ, ROOT)
         from scripts.prepare_asr_huggingface import download_components
         from huggingface_hub.errors import HfHubHTTPError
 

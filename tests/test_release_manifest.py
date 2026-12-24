@@ -126,7 +126,7 @@ def test_application_manifest_covers_runtime_sources_and_excludes_development_ma
     source_only_scripts = {
         "build_desktop_icon.py", "build_uninstaller.py", "check_repository_hygiene.py",
         "prepare_settings_herons.py", "release.py", "release_gate.py", "windows_setup.py",
-        "uninstall_exe.py", "uninstall_options.ps1",
+        "uninstall_exe.py",
         "\u542f\u52a8\u672c\u5730\u524d\u7aef.cmd",
     }
     assert {

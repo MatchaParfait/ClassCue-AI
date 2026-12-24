@@ -69,9 +69,9 @@ class FireRedWorker(ResidentWorker):
             )
 
     def transcribe(self, audio_path: str | Path, paths: dict, progress, should_stop=None):
-        from tempfile import TemporaryDirectory
+        from classcue.storage.business_temp import WorkDirectory
 
-        temporary = TemporaryDirectory(prefix="firered-job-")
+        temporary = WorkDirectory("timeline.wav")
         request = {"audio_path": str(Path(audio_path).resolve()),
                    "recognizer": str(paths["recognizer"]),
                    "vad": str(paths["vad"] / "VAD"),
